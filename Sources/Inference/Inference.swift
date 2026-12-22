@@ -1,6 +1,12 @@
 import Core
-import CoreGraphics
 import Foundation
+
+#if canImport(CoreGraphics)
+    import CoreGraphics
+#endif
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
 
 public enum Provider: String, Codable, CaseIterable, Sendable {
     case ollama, tensorfold, llama, mlx, sushi
@@ -112,8 +118,8 @@ public final class Engine {
     static func parameterChoices(_ goal: String, _ s: Snapshot, candidates: [Element]) -> [String: Action] {
         var options = [String: Action]()
         for item in candidates {
-            if item.verbs.contains(.typeText), s.focus == item.id, goal.hasPrefix("输入") {
-                let a = Action(.typeText, item.id, text: String(goal.dropFirst(2)))
+            if item.verbs.contains(.typeText), s.focus == item.id, let text = Local.dictation(goal) {
+                let a = Action(.typeText, item.id, text: text)
                 if (try? a.validate(s)) != nil { options["typeText:\(item.id)"] = a }
             }
             if item.verbs.contains(.scroll) {

@@ -1,5 +1,8 @@
-import CoreGraphics
 import Foundation
+
+#if canImport(CoreGraphics)
+    import CoreGraphics
+#endif
 
 public func now() -> Double { ProcessInfo.processInfo.systemUptime }
 public enum Problem: Error { case invalid, stale, denied, unavailable, ambiguous }

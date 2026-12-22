@@ -1,5 +1,8 @@
-import CoreGraphics
 import Foundation
+
+#if canImport(CoreGraphics)
+    import CoreGraphics
+#endif
 
 public struct Mapping {
     public let source: CGRect, content: CGRect, turns: Int

@@ -15,6 +15,8 @@ import SwiftUI
     @Published var settings = false
     @Published var preview: Ticket?
     @Published var choices = [Element]()
+    // The action behind each number, so choosing keeps the verb the user asked for.
+    var picks = [Action]()
     @Published var listening = false
     @Published var auto = false
     @Published var multi = false
@@ -55,6 +57,7 @@ import SwiftUI
         clearOverlay()
         preview = nil
         choices = []
+        picks = []
         context = nil
     }
     func stop(_ note: String = "已停止 · 已发出的操作可能生效") {
@@ -219,7 +222,7 @@ import SwiftUI
             stop()
             return
         }
-        if ["不要", "等下", "别动"].contains(where: q.contains) {
+        if !q.hasPrefix("输入"), ["不要", "等下", "别动"].contains(where: q.contains) {
             stop()
             return
         }
@@ -234,7 +237,7 @@ import SwiftUI
                 return
             }
         }
-        guard !q.isEmpty, !["不要", "等下", "改成"].contains(where: q.hasSuffix) else {
+        guard !q.isEmpty, q.hasPrefix("输入") || !["不要", "等下", "改成"].contains(where: q.hasSuffix) else {
             message = "请补充完整指令"
             return
         }
@@ -320,8 +323,10 @@ import SwiftUI
                     s = try await desktop.dropTargets(s)
                     try check(epoch)
                 }
-                var a = Local.decide(q, s)
-                if !demo, visual, mode != "P7" || a.op == .ask, CGPreflightScreenCaptureAccess() {
+                var found = Local.resolve(q, s)
+                if !demo, visual, mode != "P7" || (found.action.op == .ask && found.options.isEmpty),
+                    CGPreflightScreenCaptureAccess()
+                {
                     wasVisible = true
                     guard await desktop.allowPixels(s) else { throw Problem.denied }
                     try check(epoch)
@@ -331,14 +336,16 @@ import SwiftUI
                     try check(epoch)
                     guard current.same(s), await desktop.allowPixels(current) else { throw Problem.stale }
                     s = try await desktop.bind(current, items)
-                    a = Local.decide(q, s)
+                    found = Local.resolve(q, s)
                 }
+                var a = found.action
                 try check(epoch)
                 if mode == "P8" || q == "网格" {
                     try await grid(s, s.bounds, 0, epoch)
                     return
                 }
-                if model && !demo && a.op == .ask && !q.hasPrefix("输入") {
+                // Equal candidates are the user's choice, not the model's.
+                if model && !demo && a.op == .ask && found.options.isEmpty && !q.hasPrefix("输入") {
                     guard let number = Int(port) else { throw Problem.invalid }
                     let engine = Engine(Config(provider, modelName, port: number))
                     client = engine
@@ -358,21 +365,23 @@ import SwiftUI
                 }
                 try check(epoch)
                 if a.op == .ask || a.target == nil {
-                    clarify(s)
+                    clarify(s, found.options)
                     return
                 }
                 try offer(a, s, epoch)
             } catch { if epoch == gate.epoch { stop("无法安全定位，请检查窗口、授权和目标") } }
         }
     }
-    func clarify(_ s: Snapshot) {
+    func clarify(_ s: Snapshot, _ options: [Action] = []) {
         gate.revoke(.clarifying)
         interlock.update(gate.epoch)
         context = s
         phase = "请选择编号"
-        choices = Array(
-            s.elements.filter { $0.enabled && ($0.verbs.contains(.press) || $0.verbs.contains(.click)) }
-                .prefix(18))
+        let fallback = s.elements.filter {
+            $0.enabled && ($0.verbs.contains(.press) || $0.verbs.contains(.click))
+        }.map { Action($0.verbs.contains(.press) ? .press : .click, $0.id) }
+        picks = Array((options.isEmpty ? fallback : options).prefix(18))
+        choices = picks.compactMap { s.get($0.target) }
         if choices.isEmpty { message = "没有可用目标，试试输入「网格」" } else { draw(choices, numbered: true) }
     }
     func grid(_ s: Snapshot, _ area: CGRect, _ level: Int, _ epoch: Int) async throws {
@@ -394,6 +403,7 @@ import SwiftUI
     func choose(_ index: Int, _ s: Snapshot) {
         guard choices.indices.contains(index), context?.id == s.id else { return }
         let item = choices[index]
+        let pick = picks[index]
         invalidate(.planning)
         let epoch = gate.epoch
         job = Task {
@@ -402,7 +412,7 @@ import SwiftUI
                 if item.role == "grid" && depth < 2 {
                     try await grid(s, item.rect, depth + 1, epoch)
                 } else {
-                    try offer(Action(item.verbs.contains(.press) ? .press : .click, item.id), s, epoch)
+                    try offer(pick, s, epoch)
                 }
             } catch { if gate.epoch == epoch { stop("目标已失效") } }
         }
