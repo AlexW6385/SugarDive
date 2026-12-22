@@ -28,4 +28,4 @@ pass=$(uuidgen)
   -out "$dir/identity.p12" -passout "pass:$pass"
 security import "$dir/identity.p12" -P "$pass" -T /usr/bin/codesign
 security find-identity -p codesigning | grep -F "\"$name\""
-echo "Run Scripts/package, then grant the permissions once more."
+echo "Run Scripts/package. If macOS asks for the keychain, choose Always Allow. Then grant the permissions once more."

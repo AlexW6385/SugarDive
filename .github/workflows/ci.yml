@@ -17,8 +17,15 @@ jobs:
       - uses: actions/checkout@v4
       - run: swift test
       - name: Package with a fixed signature
+        timeout-minutes: 6
         run: |
+          # Nobody can answer the keychain prompt here, so use a throwaway keychain with a known password.
+          security create-keychain -p ci ci.keychain
+          security unlock-keychain -p ci ci.keychain
+          security list-keychains -d user -s ci.keychain
+          security default-keychain -d user -s ci.keychain
           Scripts/signing-setup
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci ci.keychain > /dev/null
           Scripts/package
           codesign -d -r- SugarDive.app 2>/dev/null | tee first
           # A rebuilt binary must keep the same requirement, or macOS drops its permissions.
