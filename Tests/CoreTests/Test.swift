@@ -1,5 +1,4 @@
 import CoreGraphics
-import Foundation
 import Testing
 @testable import Core
 
@@ -26,7 +25,7 @@ import Testing
     }
     let s=Scene(0,seed:42).snapshot
     var g=Gate()
-    #expect(g.hear(1,1)); #expect(!g.hear(1,1)); #expect(!g.hear(0,2))
+    let heard=[g.hear(1,1),g.hear(1,1),g.hear(0,2)]; #expect(heard==[true,false,false])
     g.revoke(.planning)
     let t=try g.offer(Local.decide("点收藏",s),s,g.epoch)
     #expect(throws:Problem.self){try g.claim(t,s,confirmed:false,auto:true,at:1)}

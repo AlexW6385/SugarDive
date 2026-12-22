@@ -1,0 +1,27 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+Scripts/swift build -j 2
+for product in SugarDive Lab; do
+ target="$PWD/$product.app/Contents"
+ mkdir -p "$target/MacOS"
+ cp ".build/debug/$product" "$target/MacOS/$product"
+ cat > "$target/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>io.github.AlexW6385.SugarDive.$product</string>
+<key>CFBundleExecutable</key><string>$product</string>
+<key>CFBundleName</key><string>$product</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSMicrophoneUsageDescription</key><string>仅在开启语音指令时采集声音。</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>仅在设备上识别中文指令，不使用在线识别。</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+PLIST
+ if [[ $product == SugarDive ]]; then plutil -insert LSUIElement -bool YES "$target/Info.plist"; fi
+ codesign --force --sign "${SIGN_IDENTITY:--}" "$product.app"
+ codesign --verify --strict "$product.app"
+done

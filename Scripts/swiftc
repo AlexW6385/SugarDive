@@ -1,3 +1,3 @@
 #!/bin/bash
 root=$(cd "$(dirname "$0")/.." && pwd)
-exec /Library/Developer/CommandLineTools/usr/bin/swiftc -I "$root/.build/manifest" -resource-dir "$root/.build/tools/usr/lib/swift" -vfsoverlay "$root/Scripts/overlay.json" "$@"
+exec /Library/Developer/CommandLineTools/usr/bin/swiftc -F /Library/Developer/CommandLineTools/Library/Developer/Frameworks -plugin-path /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing -Xlinker -rpath -Xlinker /Library/Developer/CommandLineTools/Library/Developer/Frameworks -I "$root/.build/manifest" -resource-dir "$root/.build/tools/usr/lib/swift" -vfsoverlay "$root/Scripts/overlay.json" "$@"
