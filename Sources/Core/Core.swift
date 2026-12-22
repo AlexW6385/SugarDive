@@ -30,11 +30,20 @@ public struct Action:Codable,Equatable,Sendable {
         self.op=op; self.target=target; self.to=to; self.text=text; self.amount=amount
     }
     public var json:String {String(decoding:try! JSONEncoder().encode(self),as:UTF8.self)}
+    private static func separators(_ raw:String)->Int{
+        var quoted=false,escaped=false,count=0
+        for c in raw.utf8 {
+            if escaped{escaped=false;continue}
+            if c==92 {escaped=true}
+            if c==34 {quoted.toggle()}
+            if c==58 && !quoted {count+=1}
+        }
+        return count
+    }
     public static func parse(_ raw:String, choices:[String:Action]=[:]) throws -> Action {
         let data=Data(raw.utf8)
         guard data.count<2048,let obj=try JSONSerialization.jsonObject(with:data) as? [String:Any],
-              raw.filter({$0==":"}).count == obj.count + ((obj["text"] as? String) ?? "").filter({$0==":"}).count + ((obj["choice"] as? String) ?? "").filter({$0==":"}).count,
-              !raw.contains("\\u") else {throw Problem.invalid}
+              separators(raw)==obj.count else {throw Problem.invalid}
         if obj.count==1,let key=obj["choice"] as? String,let a=choices[key] {return a}
         let a=try JSONDecoder().decode(Self.self,from:data)
         guard Set(obj.keys)==Set((try JSONSerialization.jsonObject(with:JSONEncoder().encode(a)) as! [String:Any]).keys) else {throw Problem.invalid}
