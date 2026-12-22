@@ -5,7 +5,8 @@ Scripts/swift build -j 2
 for product in SugarDive Lab; do
  target="$PWD/$product.app/Contents"
  mkdir -p "$target/MacOS"
- cp ".build/debug/$product" "$target/MacOS/$product"
+ cp ".build/debug/$product" "$target/MacOS/$product.new"
+ mv -f "$target/MacOS/$product.new" "$target/MacOS/$product"
  cat > "$target/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>

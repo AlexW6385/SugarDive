@@ -148,3 +148,40 @@ import Testing
         for a in options.values { try a.validate(s) }
     }
 }
+
+@Test func crossWindowGuard() throws {
+    let source = Element(
+        1, "row", "项目", CGRect(x: 20, y: 20, width: 100, height: 30), [.drag], state: "selected")
+    let dest = Element(2, "folder", "目标文件夹", CGRect(x: 500, y: 120, width: 90, height: 30), [.drag, .click])
+    var s = Snapshot(12, [source, dest], bounds: CGRect(x: 0, y: 0, width: 300, height: 200))
+    let action = Action(.drag, 1, to: 2)
+    #expect(throws: Problem.self) { try action.validate(s) }
+    s.dropBounds[2] = CGRect(x: 460, y: 90, width: 240, height: 200)
+    try action.validate(s)
+    #expect(Local.decide("把项目拖到目标文件夹", s) == action)
+    #expect(throws: Problem.self) { try Action(.click, 2).validate(s) }
+    #expect(throws: Problem.self) { try Action(.drag, 2, to: 1).validate(s) }
+    var gate = Gate()
+    gate.revoke(.planning)
+    let pending = try gate.offer(action, s, gate.epoch)
+    var moved = s
+    moved.dropBounds[2]?.origin.x += 2
+    #expect(throws: Problem.self) { try gate.claim(pending, moved, confirmed: true) }
+    gate.revoke()
+    #expect(throws: Problem.self) { try gate.claim(pending, s, confirmed: true) }
+}
+@Test func interruptedCommit() {
+    var g = Gate()
+    let s = Scene(0, seed: 42).snapshot
+    let first = Local.decide("点收藏", s)
+    g.revoke(.planning)
+    do {
+        let t = try g.offer(first, s, g.epoch)
+        try g.claim(t, s, confirmed: true, at: 0.1)
+        g.sent()
+        g.revoke(.clarifying)
+        #expect(g.history.isEmpty)
+        #expect(throws: Problem.self) { try g.claim(t, s, confirmed: true, at: 0.2) }
+        #expect(throws: Problem.self) { try g.offer(first, s, g.epoch) }
+    } catch { Issue.record("first dispatch failed") }
+}

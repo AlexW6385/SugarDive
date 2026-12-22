@@ -13,7 +13,7 @@ trap 'kill "$pid" 2>/dev/null || true' INT TERM
 while kill -0 "$pid" 2>/dev/null; do
  pressure=$(sysctl -n kern.memorystatus_vm_pressure_level)
  delta=$(( $(swap)-baseline ))
- echo "$(date +%s) $pressure $delta $(ps -o rss= -p "$pid" || true)" >> "$log"
+ echo "$(date +%s) $pressure $delta $(ps -o rss= -p "$pid" || true) $(ps -o rss= -p "${MODEL_PID:-$pid}" || true)" >> "$log"
  if (( pressure >= 2 )); then warnings=$((warnings+1)); else warnings=0; fi
  if (( pressure >= 4 || warnings >= 5 || delta >= 512 )); then
    kill "$pid" 2>/dev/null || true

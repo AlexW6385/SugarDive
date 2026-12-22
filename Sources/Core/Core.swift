@@ -29,6 +29,7 @@ public struct Element: Codable, Equatable, Sendable {
     public var center: CGPoint { CGPoint(x: rect.midX, y: rect.midY) }
 }
 public struct Snapshot: Sendable {
+    public var dropBounds: [Int: CGRect] = [:]
     public var id: Int, pid: Int32, window: Int, display: UInt32, version: Int, focus: Int?,
         elements: [Element], partial: Bool, bounds: CGRect, time: Double
     public init(
@@ -118,7 +119,8 @@ public struct Action: Codable, Equatable, Sendable {
         try check()
         for id in [target, to].compactMap({ $0 }) {
             guard let e = s.get(id), e.enabled, !e.role.lowercased().contains("secure"), !e.rect.isEmpty,
-                s.bounds.contains(e.center),
+                (id == to ? (s.dropBounds[id] ?? s.bounds) : s.bounds).contains(e.center),
+                s.dropBounds[id] == nil || id == to,
                 id == to ? e.verbs.contains(.drag) : e.verbs.contains(op)
             else { throw Problem.denied }
         }
@@ -161,7 +163,7 @@ public struct Gate {
         let s = t.snapshot
         let a = t.action
         guard phase == .preview, nonce == t.nonce, t.epoch == epoch, s.same(fresh),
-            s.version == fresh.version,
+            s.version == fresh.version, s.dropBounds == fresh.dropBounds,
             fresh.id == s.id, at - s.time <= 15, at >= s.time, s.focus == fresh.focus,
             fresh.get(a.target) == s.get(a.target), fresh.get(a.to) == s.get(a.to),
             confirmed || (auto && [.move, .scroll, .focus].contains(a.op))

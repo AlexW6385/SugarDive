@@ -316,6 +316,10 @@ import SwiftUI
                     if remaining.isEmpty { clarify(s) } else { start(remaining.removeFirst()) }
                     return
                 }
+                if !demo, q.contains("拖"), !q.hasPrefix("输入") {
+                    s = try await desktop.dropTargets(s)
+                    try check(epoch)
+                }
                 var a = Local.decide(q, s)
                 if !demo, visual, mode != "P7" || a.op == .ask, CGPreflightScreenCaptureAccess() {
                     wasVisible = true
@@ -323,7 +327,10 @@ import SwiftUI
                     try check(epoch)
                     let items = try await pixels.read(s, mode: mode == "P7" ? "P4" : mode)
                     try check(epoch)
-                    s = try await desktop.bind(s, items)
+                    let current = try await desktop.observe(limit: 900, onlyPID: s.pid)
+                    try check(epoch)
+                    guard current.same(s), await desktop.allowPixels(current) else { throw Problem.stale }
+                    s = try await desktop.bind(current, items)
                     a = Local.decide(q, s)
                 }
                 try check(epoch)

@@ -243,6 +243,16 @@ final class Panel: NSPanel { override var canBecomeKey: Bool { true } }
         timer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
+        if let arg = CommandLine.arguments.dropFirst().first,
+            [
+                "--permissions", "--request-audio", "--request-ax", "--request-screen", "--request-input",
+                "--audio-check", "--lab-ax", "--lab-vision", "--capture", "--capture-quick", "--lab-drag",
+                "--lab-click", "--lab-scroll",
+            ].contains(arg)
+        {
+            Task { await Diagnostics.run(arg, session: session) }
+            return
+        }
         if CommandLine.arguments.contains("--smoke-test") {
             Task { await smoke() }
         } else {

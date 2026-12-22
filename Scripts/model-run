@@ -1,0 +1,18 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+if [[ $(sysctl -n kern.memorystatus_vm_pressure_level) != 1 ]]; then echo 'memory pressure, skipped';exit 2;fi
+if curl -s --noproxy '*' --max-time 1 http://127.0.0.1:18089/health >/dev/null; then echo 'port in use';exit 2;fi
+Scripts/llama &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true' EXIT
+for i in {1..50};do
+  kill -0 "$pid"
+  [[ $(sysctl -n kern.memorystatus_vm_pressure_level) != 4 ]] || exit 3
+  if curl -sf --noproxy '*' --max-time 1 http://127.0.0.1:18089/health >/dev/null;then
+    MODEL_PID=$pid Scripts/measure "$@" --provider llama --model "${MODEL:-qwen35-q4}" --port 18089
+    exit
+  fi
+  sleep 1
+done
+exit 4

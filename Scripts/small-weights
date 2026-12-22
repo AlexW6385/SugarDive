@@ -1,0 +1,6 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p .build/weights
+curl -fsSL --retry 2 https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-UD-IQ2_XXS.gguf -o .build/weights/iq2.gguf
+echo 'a369165c8ec45a92d55cbad98b5377e2c32ca8dfc824c899d9d05b33b6b53e54  .build/weights/iq2.gguf' | shasum -a 256 -c -

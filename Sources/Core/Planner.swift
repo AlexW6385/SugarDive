@@ -27,9 +27,17 @@ public enum Local {
                 amount: (q.contains("上") ? 1 : -1)
                     * min(900, max(1, Int(containers[0].rect.height * (q.contains("半") ? 0.5 : 0.85)))))
         }
-        if q.contains("拖"),
-            let start = s.elements.first(where: { $0.state == "selected" && $0.verbs.contains(.drag) })
-        {
+        if q.contains("拖") {
+            let source = String(q.prefix(while: { $0 != "拖" }))
+            let explicit = s.elements.filter {
+                s.dropBounds[$0.id] == nil && $0.verbs.contains(.drag) && !$0.label.isEmpty
+                    && source.contains($0.label.lowercased())
+            }
+            let selected = s.elements.filter {
+                s.dropBounds[$0.id] == nil && $0.state == "selected" && $0.verbs.contains(.drag)
+            }
+            let matches = explicit.isEmpty ? selected : explicit
+            guard matches.count == 1, let start = matches.first else { return Action(.ask) }
             let ends = s.elements.filter {
                 $0.id != start.id && !$0.label.isEmpty && q.contains($0.label.lowercased())
                     && $0.verbs.contains(.drag)

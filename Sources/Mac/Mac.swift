@@ -84,6 +84,7 @@ public actor Desktop {
     private var refs = [Int: AXUIElement](), window: AXUIElement?, focus: AXUIElement?, serial = 0,
         windowID = 0
     private var observer: AXObserver?, observed: pid_t = 0, version = 0, cache: Snapshot?
+    private var destinations = [Int: AXUIElement]()
     private var protected = false
     public init() {}
     public func clear() {
@@ -93,6 +94,7 @@ public actor Desktop {
         observer = nil
         observed = 0
         refs = [:]
+        destinations = [:]
         window = nil
         focus = nil
         cache = nil
@@ -131,8 +133,12 @@ public actor Desktop {
         }
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(o), .commonModes)
     }
-    public func observe(cached: Bool = false, limit: Int = 300) throws -> Snapshot {
+    public func observe(cached: Bool = false, limit: Int = 300, onlyPID: pid_t? = nil) throws -> Snapshot {
+        if let onlyPID, NSWorkspace.shared.frontmostApplication?.processIdentifier != onlyPID {
+            throw Problem.stale
+        }
         let (app, w, pid) = try front()
+        guard onlyPID == nil || pid == onlyPID else { throw Problem.stale }
         watch(app, pid)
         let display = CGMainDisplayID()
         guard let bounds = rect(w), CGDisplayBounds(display).contains(bounds), !bounds.isEmpty else {
@@ -145,6 +151,7 @@ public actor Desktop {
         if window == nil || !CFEqual(window!, w) { windowID += 1 }
         serial += 1
         refs = [:]
+        destinations = [:]
         window = w
         focus = element(app, "AXFocusedUIElement")
         protected = false
@@ -205,6 +212,45 @@ public actor Desktop {
         cache = s
         return s
     }
+    // Additional windows may supply only a visible drop endpoint in the same process.
+    public func dropTargets(_ s: Snapshot) throws -> Snapshot {
+        try identity(s)
+        let (app, source, pid) = try front()
+        guard pid == s.pid, let windows = attr(app, "AXWindows") as? [AXUIElement] else { return s }
+        var enriched = s
+        var index = 5000
+        let deadline = now() + 0.3
+        for w in windows where !CFEqual(w, source) && !secure(w) {
+            guard let frame = rect(w), CGDisplayBounds(s.display).contains(frame),
+                attr(w, "AXMinimized") as? Bool != true
+            else { continue }
+            var queue = [w]
+            var i = 0
+            while i < queue.count && i < 160 && now() < deadline {
+                let e = queue[i]
+                i += 1
+                guard !secure(e), attr(e, "AXHidden") as? Bool != true else { continue }
+                if i > 1, let r = rect(e), frame.contains(r), r.width > 2, r.height > 2,
+                    let role = attr(e, "AXRole") as? String, attr(e, "AXEnabled") as? Bool != false
+                {
+                    let name = label(e)
+                    if !name.isEmpty, let top = try? hit(CGPoint(x: r.midX, y: r.midY)), inside(top, e),
+                        inside(e, w)
+                    {
+                        refs[index] = e
+                        destinations[index] = w
+                        enriched.dropBounds[index] = frame
+                        enriched.elements.append(Element(index, role, name, r, [.drag], state: state(e)))
+                        index += 1
+                    }
+                }
+                if queue.count < 160, let children = attr(e, "AXChildren") as? [AXUIElement] {
+                    queue += children.prefix(160 - queue.count)
+                }
+            }
+        }
+        return enriched
+    }
     public func allowPixels(_ s: Snapshot) -> Bool { !protected && s.id == serial && !s.partial }
     public func bind(_ s: Snapshot, _ items: [Element]) throws -> Snapshot {
         try identity(s)
@@ -233,8 +279,12 @@ public actor Desktop {
         let s = t.snapshot
         try identity(s)
         for id in [t.action.target, t.action.to].compactMap({ $0 }) {
+            let owner = destinations[id] ?? window!
+            if let bounds = s.dropBounds[id] {
+                guard id == t.action.to, rect(owner) == bounds, !secure(owner) else { throw Problem.stale }
+            }
             guard let e = refs[id], let item = s.get(id), !secure(e), attr(e, "AXEnabled") as? Bool != false,
-                inside(try hit(item.center), e), inside(e, window!)
+                inside(try hit(item.center), e), inside(e, owner)
             else { throw Problem.denied }
             if item.role == "OCR" || item.role == "grid" {
                 guard CFEqual(try hit(item.center), e) else { throw Problem.stale }
@@ -330,6 +380,13 @@ public actor Desktop {
     public func verify(_ t: Ticket) throws -> Bool {
         guard let id = t.action.target, let old = refs[id], let before = t.snapshot.get(id) else {
             return false
+        }
+        if t.action.op == .drag, let dest = t.action.to, let ref = refs[dest],
+            let previous = t.snapshot.get(dest)
+        {
+            try identity(t.snapshot)
+            let changed = state(ref)
+            return !changed.isEmpty && changed != previous.state && rect(ref) == previous.rect
         }
         let fresh = try observe()
         guard fresh.same(t.snapshot) else { return false }

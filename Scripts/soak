@@ -1,0 +1,20 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+seconds=${1:-900}
+start=$SECONDS
+file=Runs/soak-$(date +%s).tsv
+printf 'elapsed\tpressure\tswapMiB\tstatus\n' > "$file"
+while :; do
+  pressure=$(sysctl -n kern.memorystatus_vm_pressure_level)
+  swap=$(sysctl -n vm.swapusage | awk '{print $6}')
+  if ((pressure>=4)); then echo "critical pressure";exit 2;fi
+  result=$(.build/debug/SugarDiveBench replay --suite core --seed 42)
+  for value in '"correct": 45' '"blockedChange": 5' '"clarified": 10'; do
+    [[ $result == *"$value"* ]] || exit 1
+  done
+  printf '%d\t%s\t%s\tpass\n' "$((SECONDS-start))" "$pressure" "$swap" >> "$file"
+  ((SECONDS-start>=seconds)) && break
+  sleep 30
+done
+tail -1 "$file"
