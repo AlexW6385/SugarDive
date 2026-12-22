@@ -1,0 +1,9 @@
+.build/
+.swiftpm/
+.DS_Store
+*.app/
+Runs/
+*.log
+*.gguf
+*.safetensors
+.env

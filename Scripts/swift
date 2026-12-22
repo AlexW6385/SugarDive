@@ -1,0 +1,15 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+d=/Library/Developer/CommandLineTools/usr/lib/swift/pm/ManifestAPI/PackageDescription.swiftmodule/arm64-apple-macos
+if [[ -e $d.private.swiftinterface && -e /Library/Developer/CommandLineTools/usr/include/swift/bridging.modulemap ]]; then
+ mkdir -p .build
+ mkdir -p .build/manifest/PackageDescription.swiftmodule
+ cp "$d.swiftinterface" .build/manifest/PackageDescription.swiftmodule/
+ mkdir -p .build/tools/usr/{lib/swift,include/swift}
+ for path in /Library/Developer/CommandLineTools/usr/lib/swift/*; do ln -sfn "$path" .build/tools/usr/lib/swift/; done
+ ln -sfn /Library/Developer/CommandLineTools/usr/include/swift/bridging .build/tools/usr/include/swift/bridging
+ cp /Library/Developer/CommandLineTools/usr/include/swift/module.modulemap .build/tools/usr/include/swift/
+ export SWIFT_EXEC="$PWD/Scripts/swiftc" SWIFT_EXEC_MANIFEST="$PWD/Scripts/swiftc" SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/cache4"
+fi
+exec /usr/bin/swift "$@"
