@@ -133,6 +133,9 @@ case "replay", "compare":
     var modes = ["D0"]
     switch matrix {
     case "inference": modes = ["D0", "D2-roundtrip", "D1", "D2"]
+    case "frames":
+        FrameExperiment.run()
+        exit(0)
     case "vision":
         try await Visual.run(
             config, rounds: Int(option("rounds", "1")) ?? 1, withModel: args.contains("--image"))

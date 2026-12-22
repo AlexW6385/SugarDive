@@ -98,6 +98,12 @@ public actor Desktop {
         cache = nil
         version += 1
     }
+    public func waitForChange(_ original: Int) async throws {
+        for _ in 0..<12 {
+            try await Task.sleep(nanoseconds: 20_000_000)
+            if version != original { return }
+        }
+    }
     func invalidate() {
         version += 1
         cache = nil

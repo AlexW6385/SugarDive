@@ -2,6 +2,7 @@ import CoreGraphics
 import Testing
 
 @testable import Core
+@testable import Inference
 
 @Test func correction() throws {
     for late in [true, false] {
@@ -136,4 +137,14 @@ import Testing
     s.elements[i].rect.origin.x = -1000
     #expect(throws: Problem.self) { try a.validate(s) }
     #expect(throws: Problem.self) { try Action(.press, 99999).validate(s) }
+}
+
+@Test func parameterChoices() throws {
+    for i in 20..<40 {
+        let scene = Scene(i, seed: 42)
+        let s = scene.snapshot
+        let options = Engine.parameterChoices(scene.goal, s, candidates: s.elements)
+        #expect(options.values.contains(Local.decide(scene.goal, s)))
+        for a in options.values { try a.validate(s) }
+    }
 }

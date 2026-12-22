@@ -63,12 +63,20 @@ struct Control: View {
                 HStack {
                     TextField("输入指令，按回车预览", text: Binding(get: { s.text }, set: { s.editing($0) }))
                         .textFieldStyle(.plain).onSubmit { s.submit(s.text) }
-                    Button {
-                        s.toggleVoice()
-                    } label: {
-                        Image(systemName: s.listening ? "mic.fill" : "mic").foregroundStyle(
-                            s.listening ? Color.red : .primary)
-                    }.buttonStyle(.plain).help("持续聆听")
+                    if s.hold {
+                        Text(s.pressed ? "松开结束" : "按住说话").font(.caption).foregroundStyle(.indigo)
+                            .gesture(
+                                DragGesture(minimumDistance: 0).onChanged { _ in s.holdDown() }.onEnded { _ in
+                                    s.holdUp()
+                                })
+                    } else {
+                        Button {
+                            s.toggleVoice()
+                        } label: {
+                            Image(systemName: s.listening ? "mic.fill" : "mic").foregroundStyle(
+                                s.listening ? Color.red : .primary)
+                        }.buttonStyle(.plain).help("持续聆听")
+                    }
                     Button {
                         s.submit(s.text)
                     } label: {
@@ -144,7 +152,9 @@ struct Control: View {
             }
             Toggle("双语 Zipformer（需安装语音包）", isOn: $s.offline)
             if s.offline { Toggle("Silero 人声检测", isOn: $s.vad) }
-            Toggle("开启后等「小糖」再接收指令", isOn: $s.wake)
+            Toggle("按住说话", isOn: $s.hold)
+            if !s.hold { Toggle("开启后等「小糖」再接收指令", isOn: $s.wake) }
+            Toggle("收到控件变化通知后提前核验", isOn: $s.notify)
             Picker("语音", selection: $s.speech) {
                 Text("等待最终结果").tag("final")
                 Text("预取").tag("prefetch")
@@ -269,6 +279,11 @@ final class Panel: NSPanel { override var canBecomeKey: Bool { true } }
     }
     func poll() {
         let s = session
+        if (s.gate.phase == .planning || (s.gate.phase == .preview && s.preview == nil))
+            && now() - s.began > 12
+        {
+            s.stop("定位超时，已撤销本次操作")
+        }
         if let t = s.preview, !s.demo,
             NSWorkspace.shared.frontmostApplication?.processIdentifier != t.snapshot.pid
         {

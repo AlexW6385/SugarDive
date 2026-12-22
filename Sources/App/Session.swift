@@ -24,6 +24,9 @@ import SwiftUI
     @Published var provider = Provider.ollama
     @Published var port = "11439"
     @Published var method = "X2"
+    @Published var hold = false
+    @Published var notify = true
+    var pressed = false, ending = false, began = now()
     @Published var offline = false
     @Published var vad = true
     @Published var wake = false
@@ -65,6 +68,8 @@ import SwiftUI
         lastPartial = ""
         voiceFinal = ""
         pendingVoice = false
+        ending = false
+        pressed = false
         Task {
             await desktop.clear()
             await pixels.stop()
@@ -96,6 +101,22 @@ import SwiftUI
                 })
             panel.orderFrontRegardless()
             overlay.append(panel)
+        }
+    }
+    func holdDown() {
+        guard !pressed else { return }
+        if !listening { toggleVoice() }
+        pressed = true
+        awake = true
+    }
+    func holdUp() {
+        guard pressed else { return }
+        pressed = false
+        ending = true
+        mic.endPhrase()
+        Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if self.ending && !self.pressed { stop("未收到完整语音") }
         }
     }
     func toggleVoice() {
@@ -144,6 +165,12 @@ import SwiftUI
             text = q
             delay?.cancel()
             if case .final = event {
+                if hold {
+                    mic.stop()
+                    listening = false
+                    ending = false
+                    pressed = false
+                }
                 lastPartial = ""
                 if pendingVoice {
                     pendingVoice = false
@@ -171,7 +198,7 @@ import SwiftUI
                     self.voiceFinal = q
                     self.submit(q)
                 }
-                self.mic.endPhrase()
+                if !self.hold { self.mic.endPhrase() }
             }
         }
     }
@@ -209,10 +236,15 @@ import SwiftUI
             message = "请补充完整指令"
             return
         }
-        if q.contains("不对") || q.contains("改成") {
+        if !q.hasPrefix("输入") {
+            for correction in ["不左边", "不右边", "不对左边", "不对右边"] where q.contains(correction) {
+                q = q.replacingOccurrences(of: correction, with: "不，" + String(correction.suffix(2)))
+            }
+        }
+        if !q.hasPrefix("输入") && (q.contains("不对") || q.contains("改成")) {
             q = q.replacingOccurrences(of: "不对，", with: "不，").replacingOccurrences(of: "改成", with: "不，")
         }
-        if let part = q.components(separatedBy: "不，").last, q.contains("不，") {
+        if !q.hasPrefix("输入"), let part = q.components(separatedBy: "不，").last, q.contains("不，") {
             let base = q.components(separatedBy: "不，")[0]
             if !base.isEmpty { previousGoal = base }
             q = part
@@ -231,6 +263,7 @@ import SwiftUI
     }
     func start(_ q: String) {
         invalidate(.planning)
+        began = now()
         previousGoal = q
         text = ""
         phase = "正在定位"
@@ -355,6 +388,7 @@ import SwiftUI
     func confirm(_ t: Ticket, manual: Bool = true) {
         guard preview?.nonce == t.nonce else { return }
         preview = nil
+        began = now()
         clearOverlay()
         phase = "正在复核"
         job = Task {
@@ -375,11 +409,19 @@ import SwiftUI
                 try check(t.epoch)
                 try gate.claim(t, s, confirmed: manual, auto: auto)
                 phase = "正在执行"
-                if !demo { try await desktop.execute(t, interlock) }
+                if !demo {
+                    if [.typeText, .key, .hotkey].contains(t.action.op) { NSApp.keyWindow?.resignKey() }
+                    try await desktop.execute(t, interlock)
+                }
                 try check(t.epoch)
                 gate.sent()
                 phase = "正在核验"
-                try await Task.sleep(nanoseconds: 240_000_000)
+                if notify && !demo {
+                    try await desktop.waitForChange(t.snapshot.version)
+                } else {
+                    try await Task.sleep(nanoseconds: 240_000_000)
+                }
+                try check(t.epoch)
                 let ok = demo ? true : try await desktop.verify(t)
                 try check(t.epoch)
                 gate.finish(t.action.op, verified: ok)
