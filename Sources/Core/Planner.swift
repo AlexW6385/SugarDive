@@ -10,6 +10,12 @@ public enum Local {
         if q.hasPrefix("输入"), let f = s.focus {
             return Action(.typeText, f, text: String(input.dropFirst(2)))
         }
+        if let f = s.focus {
+            let combos = ["全选": "cmd+a", "查找快捷键": "cmd+f", "cmd+a": "cmd+a", "cmd+f": "cmd+f"]
+            if let combo = combos[q] { return Action(.hotkey, f, text: combo) }
+            let keys = ["左箭头": "left", "右箭头": "right", "上箭头": "up", "下箭头": "down"]
+            if let key = keys[q] { return Action(.key, f, text: key) }
+        }
         if ["回车", "换行", "tab"].contains(q), let f = s.focus {
             return Action(.key, f, text: q == "tab" ? "tab" : "return")
         }

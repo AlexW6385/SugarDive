@@ -272,6 +272,11 @@ final class Panel: NSPanel { override var canBecomeKey: Bool { true } }
         s.submit("第二个")
         await s.job?.value
         guard s.preview != nil else { exit(6) }
+        s.multi = true
+        s.submit("等待50毫秒然后点左边的收藏")
+        await s.job?.value
+        await s.job?.value
+        guard s.preview != nil else { exit(8) }
         s.stop()
         guard s.preview == nil, s.gate.history.isEmpty else { exit(7) }
         print("PASS synthetic preview, correction, confirmation, disambiguation and stop")

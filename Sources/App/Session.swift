@@ -31,6 +31,7 @@ import SwiftUI
     @Published var vad = true
     @Published var wake = false
     var awake = false
+    var sequenceWindow: Snapshot?
     @Published var speech = "final"
     @Published var pause = 600
     var gate = Gate(), job: Task<Void, Never>?, delay: Task<Void, Never>?, client: Engine?
@@ -65,6 +66,7 @@ import SwiftUI
         message = note
         remaining = []
         previousGoal = ""
+        sequenceWindow = nil
         lastPartial = ""
         voiceFinal = ""
         pendingVoice = false
@@ -258,6 +260,7 @@ import SwiftUI
             stop("一次最多六步")
             return
         }
+        sequenceWindow = nil
         remaining = Array(parts.dropFirst())
         start(parts[0])
     }
@@ -271,6 +274,22 @@ import SwiftUI
         let epoch = gate.epoch
         job = Task {
             do {
+                try check(epoch)
+                if q.hasPrefix("等待") {
+                    let raw = String(q.dropFirst(2))
+                    let seconds = raw.hasSuffix("秒") && !raw.hasSuffix("毫秒")
+                    let value =
+                        Double(
+                            raw.replacingOccurrences(of: "毫秒", with: "").replacingOccurrences(
+                                of: "秒", with: "")) ?? 0
+                    let duration = value * (seconds ? 1000 : 1)
+                    guard (50...2000).contains(duration) else {
+                        stop("等待范围为 50 到 2000 毫秒")
+                        return
+                    }
+                    try await Task.sleep(nanoseconds: UInt64(duration) * 1_000_000)
+                    try check(epoch)
+                }
                 var s: Snapshot
                 if demo {
                     s = Scene(10, seed: 42).snapshot
@@ -283,11 +302,20 @@ import SwiftUI
                     wasTrusted = true
                     s = try await desktop.observe(cached: mode != "P0")
                     try check(epoch)
-                    if s.partial && Local.decide(q, s).op == .ask {
+                    if s.partial {
                         s = try await desktop.observe(limit: 900)
                     }
                 }
                 try check(epoch)
+                if let original = sequenceWindow, !original.same(s) {
+                    stop("多步操作已遇到新窗口，请重新指示")
+                    return
+                }
+                if !remaining.isEmpty && sequenceWindow == nil { sequenceWindow = s }
+                if q.hasPrefix("等待") || q == "重新观察" {
+                    if remaining.isEmpty { clarify(s) } else { start(remaining.removeFirst()) }
+                    return
+                }
                 var a = Local.decide(q, s)
                 if !demo, visual, mode != "P7" || a.op == .ask, CGPreflightScreenCaptureAccess() {
                     wasVisible = true
@@ -381,7 +409,9 @@ import SwiftUI
         phase = "等待确认"
         message = demo ? "体验模式 · 不会操作桌面" : "核对高亮和操作后再确认"
         draw([s.get(a.target), s.get(a.to)].compactMap { $0 }, numbered: false)
-        if auto && !demo && !model && [.focus, .scroll, .move].contains(a.op) && monitorAvailable {
+        if auto && !demo && !model && !s.partial && [.focus, .scroll, .move].contains(a.op)
+            && monitorAvailable
+        {
             confirm(t, manual: false)
         }
     }
@@ -431,6 +461,7 @@ import SwiftUI
                     start(remaining.removeFirst())
                 } else {
                     remaining = []
+                    sequenceWindow = nil
                     if !listening { await pixels.stop() }
                 }
             } catch { if t.epoch == gate.epoch { stop("目标变化或操作未核验，已停止") } }
