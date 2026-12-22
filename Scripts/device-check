@@ -1,0 +1,40 @@
+#!/bin/bash
+# Every on-device check in one run. It only touches the Lab window that it opens itself.
+# Keep hands off the mouse and keyboard while it runs: a front window change stops a check.
+set -u
+cd "$(dirname "$0")/.."
+if ! codesign -d -r- SugarDive.app 2>/dev/null | grep -qE 'certificate (leaf|root)'; then
+  echo "SugarDive.app has no fixed signature. Run Scripts/signing-setup and Scripts/package first."
+  exit 2
+fi
+mkdir -p Runs
+log="Runs/check-$(date +%s).log"
+{ sw_vers -productVersion; git rev-parse --short HEAD; git status --short -- Sources Scripts; } > "$log"
+granted(){ [[ $1 == *"$2=true"* ]]; }
+status=$(Scripts/device permissions)
+granted "$status" microphone && granted "$status" speech || Scripts/device request-audio > /dev/null
+granted "$status" accessibility || Scripts/device request-ax > /dev/null
+granted "$status" input || Scripts/device request-input > /dev/null
+granted "$status" screen || Scripts/device request-screen > /dev/null
+for _ in {1..60}; do
+  status=$(Scripts/device permissions)
+  [[ $status == *"=false"* ]] || break
+  echo "Waiting for System Settings > Privacy & Security: $status"
+  sleep 5
+done
+echo "$status" | tee -a "$log"
+run(){
+  echo "== $1" | tee -a "$log"
+  local out
+  out=$(Scripts/device "$1")
+  printf '%s\n' "$out" | tee -a "$log"
+  if [[ $out == *"$2"* && $out != *" failed"* ]]; then echo "PASS $1"; else echo "FAIL $1"; fi | tee -a "$log"
+}
+if granted "$status" accessibility; then
+  for name in ax click scroll drag; do run "lab-$name" "lab passed"; done
+  if granted "$status" screen; then run lab-vision "lab passed"; fi
+fi
+if granted "$status" screen; then run capture-quick "edge="; fi
+if granted "$status" speech; then run audio-check "speech case=10"; fi
+echo "Saved $log"
+! grep -q '^FAIL' "$log"

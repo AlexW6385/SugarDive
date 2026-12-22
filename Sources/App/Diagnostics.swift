@@ -7,6 +7,7 @@ import Speech
 // Diagnostics are launched explicitly from the installed bundle. Do not report window
 // names, user-entered text, captured images, audio or transcripts.
 @MainActor enum Diagnostics {
+    static var stage = "start"
     static func status() {
         print(
             "accessibility=\(AXIsProcessTrusted()) screen=\(CGPreflightScreenCaptureAccess()) input=\(CGPreflightListenEventAccess()) microphone=\(AVCaptureDevice.authorizationStatus(for: .audio) == .authorized) speech=\(SFSpeechRecognizer.authorizationStatus() == .authorized)"
@@ -49,7 +50,7 @@ import Speech
         case "--lab-ax", "--lab-vision", "--lab-drag", "--lab-click", "--lab-scroll":
             do { try await live(session, command: command) } catch {
                 print(
-                    "lab failed",
+                    "lab failed at", stage,
                     (error as? Problem).map { String(describing: $0) } ?? String((error as NSError).code))
                 exit(1)
             }
@@ -123,6 +124,7 @@ import Speech
         config.createsNewApplicationInstance = true
         config.arguments = [scroll ? "30" : "10", "42", drag ? "--drag" : vision ? "--canvas" : "--ax"]
         let url = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Lab.app")
+        stage = "launch"
         let lab = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
         guard lab.bundleURL?.standardizedFileURL == url.standardizedFileURL else { throw Problem.denied }
         defer { lab.terminate() }
@@ -132,6 +134,7 @@ import Speech
         let desktop = session.desktop
         for trial in 0..<(vision ? 3 : drag || scroll ? 1 : 2) {
             let start = now()
+            stage = "observe \(trial)"
             guard !lab.isTerminated, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
                 throw Problem.stale
             }
@@ -139,14 +142,20 @@ import Speech
             guard s.pid == pid else { throw Problem.stale }
             print("observe trial=\(trial) count=\(s.elements.count) partial=\(s.partial)")
             if vision {
+                stage = "allow pixels \(trial)"
                 guard await desktop.allowPixels(s) else { throw Problem.denied }
+                stage = "ocr \(trial)"
                 let items = try await session.pixels.read(s, mode: ["P2", "P3", "P4"][trial])
                 print("ocr count=\(items.count) matching=\(items.filter{$0.label.contains("收藏")}.count)")
+                stage = "observe after ocr \(trial)"
                 let fresh = try await desktop.observe(limit: 900, onlyPID: pid)
                 guard fresh.same(s), await desktop.allowPixels(fresh) else { throw Problem.stale }
+                stage = "bind \(trial)"
                 s = try await desktop.bind(fresh, items)
+                print("bound count=\(s.elements.count)")
             }
             if drag { s = try await desktop.dropTargets(s) }
+            stage = "resolve \(trial)"
             let goal = drag ? "把项目拖到目标文件夹" : scroll ? "下翻半页" : trial % 2 == 0 ? "点右边的收藏" : "点左边的收藏"
             var a = Local.decide(goal, s)
             if click && a.op == .press { a.op = .click }
@@ -170,6 +179,7 @@ import Speech
             guard !lab.isTerminated, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
                 throw Problem.stale
             }
+            stage = "review \(trial)"
             session.invalidate(.planning)
             let t = try session.gate.offer(a, s, session.gate.epoch)
             session.draw([e], numbered: false)
@@ -178,10 +188,12 @@ import Speech
             let fresh = try await desktop.review(t)
             try session.gate.claim(t, fresh, confirmed: true)
             guard !lab.isTerminated, t.snapshot.pid == pid else { throw Problem.stale }
+            stage = "execute \(trial)"
             let submitted = now()
             try await desktop.execute(t, session.interlock)
             session.gate.sent()
             try await Task.sleep(nanoseconds: 250_000_000)
+            stage = "verify \(trial)"
             let verified = try await desktop.verify(t)
             session.gate.finish(a.op, verified: verified)
             guard verified else { throw Problem.unavailable }

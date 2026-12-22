@@ -2,6 +2,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 Scripts/swift build -j 2
+name="SugarDive Local Signing"
+if [[ -z ${SIGN_IDENTITY:-} ]] && security find-identity -p codesigning | grep -qF "\"$name\""; then SIGN_IDENTITY=$name; fi
+[[ -n ${SIGN_IDENTITY:-} ]] || echo 'Ad-hoc signature: macOS will ask for permissions again. See Scripts/signing-setup.'
 for product in SugarDive Lab; do
  target="$PWD/$product.app/Contents"
  mkdir -p "$target/MacOS"

@@ -1,0 +1,34 @@
+name: ci
+on:
+  push:
+    branches: [main]
+    paths: [Sources/**, Tests/**, Scripts/**, Fixtures/**, Package.swift, .github/workflows/ci.yml]
+  workflow_dispatch:
+concurrency:
+  group: ci
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
+      - name: Package with a fixed signature
+        run: |
+          Scripts/signing-setup
+          Scripts/package
+          codesign -d -r- SugarDive.app 2>/dev/null | tee first
+          # A rebuilt binary must keep the same requirement, or macOS drops its permissions.
+          echo '// rebuilt' >> Sources/App/main.swift
+          echo 'let rebuilt = "rebuilt"' >> Sources/App/Capture.swift
+          before=$(codesign -dvvv SugarDive.app 2>&1 | grep '^CDHash=')
+          Scripts/package
+          after=$(codesign -dvvv SugarDive.app 2>&1 | grep '^CDHash=')
+          test "$before" != "$after"
+          codesign -d -r- SugarDive.app 2>/dev/null | diff first -
+          grep -E 'certificate (leaf|root)' first
+      - run: SugarDive.app/Contents/MacOS/SugarDive --smoke-test
+      - run: swift run SugarDiveBench replay --suite core --seed 9167

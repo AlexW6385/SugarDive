@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 d=/Library/Developer/CommandLineTools/usr/lib/swift/pm/ManifestAPI/PackageDescription.swiftmodule/arm64-apple-macos
-if [[ -e $d.private.swiftinterface && -e /Library/Developer/CommandLineTools/usr/include/swift/bridging.modulemap ]]; then
+if [[ $(xcode-select -p) == /Library/Developer/CommandLineTools* && -e $d.private.swiftinterface && -e /Library/Developer/CommandLineTools/usr/include/swift/bridging.modulemap ]]; then
  mkdir -p .build
  mkdir -p .build/manifest/PackageDescription.swiftmodule
  cp "$d.swiftinterface" .build/manifest/PackageDescription.swiftmodule/
