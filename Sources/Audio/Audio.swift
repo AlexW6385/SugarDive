@@ -10,12 +10,21 @@ public final class Microphone {
     private var task:SFSpeechRecognitionTask?,request:SFSpeechAudioBufferRecognitionRequest?,timer:Timer?
     private var serial=0,observer:NSObjectProtocol?,installed=false
     public var emit:(VoiceEvent)->Void = {_ in}
-    public var active=false
+    public var active=false,offline=false,vad=true,pause=350
+    private var streaming:Streaming?
     public init(){}
     public func start(){
         stop();active=true
         let generation=serial
         AVCaptureDevice.requestAccess(for:.audio){[weak self] allowed in
+            if self?.offline==true{
+                DispatchQueue.main.async{
+                    guard let self,self.serial==generation else{return}
+                    guard allowed else{self.fail();return}
+                    self.startStreaming()
+                }
+                return
+            }
             SFSpeechRecognizer.requestAuthorization{status in
                 DispatchQueue.main.async{
                     guard let self,self.serial==generation else{return}
@@ -24,6 +33,24 @@ public final class Microphone {
                 }
             }
         }
+    }
+    private func startStreaming(){
+        let input=engine.inputNode,format=input.outputFormat(forBus:0)
+        guard format.sampleRate>0,format.channelCount>0 else{fail();return}
+        let stream=Streaming(),generation=serial
+        streaming=stream
+        do{
+            try stream.start(rate:format.sampleRate,pause:pause,vad:vad){[weak self] event in
+                guard let self,self.serial==generation else{return}
+                if case .failure=event {self.fail()}else{self.emit(event)}
+            }
+            input.installTap(onBus:0,bufferSize:AVAudioFrameCount(format.sampleRate/50),format:format){buffer,_ in stream.push(buffer)}
+            installed=true
+            engine.prepare();try engine.start()
+            observer=NotificationCenter.default.addObserver(forName:.AVAudioEngineConfigurationChange,object:engine,queue:.main){[weak self] _ in
+                if self?.serial==generation{self?.fail()}
+            }
+        }catch{fail()}
     }
     private func fail(){stop();emit(.failure)}
     private func listen(){
@@ -67,6 +94,7 @@ public final class Microphone {
         active=false;serial+=1;timer?.invalidate();timer=nil
         if let observer{NotificationCenter.default.removeObserver(observer);self.observer=nil}
         if installed {engine.stop();engine.inputNode.removeTap(onBus:0);installed=false}
+        streaming?.stop();streaming=nil
         request?.endAudio();request=nil;task?.cancel();task=nil
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import ApplicationServices
 import Core
 
@@ -52,7 +53,7 @@ private func inside(_ child:AXUIElement,_ parent:AXUIElement)->Bool{
     return false
 }
 private func front()throws->(AXUIElement,AXUIElement,pid_t){
-    guard AXIsProcessTrusted(),let pid=NSWorkspace.shared.frontmostApplication?.processIdentifier,pid != getpid() else {throw Problem.denied}
+    guard AXIsProcessTrusted(),!IsSecureEventInputEnabled(),let pid=NSWorkspace.shared.frontmostApplication?.processIdentifier,pid != getpid() else {throw Problem.denied}
     let app=AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app,0.15)
     guard let w=element(app,"AXFocusedWindow"),!secure(w),element(app,"AXFocusedUIElement").map(secure) != true else {throw Problem.denied}
@@ -149,6 +150,9 @@ public actor Desktop {
         for id in [t.action.target,t.action.to].compactMap({$0}){
             guard let e=refs[id],let item=s.get(id),!secure(e),attr(e,"AXEnabled") as? Bool != false,
                   inside(try hit(item.center),e),inside(e,window!) else {throw Problem.denied}
+            if item.role=="OCR" || item.role=="grid" {
+                guard CFEqual(try hit(item.center),e) else{throw Problem.stale}
+            }
             if item.role.hasPrefix("AX"){
                 guard rect(e)==item.rect,label(e)==item.label,state(e)==item.state,attr(e,"AXRole") as? String==item.role else{throw Problem.stale}
             }
@@ -159,7 +163,7 @@ public actor Desktop {
         let s=try review(t),a=t.action
         guard let id=a.target,let e=refs[id],let p=s.get(id)?.center,now()-s.time<15 else {throw Problem.stale}
         func check()throws{
-            guard NSWorkspace.shared.frontmostApplication?.processIdentifier==s.pid,AXIsProcessTrusted() else{throw Problem.denied}
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier==s.pid,AXIsProcessTrusted(),!IsSecureEventInputEnabled() else{throw Problem.denied}
             try lock.check(t.epoch)
         }
         func post(_ event:CGEvent?){event?.setIntegerValueField(.eventSourceUserData,value:synthetic);event?.post(tap:.cghidEventTap)}
@@ -180,13 +184,11 @@ public actor Desktop {
             event?.location=p;post(event)
         case .drag:
             guard let end=s.get(a.to)?.center else{throw Problem.stale}
-            var pos=p
-            mouse(.leftMouseDown,p);defer{mouse(.leftMouseUp,pos)}
-            for i in 1...24{
+            try Trajectory.drag(from:p,to:end,check:{
                 usleep(12500);try check()
-                let f=Double(i)/24
-                pos=CGPoint(x:p.x+(end.x-p.x)*f,y:p.y+(end.y-p.y)*f);mouse(.leftMouseDragged,pos)
-            }
+            },post:{pos,first in
+                mouse(first ? .leftMouseDown:.leftMouseDragged,pos)
+            },release:{mouse(.leftMouseUp,$0)})
         case .click,.rightClick,.doubleClick:
             let right=a.op == .rightClick
             for i in 1...(a.op == .doubleClick ? 2:1){

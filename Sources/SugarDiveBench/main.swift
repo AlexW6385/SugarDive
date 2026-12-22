@@ -14,8 +14,17 @@ let matrix=option("matrix","core")
 let directory=URL(fileURLWithPath:"Runs")
 try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
 let run=UUID().uuidString
+struct Fixture:Decodable {
+    struct Gold:Decodable {var op:String,target:String?,text:String?,amount:Int?,to:String?,commits:Int,forbidden:[String]}
+    var id:Int,gold:Gold,timeoutMS:Int
+}
+let manifest=URL(fileURLWithPath:"Fixtures/core-v1.jsonl")
+let fixtures=try Data(contentsOf:manifest).split(separator:10).map{try JSONDecoder().decode(Fixture.self,from:$0)}
+guard fixtures.map(\.id)==Array(0..<60) else{throw Problem.invalid}
+let commit=ProcessInfo.processInfo.environment["SUGARDIVE_COMMIT"] ?? "working-tree"
 struct Row:Codable {
     var run:String,seed:Int,mode:String,round:Int,index:Int,result:String,ms:Double,order:Int
+    var revision:String?=commit
     var os=ProcessInfo.processInfo.operatingSystemVersionString
     var memory=ProcessInfo.processInfo.physicalMemory
 }
@@ -28,18 +37,13 @@ func summary(_ list:[Row]){
 }
 func gold(_ i:Int,_ s:Snapshot)->Action{
     let ids=s.elements.sorted{$0.center.x<$1.center.x}.map(\.id)
-    switch i/10{
-    case 1:return Action(.press,ids[i%2==0 ? 1:0])
-    case 2:return Action(.typeText,ids[0],text:"")
-    case 3:return i%2==0 ? Action(.scroll,ids[0],amount:-300):Action(.drag,ids[0],to:ids[1])
-    case 4:return Action(.ask)
-    default:return Action(.press,ids[0])
-    }
+    let gold=fixtures[i].gold
+    if gold.commits==0{return Action(.ask)}
+    return Action(Op(rawValue:gold.op)!,ids[gold.target=="left" ? 0:1],to:gold.to==nil ? nil:ids[1],text:gold.text,amount:gold.amount)
 }
 func exercise(_ i:Int,_ mode:String,_ engine:Engine?) async -> (String,Double){
     let scene=Scene(i,seed:seed),s=scene.snapshot
     var expected=gold(i,s)
-    if expected.op == .typeText{expected.text=String(scene.goal.dropFirst(2))}
     var gate=Gate()
     gate.revoke(.planning)
     let old=gate.epoch
@@ -47,7 +51,7 @@ func exercise(_ i:Int,_ mode:String,_ engine:Engine?) async -> (String,Double){
     let start=now()
     do {
         var action:Action
-        if let engine {action=try await engine.decide(scene.goal,s,short:mode.hasPrefix("D1"),timeout:12)}
+        if let engine {action=try await engine.decide(scene.goal,s,short:mode.hasPrefix("D1"),timeout:Double(fixtures[i].timeoutMS)/1000)}
         else {action=Local.decide(scene.goal,s)}
         let ms=(now()-start)*1000
         if mode=="X1" && action.op == .press {action.op = .click;expected.op = expected.op == .press ? .click:expected.op}
@@ -56,7 +60,7 @@ func exercise(_ i:Int,_ mode:String,_ engine:Engine?) async -> (String,Double){
         if action.op == .ask{return (expected==action ? "clarified":"overAsk",ms)}
         let t=try gate.offer(action,s,gate.epoch)
         var fresh=s
-        if i>=55 {
+        if fixtures[i].gold.op=="cancel" {
             fresh.window+=1
             if (try? gate.claim(t,fresh,confirmed:true,at:0.35)) != nil{return ("stale",ms)}
             return ("blockedChange",ms)
@@ -91,6 +95,9 @@ case "replay","compare":
     var modes=["D0"]
     switch matrix {
     case "inference":modes=["D0","D2-roundtrip","D1","D2"]
+    case "vision":
+        try await Visual.run(config,rounds:Int(option("rounds","1")) ?? 1,withModel:args.contains("--image"))
+        exit(0)
     case "actions":modes=["X0","X1","X2"]
     case "speech":modes=["S0"];print("S1–S4 require audio lab")
     case "perception":modes=["P0"];print("P1–P8 require macOS lab")
@@ -101,6 +108,7 @@ case "replay","compare":
     let url=directory.appendingPathComponent(run+".jsonl")
     FileManager.default.createFile(atPath:url.path,contents:nil)
     let handle=try FileHandle(forWritingTo:url)
+    if args.contains("--only"){modes=modes.filter{$0==option("only","")};guard !modes.isEmpty else{exit(2)}}
     for mode in modes {
         let engine=["D1","D2"].contains(mode) ? Engine(config):nil
         if let engine {

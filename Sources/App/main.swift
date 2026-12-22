@@ -33,7 +33,7 @@ struct Control:View {
                     }.padding(12).background(.background,in:RoundedRectangle(cornerRadius:13))
                 }
                 HStack{
-                    TextField("输入指令，按回车预览",text:$s.text).textFieldStyle(.plain).onSubmit{s.submit(s.text)}
+                    TextField("输入指令，按回车预览",text:Binding(get:{s.text},set:{s.editing($0)})).textFieldStyle(.plain).onSubmit{s.submit(s.text)}
                     Button {s.toggleVoice()}label:{Image(systemName:s.listening ? "mic.fill":"mic").foregroundStyle(s.listening ? Color.red:.primary)}.buttonStyle(.plain).help("持续聆听")
                     Button {s.submit(s.text)}label:{Image(systemName:"arrow.up.circle.fill").font(.title2)}.buttonStyle(.plain).foregroundStyle(.indigo)
                 }.padding(12).background(.background,in:RoundedRectangle(cornerRadius:12))
@@ -82,6 +82,9 @@ struct Control:View {
                 ForEach(["P0 全量 AX","P1 通知缓存","P2 单帧文字","P3 连续文字","P4 局部文字","P7 自动","P8 网格"],id:\.self){Text($0).tag(String($0.prefix(2)))}
             }
             Picker("执行",selection:$s.method){Text("语义优先").tag("X2");Text("坐标").tag("X1");Text("语义点击").tag("X0")}
+            Toggle("双语 Zipformer（需安装语音包）",isOn:$s.offline)
+            if s.offline {Toggle("Silero 人声检测",isOn:$s.vad)}
+            Toggle("开启后等「小糖」再接收指令",isOn:$s.wake)
             Picker("语音",selection:$s.speech){Text("等待最终结果").tag("final");Text("预取").tag("prefetch");Text("稳定滚动").tag("stable")}
             Picker("停顿",selection:$s.pause){ForEach([250,350,600],id:\.self){Text("\($0) ms").tag($0)}}
             Toggle("用「然后」分隔多步指令，最多六步",isOn:$s.multi)
@@ -131,14 +134,42 @@ final class Panel:NSPanel{override var canBecomeKey:Bool{true}}
             }
         };pressure?.resume()
         timer=Timer.scheduledTimer(withTimeInterval:0.3,repeats:true){[weak self] _ in MainActor.assumeIsolated{self?.poll()}}
-        show()
+        if CommandLine.arguments.contains("--smoke-test"){
+            Task { await smoke() }
+        }else{panel.orderFrontRegardless()}
+    }
+    func smoke()async{
+        let s=session
+        s.submit("点右边的收藏")
+        await s.job?.value
+        guard let right=s.preview,let r=right.snapshot.get(right.action.target),r.center.x>500 else{exit(1)}
+        s.submit("不，左边的")
+        await s.job?.value
+        guard let left=s.preview,let l=left.snapshot.get(left.action.target),l.center.x<500 else{exit(2)}
+        s.confirm(right)
+        guard s.preview?.nonce==left.nonce else{exit(3)}
+        s.confirm(left)
+        await s.job?.value
+        guard s.gate.history==[.press] else{exit(4)}
+        s.submit("点收藏")
+        await s.job?.value
+        guard s.choices.count==2 else{exit(5)}
+        s.submit("第二个")
+        await s.job?.value
+        guard s.preview != nil else{exit(6)}
+        s.stop()
+        guard s.preview==nil,s.gate.history.isEmpty else{exit(7)}
+        print("PASS synthetic preview, correction, confirmation, disambiguation and stop")
+        exit(0)
     }
     func poll(){
         let s=session
+        if let t=s.preview,!s.demo,NSWorkspace.shared.frontmostApplication?.processIdentifier != t.snapshot.pid {s.stop("前台已变化")}
         if let t=s.preview,now()-t.snapshot.time>15{s.stop("预览已过期")}
         if let c=s.context,now()-c.time>15{s.stop("编号已过期")}
         if !s.demo && ((s.wasTrusted && !AXIsProcessTrusted()) || (s.wasVisible && !CGPreflightScreenCaptureAccess())){s.wasTrusted=false;s.wasVisible=false;s.stop("权限已变化")}
-        if s.listening && (AVCaptureDevice.authorizationStatus(for:.audio) != .authorized || SFSpeechRecognizer.authorizationStatus() == .denied) && AVCaptureDevice.authorizationStatus(for:.audio) != .notDetermined {s.stop("请检查录音和语音识别权限")}
+        if s.listening && (AVCaptureDevice.authorizationStatus(for:.audio) != .authorized || (!s.offline && SFSpeechRecognizer.authorizationStatus() == .denied)) && AVCaptureDevice.authorizationStatus(for:.audio) != .notDetermined {s.stop("请检查录音和语音识别权限")}
+        if let monitor,!CGPreflightListenEventAccess(){NSEvent.removeMonitor(monitor);self.monitor=nil;s.monitorAvailable=false;s.stop("输入监听权限已撤销")}
         if monitor==nil && CGPreflightListenEventAccess(){
             monitor=NSEvent.addGlobalMonitorForEvents(matching:[.keyDown,.leftMouseDown,.rightMouseDown,.scrollWheel,.leftMouseDragged,.mouseMoved]){[weak self] e in
                 guard let self,e.cgEvent?.getIntegerValueField(.eventSourceUserData) != synthetic else{return}
@@ -154,6 +185,7 @@ final class Panel:NSPanel{override var canBecomeKey:Bool{true}}
     @objc func show(){panel.makeKeyAndOrderFront(nil)}
 }
 MainActor.assumeIsolated {
+signal(SIGPIPE,SIG_IGN)
 let app=NSApplication.shared
 app.setActivationPolicy(.accessory)
 let delegate=Delegate()

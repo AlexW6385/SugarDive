@@ -1,0 +1,10 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+python3 -m venv .build/speech
+.build/speech/bin/pip install sherpa-onnx==2.0.4 numpy
+name=sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05
+mkdir -p .build/asr
+curl -fL --retry 2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$name.tar.bz2" -o .build/asr.tar.bz2
+tar -xjf .build/asr.tar.bz2 -C .build/asr --strip-components 1
+curl -fL --retry 2 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx -o .build/asr/silero_vad.onnx

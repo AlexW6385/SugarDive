@@ -9,7 +9,7 @@ public enum Provider:String,Codable,CaseIterable,Sendable {
     }
 }
 public struct Config:Codable,Sendable {
-    public var provider:Provider, model:String, port:Int, context=2048, maxOutput=64, constrained=true
+    public var provider:Provider, model:String, port:Int, context=1024, maxOutput=48, constrained=true
     public init(_ provider:Provider = .ollama,_ model:String="qwen3.5:0.8b",port:Int?=nil){
         self.provider=provider;self.model=model;self.port=port ?? provider.port
     }
@@ -43,6 +43,26 @@ public final class Engine {
         let list=try await send(ollama ? "api/tags":"v1/models",nil,timeout:2)
         return (list[ollama ? "models":"data"] as? [[String:Any]])?.contains{ $0[ollama ? "name":"id"] as? String==config.model && $0["remote_host"]==nil } ?? false
     }
+    // Synthetic images only. This route has no executor and receives no live screen data.
+    public func locate(png:Data,goal:String,candidates:String) async throws -> CGPoint{
+        let local=config.provider == .ollama
+        let prompt="Find "+goal+". Return ONLY JSON {\"x\":0.5,\"y\":0.5} normalized to image from top left. "+candidates
+        let image=png.base64EncodedString()
+        var message:[String:Any]=["role":"user","content":prompt]
+        if local {message["images"]=[image]}
+        else{message["content"]=[["type":"text","text":prompt],["type":"image_url","image_url":["url":"data:image/png;base64,"+image]] as [String:Any]]}
+        var body:[String:Any]=["model":config.model,"messages":[message],"stream":false]
+        if local {
+            body["think"]=false;body["format"]="json";body["keep_alive"]="10s"
+            body["options"]=["num_ctx":1024,"num_predict":48,"temperature":0]
+        }else{body["max_tokens"]=48;body["temperature"]=0}
+        let obj=try await send(local ? "api/chat":"v1/chat/completions",body,timeout:20)
+        let first=(obj["choices"] as? [[String:Any]])?.first
+        guard let raw=((local ? obj:first)?["message"] as? [String:Any])?["content"] as? String else{throw Problem.invalid}
+        let d=try JSONDecoder().decode([String:Double].self,from:Data(raw.utf8))
+        guard d.count==2,let x=d["x"],let y=d["y"],(0..<1).contains(x),(0..<1).contains(y) else{throw Problem.invalid}
+        return CGPoint(x:x,y:y)
+    }
     public func decide(_ goal:String,_ snapshot:Snapshot,short:Bool=true,timeout:Double=8) async throws -> Action{
         var choices=["ask":Action(.ask)]
         let all=snapshot.elements.filter{$0.enabled}.sorted{a,b in
@@ -63,7 +83,7 @@ public final class Engine {
         let local=config.provider == .ollama
         var body:[String:Any]=["model":config.model,"messages":messages,"stream":false]
         if local {
-            body["think"]=false;body["keep_alive"]="60s"
+            body["think"]=false;body["keep_alive"]="10s"
             body["options"]=["temperature":0,"num_ctx":config.context,"num_predict":config.maxOutput]
             if short && config.constrained { body["format"]=schema } else {body["format"]="json"}
         }else{

@@ -21,7 +21,7 @@ for product in SugarDive Lab; do
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
- if [[ $product == SugarDive ]]; then plutil -insert LSUIElement -bool YES "$target/Info.plist"; fi
+ if [[ $product == SugarDive ]]; then mkdir -p "$target/Resources"; cp Scripts/recognize.py "$target/Resources/"; plutil -insert LSUIElement -bool YES "$target/Info.plist"; fi
  codesign --force --sign "${SIGN_IDENTITY:--}" "$product.app"
  codesign --verify --strict "$product.app"
 done

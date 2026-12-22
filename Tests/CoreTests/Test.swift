@@ -63,3 +63,51 @@ import Testing
         #expect(try Action.parse(a.json)==a)
     }
 }
+@Test func dragInterruption() throws {
+    for interrupt in 0...25{
+        var held=false,count=0,ups=0
+        do {
+            try Trajectory.drag(from:.zero,to:CGPoint(x:200,y:40),check:{
+                if count==interrupt{throw Problem.stale}
+            },post:{_,_ in held=true;count+=1},release:{_ in held=false;ups+=1})
+        } catch Problem.stale {}
+        #expect(!held)
+        #expect(count==interrupt)
+        #expect(ups==(interrupt==0 ? 0:1))
+    }
+}
+@Test func switches() throws{
+    var g=Gate()
+    let s=Scene(0,seed:42).snapshot
+    var old=[Ticket]()
+    for _ in ["A","D","A"]{
+        g.revoke(.paused);g.revoke(.planning)
+        let current=try g.offer(Local.decide("点收藏",s),s,g.epoch)
+        for t in old{#expect(throws:Problem.self){try g.claim(t,s,confirmed:true,at:0.4)}}
+        old.append(current)
+    }
+    try g.claim(old.last!,s,confirmed:true,at:0.4)
+}
+@Test func padding()throws{
+    for turn in 0...3 {
+        let m=Mapping(source:CGRect(x:-260,y:60,width:400,height:200),content:CGRect(x:50,y:100,width:600,height:300),turns:turn)
+        #expect(try m.quartz(CGPoint(x:350,y:250))==CGPoint(x:-60,y:160))
+        #expect(throws:Problem.self){try m.quartz(.zero)}
+    }
+}
+@Test func securityBoundaries()throws{
+    var s=Scene(20,seed:42).snapshot
+    let id=s.focus!
+    let a=Action(.typeText,id,text:"正文")
+    try a.validate(s)
+    s.focus=nil
+    #expect(throws:Problem.self){try a.validate(s)}
+    s.focus=id
+    let i=s.elements.firstIndex{$0.id==id}!
+    s.elements[i].role="AXSecureTextField"
+    #expect(throws:Problem.self){try a.validate(s)}
+    s.elements[i].role="text"
+    s.elements[i].rect.origin.x = -1000
+    #expect(throws:Problem.self){try a.validate(s)}
+    #expect(throws:Problem.self){try Action(.press,99999).validate(s)}
+}

@@ -1,0 +1,13 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p .build/samples
+i=0
+for sentence in '点右边的收藏' '点左边的收藏' '下翻半页' '停止' '第二个' '点右边，不，左边的' '打开，算了' '选择 Star' '移到右上角' '不要删除'; do
+ i=$((i+1))
+ say -v Tingting -o ".build/samples/$i.wav" --data-format=LEI16@16000 "$sentence"
+done
+for pause in 250 350 600; do
+ echo "pause=$pause"
+ .build/speech/bin/python Scripts/recognize.py .build/asr test "$pause" .build/samples/*.wav
+done

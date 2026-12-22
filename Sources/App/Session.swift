@@ -24,8 +24,12 @@ import Speech
     @Published var provider=Provider.ollama
     @Published var port="11439"
     @Published var method="X2"
+    @Published var offline=false
+    @Published var vad=true
+    @Published var wake=false
+    var awake=false
     @Published var speech="final"
-    @Published var pause=350
+    @Published var pause=600
     var gate=Gate(),job:Task<Void,Never>?,delay:Task<Void,Never>?,client:Engine?
     let desktop=Desktop(),mic=Microphone(),pixels=Pixels(),interlock=Interlock()
     var overlay=[NSPanel](),context:Snapshot?,previousGoal="",lastPartial="",remaining=[String](),depth=0
@@ -59,17 +63,26 @@ import Speech
     func toggleVoice(){
         if listening {stop();return}
         stop("");listening=true;phase="在听";message="说「停止」结束，敏感操作请手动完成。"
+        awake = !wake
+        if wake {phase="等待「小糖」"}
+        mic.offline=offline;mic.vad=vad;mic.pause=pause
         mic.emit={ [weak self] event in self?.voice(event) };mic.start()
     }
     func voice(_ event:VoiceEvent){
         switch event {
         case .failure:stop("设备端中文识别不可用，请检查语言包和权限，或打字。")
         case .onset:
+            guard awake else{return}
             if gate.phase == .executing || gate.phase == .verifying {pendingVoice=true}
-            if gate.phase != .clarifying {invalidate(.listening)}
+            if gate.phase != .clarifying {invalidate(.listening);remaining=[]}
             delay?.cancel();phase="在听"
         case .partial(let q),.final(let q):
             if q=="停" || ["停止","算了","取消","停下"].contains(where:q.contains){stop();return}
+            if !awake {
+                guard q.contains("小糖") else{return}
+                if case .final=event{awake=true;phase="在听";message="已唤醒，请说指令"}
+                return
+            }
             text=q;delay?.cancel()
             if case .final=event {
                 lastPartial=""
@@ -77,7 +90,7 @@ import Speech
                 if q==voiceFinal {voiceFinal="";return}
                 submit(q);return
             }
-            if preview != nil {invalidate(.listening)}
+            if preview != nil || gate.phase == .planning {invalidate(.listening)}
             if speech != "final",!demo,context==nil,AXIsProcessTrusted(),lastPartial.isEmpty {
                 Task{_ = try? await desktop.observe(cached:true)}
             }
@@ -92,14 +105,22 @@ import Speech
             }
         }
     }
+    func editing(_ new:String){
+        if preview != nil || [.planning,.executing,.verifying].contains(gate.phase) {
+            invalidate(.listening);remaining=[];phase="已取消上个计划";message="请提交新指令"
+        }
+        text=new
+    }
     func submit(_ input:String){
         var q=input.trimmingCharacters(in:.whitespacesAndNewlines)
         if ["停止","停","取消","算了"].contains(q){stop();return}
+        if ["不要","等下","别动"].contains(where:q.contains){stop();return}
         if let s=context,!choices.isEmpty {
             let n=Int(q) ?? ["第一个","第二个","第三个","第四个","第五个","第六个","第七个","第八个","第九个"].firstIndex(of:q).map{$0+1}
             if let n,choices.indices.contains(n-1){choose(n-1,s);return}
         }
         guard !q.isEmpty,!["不要","等下","改成"].contains(where:q.hasSuffix) else{message="请补充完整指令";return}
+        if q.contains("不对") || q.contains("改成") {q=q.replacingOccurrences(of:"不对，",with:"不，").replacingOccurrences(of:"改成",with:"不，")}
         if let part=q.components(separatedBy:"不，").last,q.contains("不，"){
             let base=q.components(separatedBy:"不，")[0]
             if !base.isEmpty{previousGoal=base}
@@ -195,6 +216,14 @@ import Speech
         preview=nil;clearOverlay();phase="正在复核"
         job=Task{
             do{
+                if !demo,let target=t.snapshot.get(t.action.target),target.role=="OCR" {
+                    guard CGPreflightScreenCaptureAccess() else{throw Problem.denied}
+                    let fresh=try await pixels.read(t.snapshot,mode:"P2")
+                    try check(t.epoch)
+                    for id in [t.action.target,t.action.to].compactMap({$0}){
+                        guard let previous=t.snapshot.get(id),fresh.contains(where:{$0.label==previous.label && $0.rect.contains(previous.center)}) else{throw Problem.stale}
+                    }
+                }
                 let s=demo ? t.snapshot:try await desktop.review(t)
                 try check(t.epoch)
                 try gate.claim(t,s,confirmed:manual,auto:auto)
