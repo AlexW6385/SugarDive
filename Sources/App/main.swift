@@ -247,7 +247,7 @@ final class Panel: NSPanel { override var canBecomeKey: Bool { true } }
             [
                 "--permissions", "--request-audio", "--request-ax", "--request-screen", "--request-input",
                 "--audio-check", "--lab-ax", "--lab-vision", "--capture", "--capture-quick", "--lab-drag",
-                "--lab-click", "--lab-scroll",
+                "--lab-click", "--lab-scroll", "--app-check",
             ].contains(arg)
         {
             Task { await Diagnostics.run(arg, session: session) }

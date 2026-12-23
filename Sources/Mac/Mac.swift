@@ -415,6 +415,9 @@ public actor Desktop {
         }
         return false
     }
+    // Whether the app reported any change since the action. A plain button has no state of its own, so
+    // this is a hint for the person and never counts as verified.
+    public func responded(_ t: Ticket) -> Bool { observed == t.snapshot.pid && version != t.snapshot.version }
     private func changed(_ t: Ticket, _ old: AXUIElement, _ before: Element) throws -> Bool {
         if t.action.op == .drag, let dest = t.action.to, let ref = refs[dest],
             let previous = t.snapshot.get(dest)

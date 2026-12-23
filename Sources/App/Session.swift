@@ -485,7 +485,14 @@ import SwiftUI
                 try check(t.epoch)
                 gate.finish(t.action.op, verified: ok)
                 phase = ok ? "已核验" : "结果未知"
-                message = ok ? (demo ? "模拟完成 · 可切换到前台窗口" : "已观察到目标变化") : "请核对窗口，不会自动重试"
+                if ok {
+                    message = demo ? "模拟完成 · 可切换到前台窗口" : "已观察到目标变化"
+                } else {
+                    let responded = await desktop.responded(t)
+                    try check(t.epoch)
+                    message = responded ? "窗口有响应，但无法确认结果，请核对" : "没有观察到响应，请核对窗口，不会自动重试"
+                    if !remaining.isEmpty { message += "。后续 \(remaining.count) 步未执行" }
+                }
                 if ok && !remaining.isEmpty {
                     start(remaining.removeFirst())
                 } else {

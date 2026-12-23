@@ -56,6 +56,11 @@ import Speech
                     "trace:", await session.desktop.trace)
                 exit(1)
             }
+        case "--app-check":
+            do { try await AppCheck.run(session) } catch {
+                print("app failed at", stage, (error as? Problem).map { String(describing: $0) } ?? "error")
+                exit(1)
+            }
         default: break
         }
         status()

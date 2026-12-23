@@ -1,5 +1,6 @@
 #!/bin/bash
-# Every on-device check in one run. It only touches the Lab window that it opens itself.
+# Every on-device check in one run. It only acts in the Lab and in a Calculator that it opens itself.
+# System Settings and Font Book are opened to be read, never clicked. Apps already open are skipped.
 # Usage: Scripts/device-check [rounds]. The Lab checks repeat for that many rounds, one by default.
 # Keep hands off the mouse and keyboard while it runs: a front window change stops a check.
 set -u
@@ -37,6 +38,7 @@ if granted "$status" accessibility; then
     if granted "$status" screen; then run lab-vision "lab passed"; fi
   done
 fi
+if granted "$status" accessibility; then run app-check "app passed"; fi
 if granted "$status" screen; then run capture-quick "edge="; fi
 if granted "$status" speech; then run audio-check "speech vocabulary correct="; fi
 echo "== summary" | tee -a "$log"
