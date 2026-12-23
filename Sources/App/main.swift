@@ -29,8 +29,6 @@ final class Host: NSHostingView<Control> {
         panel.hasShadow = true
         panel.level = .floating
         panel.hidesOnDeactivate = false
-        // Buttons leave the keyboard with the app in front, only the text field takes it.
-        panel.becomesKeyOnlyIfNeeded = true
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let host = Host(rootView: Control(s: session))
@@ -42,7 +40,9 @@ final class Host: NSHostingView<Control> {
         }
         session.hands.release = { [weak self] in self?.giveUpKeyboard() }
         watch()
-        if let suite = CommandLine.arguments.dropFirst().first(where: { $0.hasPrefix("--") }) {
+        let suite = CommandLine.arguments.dropFirst().first { $0.hasPrefix("--") }
+        if suite == "--log" { session.record(to: CommandLine.arguments.last ?? "") }
+        if let suite, suite != "--log" {
             Task { await Check.run(String(suite.dropFirst(2)), session, CommandLine.arguments.last ?? "") }
         } else {
             panel.orderFrontRegardless()

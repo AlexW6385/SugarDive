@@ -14,6 +14,12 @@ public final class Microphone {
     /// Sound above the background level.
     public var voice: () -> Void = {}
     public var failed: (String) -> Void = { _ in }
+    /// How loud it is, from 0 to 1, a dozen times a second.
+    public var loudness: (Double) -> Void = { _ in }
+    /// Somebody spoke, but no words came out of it.
+    public var unclear: () -> Void = {}
+    /// What happens in here, step by step. Only set to find a problem.
+    public var note: ((String) -> Void)?
     /// Names on screen and command words. They bias the on-device recognizer and are not stored.
     public var vocabulary: () -> [String] = { [] }
     public private(set) var active = false
@@ -90,36 +96,62 @@ public final class Microphone {
         engine.attach(sink)
         engine.connect(input, to: sink, format: format)
         self.sink = sink
+        opened += 1
+        note?(
+            "open \(Int(format.sampleRate)) Hz, \(format.channelCount) ch, \(AVCaptureDevice.default(for: .audio)?.localizedName ?? "?")"
+        )
         // Plugging in headphones stops the engine. Pick up the new device and go on.
         observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) {
             [weak self] _ in
             guard let self, self.active else { return }
+            // Some devices also announce a change when they start, although nothing is different.
+            let new = self.engine.inputNode.outputFormat(forBus: 0)
+            let same = new.sampleRate == format.sampleRate && new.channelCount == format.channelCount
+            self.note?("configuration changed, running \(self.engine.isRunning), same \(same)")
+            if self.engine.isRunning, same { return }
             self.close()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if self.active { self.open() } }
         }
         engine.prepare()
         try engine.start()
     }
-    /// For checks: opens the microphone for a moment and says what arrived, without recognizing anything.
+    /// How often the microphone was opened, and what arrived since the last question.
+    private var opened = 0
+    public func report() -> String {
+        defer { gate.count = .init() }
+        return "opened \(opened) times, \(gate.count), floor \(gate.background)"
+    }
+    /// For checks: opens the microphone for a moment, without recognizing anything.
     public func probe(_ seconds: Double) async -> String {
-        gate.count = .init()
+        active = true
+        defer { stop() }
         do { try capture() } catch { return "failed: \(error)" }
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
-        close()
-        return "\(gate.count)"
+        return report()
     }
     private func take(_ buffer: AVAudioPCMBuffer) {
-        switch gate.take(buffer) {
+        let event = gate.take(buffer)
+        if let power = gate.reading() {
+            // From a whisper to a loud voice.
+            let level = Double(min(1, max(0, (10 * log10(max(power, 1e-9)) + 60) / 40)))
+            DispatchQueue.main.async { self.loudness(self.active ? level : 0) }
+        }
+        switch event {
         case nil: break
         case .loud: DispatchQueue.main.async { self.voice() }
         case .onset:
             DispatchQueue.main.async {
+                self.note?("speech starts")
                 self.begin()
                 self.voice()
             }
-        case .pause: DispatchQueue.main.async { self.gate.close()?.endAudio() }
+        case .pause:
+            DispatchQueue.main.async {
+                self.note?("pause")
+                self.gate.close()?.endAudio()
+            }
         }
     }
     /// For checks: sound from a file takes the same way as sound from the microphone.
@@ -138,7 +170,13 @@ public final class Microphone {
         request.contextualStrings = Array(vocabulary().prefix(100))
         let task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             DispatchQueue.main.async {
-                guard let self, self.active, let part = self.parts[id] else { return }
+                guard let self, self.active else { return }
+                // A request that has ended hears nothing more, so the next word needs a new one.
+                if error != nil || result?.isFinal == true { self.gate.drop(request) }
+                self.note?(
+                    "part \(id) final \(result?.isFinal == true) \(result?.transcriptions.map(\.formattedString) ?? []) \(error.map { "\(($0 as NSError).domain) \(($0 as NSError).code)" } ?? "")"
+                )
+                guard let part = self.parts[id] else { return }
                 if let result {
                     var seen = Set<String>()
                     let versions = result.transcriptions.map(\.formattedString).filter {
@@ -149,7 +187,10 @@ public final class Microphone {
                     // A cough ends in an error too, so one says little. Several in a row do.
                     self.failures =
                         self.failures.filter { now() - $0 < 20 } + (part.versions.isEmpty ? [] : [now()])
-                    if part.versions.isEmpty { self.parts[id] = nil }
+                    if part.versions.isEmpty {
+                        self.parts[id] = nil
+                        if self.gate.voiced { self.unclear() }
+                    }
                     self.update(id, part.versions, true)
                     if self.failures.count > 5 {
                         self.stop()
@@ -203,11 +244,15 @@ final class VoiceGate: @unchecked Sendable {
     /// What arrived so far, for checks.
     struct Count { var buffers = 0, steps = 0, loud = 0, power: Float = 0 }
     var count = Count()
+    var background: Float { lock.withLock { floor } }
+    /// At least a syllable was in the part that ended last.
+    var voiced: Bool { lock.withLock { total >= 8 } }
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recent = [AVAudioPCMBuffer](), waiting = false, floor: Float = 1e-5
     /// Loudness is judged in steps of 20 ms, however long the buffers are. These count steps.
-    private var run = 0, silence = 0, spoke = 0
+    private var run = 0, silence = 0, spoke = 0, total = 0
+    private var latest: Float?
     private var sum: Float = 0, samples = 0
 
     func open(_ new: SFSpeechAudioBufferRecognitionRequest) {
@@ -216,7 +261,24 @@ final class VoiceGate: @unchecked Sendable {
             recent = []
             request = new
             waiting = false
-            (silence, spoke) = (0, 0)
+            (silence, spoke, total) = (0, 0, 0)
+        }
+    }
+    /// The request has ended by itself.
+    func drop(_ old: SFSpeechAudioBufferRecognitionRequest) {
+        lock.withLock {
+            guard request === old else { return }
+            request = nil
+            recent = []
+            waiting = false
+            run = 0
+        }
+    }
+    /// The loudness of the last step, for every fourth one.
+    func reading() -> Float? {
+        lock.withLock {
+            defer { latest = nil }
+            return latest
         }
     }
     @discardableResult func close() -> SFSpeechAudioBufferRecognitionRequest? {
@@ -245,6 +307,7 @@ final class VoiceGate: @unchecked Sendable {
                 count.steps += 1
                 count.loud += loud ? 1 : 0
                 count.power = max(count.power, sum / Float(step))
+                if count.steps % 4 == 0 { latest = sum / Float(step) }
                 (sum, samples) = (0, 0)
                 if let e = hear(loud), e != .loud || out == nil { out = e }
             }
@@ -260,7 +323,7 @@ final class VoiceGate: @unchecked Sendable {
             return .onset
         }
         if loud {
-            (silence, spoke) = (0, spoke + 1)
+            (silence, spoke, total) = (0, spoke + 1, total + 1)
             return .loud
         }
         silence += 1
@@ -276,9 +339,10 @@ final class VoiceGate: @unchecked Sendable {
         // Once a request is on its way nothing may be dropped any more.
         if !waiting, recent.count > limit { recent.removeFirst(recent.count - limit) }
     }
-    /// Compares with a background level that follows quiet sound quickly and loud sound slowly.
+    /// Compares with a background level that follows quiet sound quickly and loud sound slowly. A soft
+    /// voice in front of a laptop can be as low as 0.002, so in a quiet room little is enough.
     func level(_ power: Float) -> Bool {
         floor = power < floor ? floor * 0.8 + power * 0.2 : min(floor * 1.004, 1e-3)
-        return power > min(max(floor * 6, 1.5e-5), 4e-4)
+        return power > min(max(floor * 6, 2e-6), 4e-4)
     }
 }

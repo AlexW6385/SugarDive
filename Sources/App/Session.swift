@@ -20,6 +20,8 @@ import SwiftUI
     @Published var typed = ""
     @Published var settings = false
     @Published private(set) var listening = false
+    /// How loud it is, so that the person can see that the microphone hears them.
+    @Published private(set) var level = 0.0
     @Published var mode: Listening { didSet { save() } }
     @Published var direct: Bool { didSet { save() } }
     @Published var readsScreen: Bool { didSet { save() } }
@@ -52,6 +54,14 @@ import SwiftUI
             self?.listening = false
             self?.flow.say(why)
         }
+        mic.loudness = { [weak self] l in
+            guard let self, abs(l - level) > 0.04 else { return }
+            level = l
+        }
+        mic.unclear = { [weak self] in
+            guard let flow = self?.flow, flow.heard.isEmpty, flow.phase == .idle else { return }
+            flow.say("听到了声音，但没听出字，再说一次")
+        }
         keys.confirm = { [weak self] in self?.submit() }
         keys.cancel = { [weak self] in self?.flow.cancel() }
         mic.vocabulary = { [weak self] in Transcript.expected(self?.flow.labels ?? []) }
@@ -70,8 +80,26 @@ import SwiftUI
     }
     private func refresh() {
         objectWillChange.send()
+        write("flow \(flow.phase) heard「\(flow.heard)」 says「\(flow.message)」")
         Marks.show(flow)
         keys.active = flow.phase == .preview
+    }
+
+    // MARK: Finding problems
+
+    private var log: FileHandle?, written = "", reported = 0.0
+    /// Started with --log and a path. The file then holds everything that was understood, so this is only
+    /// for finding a problem together with the person.
+    func record(to path: String) {
+        FileManager.default.createFile(atPath: path, contents: nil)
+        log = FileHandle(forWritingAtPath: path)
+        mic.note = { [weak self] in self?.write("mic " + $0) }
+        write("start")
+    }
+    private func write(_ line: String) {
+        guard let log, line != written else { return }
+        written = line
+        log.write(Data("\(String(format: "%.2f", now())) \(line)\n".utf8))
     }
 
     // MARK: Listening
@@ -91,6 +119,7 @@ import SwiftUI
     func sleep() {
         listening = false
         held = false
+        level = 0
         mic.stop()
         objectWillChange.send()
     }
@@ -137,7 +166,7 @@ import SwiftUI
 
     /// For checks: plays a recording at its real pace through the same path as the microphone. Returns
     /// when the last loud moment was.
-    func rehearse(_ file: URL) async throws -> Double {
+    func rehearse(_ file: URL, _ gain: Float = 1) async throws -> Double {
         let audio = try AVAudioFile(forReading: file)
         listening = true
         awakeUntil = 0
@@ -153,6 +182,7 @@ import SwiftUI
         while audio.framePosition < audio.length {
             guard let b = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: n) else { break }
             try audio.read(into: b, frameCount: n)
+            for i in 0..<Int(b.frameLength) { b.floatChannelData![0][i] *= gain }
             await push(b)
         }
         let end = lastVoice
@@ -168,6 +198,10 @@ import SwiftUI
     // MARK: Events
 
     func tick() {
+        if log != nil, listening, now() - reported > 1 {
+            reported = now()
+            write("mic " + mic.report())
+        }
         if released > 0, now() - released > 0.35 {
             // The final transcript did not come in time. The last partial one is good enough.
             released = 0

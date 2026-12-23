@@ -20,6 +20,7 @@ struct Control: View {
                     Image(systemName: s.listening ? "mic.fill" : "mic").font(.title3).foregroundStyle(.white)
                         .frame(width: 34, height: 34)
                         .background(s.listening ? Color.red : .indigo, in: Circle())
+                        .background { Circle().fill(Color.red.opacity(0.35)).scaleEffect(1 + s.level * 0.55) }
                 }.buttonStyle(.plain).help(s.listening ? "停止听" : "开始听")
                 Text(flow.heard.isEmpty ? flow.message.isEmpty ? "说或输入一句指令" : flow.message : flow.heard)
                     .font(flow.heard.isEmpty ? .callout : .callout.weight(.semibold)).lineLimit(3).fixedSize(

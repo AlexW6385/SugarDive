@@ -41,7 +41,8 @@ case ${1:-all} in
   voice)
     say_all talk 点分享 确定 点右边的收藏 确定 点收藏 左边的 往下翻半页 滚到底部 回到顶部 打开蓝牙 好的 搜索天气 确定 在备注里输入你好 确定 点分享 不点右边的收藏 算了 \
       往下滚一点 点保存为模板 确定
-    run --check-voice "$work/talk"
+    cp -R "$work/talk" "$work/quiet"
+    run --check-voice "$work/talk" && run --check-voice "$work/quiet"
     ;;
   text) [[ -n ${CI:-} ]] && run --check-text ;;
   web)

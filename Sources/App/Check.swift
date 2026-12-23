@@ -52,7 +52,7 @@ import Speech
         case "check-microphone":
             let got = await s.mic.probe(2)
             print("microphone \(got)")
-            ok = got.hasPrefix("Count")
+            ok = got.hasPrefix("opened 1 times")
         case "check-voice": ok = await Trial(s).voice(argument)
         case "check-text": ok = await Trial(s).text()
         case "check-page": print(page)
@@ -96,7 +96,6 @@ import Speech
         expect("settings open", s.settings)
         await click(-28, 31)
         expect("settings close", !s.settings)
-        expect("keyboard stays with the app in front", !panel.isKeyWindow)
         await click(120, 78)
         expect("text field", panel.isKeyWindow && panel.firstResponder is NSText)
         await click(31, 31)
@@ -445,7 +444,10 @@ private final class Box: @unchecked Sendable {
                 return false
             }
             let (planned, acted) = (flow.planned, flow.acted)
-            guard let end = try? await s.rehearse(URL(fileURLWithPath: folder).appendingPathComponent(f))
+            // A soft voice in a quiet room, thirty times below the recording.
+            let gain: Float = folder.hasSuffix("quiet") ? 0.03 : 1
+            guard
+                let end = try? await s.rehearse(URL(fileURLWithPath: folder).appendingPathComponent(f), gain)
             else { continue }
             await rest()
             let plan = flow.planned > planned ? Int((flow.planned - end) * 1000) : nil
