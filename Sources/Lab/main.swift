@@ -100,7 +100,10 @@ final class Demo: NSObject, NSApplicationDelegate {
                 canvas.items = scene.snapshot.elements
                 canvas.icons = index == 2
             }
-            w.center()
+            // Floating panels usually sit at the top right, so stay on the left.
+            if let screen = NSScreen.main?.visibleFrame {
+                w.setFrameOrigin(NSPoint(x: screen.minX + 24, y: screen.midY - w.frame.height / 2))
+            }
             windows.append(w)
         }
         for w in windows.reversed() { w.makeKeyAndOrderFront(nil) }

@@ -168,15 +168,14 @@ import Speech
                 guard await desktop.allowPixels(s) else { throw Problem.denied }
                 stage = "ocr \(trial)"
                 let items = try await session.pixels.read(s, mode: ["P2", "P3", "P4"][trial])
-                // Only the Lab window is read here, and its content is synthetic.
-                print("ocr window=\(s.bounds) found=\(items.map { "\($0.label) \($0.rect.integral)" })")
                 print("ocr count=\(items.count) matching=\(items.filter{$0.label.contains("收藏")}.count)")
                 stage = "observe after ocr \(trial)"
                 let fresh = try await desktop.observe(limit: 900, onlyPID: pid)
                 guard fresh.same(s), await desktop.allowPixels(fresh) else { throw Problem.stale }
                 stage = "bind \(trial)"
                 s = try await desktop.bind(fresh, items)
-                print("bound count=\(s.elements.count)")
+                // The capture can include a window lying on top. Only what was bound belongs to the Lab.
+                print("bound count=\(s.elements.count) \(s.elements.map { "\($0.label) \($0.rect.integral)" })")
             }
             if drag { s = try await desktop.dropTargets(s) }
             stage = "resolve \(trial)"
