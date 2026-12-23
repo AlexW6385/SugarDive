@@ -6,7 +6,7 @@
 
 | Check | Result |
 |---|---|
-| Test window: click, type, menus, double and right click, drag, scroll, drawn text, two steps | 31 of 31, twice in a row |
+| Test window: click, type, menus, double and right click, drag, scroll, drawn text, two steps | 31 of 31, four runs in a row |
 | Calculator: 点7, 点3, 点5, 点加, 点4, 点等于 | 739 |
 | System Settings and Font Book: say each unique name, find the same control | 22 of 22, 35 of 35 |
 | 30 sentences, read by a voice of macOS | 30 understood, 25 of them word for word |
@@ -34,6 +34,7 @@ Three more voices of macOS speak Chinese very unclearly. Only 12 to 16 of their 
 
 ## Not verified
 
+- Answering with Return on macOS 27. Escape works there in the same way, and both work on the test machine.
 - A person speaking into the microphone. It delivers sound as expected, but all sentences so far came from files.
 - Holding the right Option key, and the name 「小糖」.
 - Chinese names through the offline translation. It is not installed on either machine.

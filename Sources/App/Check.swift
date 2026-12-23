@@ -333,11 +333,13 @@ private final class Box: @unchecked Sendable {
             ])
         return await answers(app.processIdentifier) && phrases
     }
-    /// Return and Escape, pressed while the test window has the keyboard.
+    /// Return and Escape, pressed while the test window has the keyboard. Escape is also the emergency stop
+    /// of programs that operate a Mac, such as one that started this check, so only a test machine gets it.
     private func answers(_ pid: pid_t) async -> Bool {
         var ok = true
-        for (name, code, want) in [("Escape", 53, false), ("Return", 36, true)] as [(String, CGKeyCode, Bool)]
-        {
+        var keys: [(String, CGKeyCode, Bool)] = [("Return", 36, true)]
+        if ProcessInfo.processInfo.environment["CI"] != nil { keys.append(("Escape", 53, false)) }
+        for (name, code, want) in keys {
             flow.submit("点分享")
             await rest()
             // An answer in the first moment would not be one.
