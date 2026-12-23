@@ -35,7 +35,11 @@ Commands such as 保存 or 全屏 go to the button or menu item of the front app
 
 ## Mishearing
 
-Recognition is less sure than the screen. Names on screen and of apps are given to the recognizer in advance. Of the versions it returns, the first one that makes sense here is taken. If none does, the sounds are compared with every command and every name that could be meant right now. An exact match in sound counts, a close one is asked about.
+Recognition is less sure than the screen. Names on screen and of apps are given to the recognizer in advance. Of the versions it returns, the first one that makes sense here is taken. The last guess it made while somebody was speaking counts as one more version, because it is sometimes right where the final ones are not. If none makes sense, the sounds are compared with every command and every name that could be meant right now. An exact match in sound counts, a close one is asked about.
+
+After 切换到 only an open app can be meant. If its name was not understood, the closest one is taken, or the open ones are shown to choose from.
+
+A room is never silent. Speech has to be clearly louder than the room for a tenth of a second, or a little louder for most of half a second, before anything is recognized. A key or the mouse is over before that, and nothing is lost by waiting, because the last 0.8 s are kept. What still gets through mostly comes back as 嗯, which therefore means nothing here. A 确定 that is much softer than the request before it came from somewhere else and does not count.
 
 ## Safety
 

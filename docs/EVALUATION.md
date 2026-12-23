@@ -1,40 +1,34 @@
 # Measurements
 
-2026-12-23. A MacBook Air with M2 and 8 GB, macOS 27.2.1, and the macOS 26 test machine of GitHub. `Scripts/check` repeats everything here except the tables with other voices and phrases. Its target in most checks is Lab.app, which writes what happened to it into a status line, so a click counts only when the right thing received it.
-
-## On the Mac
+2026-12-23, on a MacBook Air with M2 and 8 GB, macOS 27.2.1. `Scripts/check` repeats everything here except the older voices and the phrases of Voice Control. Its target in most checks is Lab.app, which writes what happened to it into a status line, so a click counts only when the right thing received it.
 
 | Check | Result |
 |---|---|
 | Panel: each control with the mouse, the text field, holding the right Option key | 11 of 11 |
 | Test window: click, type, menus, double and right click, drag, scroll, drawn text, two steps, Return | 32 of 32 |
 | Calculator: 点7, 点3, 点5, 点加, 点4, 点等于 | 739 |
-| Switching between Calculator, Chrome, Safari and the test window | 30 of 30, mostly in 0.17 s |
-| System Settings and Font Book: say each unique name, find the same control | 22 of 22, 35 of 35 |
+| Opening and switching between Calculator, Chrome, Safari and the test window, the mute key | all, mostly in 0.17 s |
+| TextEdit: windows, typing Chinese and English, undo, also with the iFlytek and the WeType input method on, which still work afterwards | all |
+| A test page in Chrome and in Safari, then closing its tab | 13 of 13 each |
+| System Settings and Font Book: say each unique name, find the same control | 22 of 22, 36 of 36 |
 | 24 sentences as one conversation, from recorded sound to action | 24 |
-| The same, thirty times softer | 24 |
-| 打开计算器, 打开 Chrome, 切回去 and so on, from recorded sound | 6 of 6 |
-| The conversation ten times, 13 minutes | the same every time, no slower at the end, 46 MB as at the start |
+| The same, thirty times softer | 22 |
+| 打开计算器, 打开 Chrome, 切回去 and so on, from recorded sound | 5 of 6, one 切换到 Chrome went to Calculator |
 
-On the test machine the same checks pass, and so do TextEdit with a pinyin input method active (20 steps) and a test page in Chrome, Firefox and Safari (12 of 12 each).
+## Through the room
 
-## Through the microphone
+`Scripts/check listen` speaks with a voice of macOS through the loudspeaker into the microphone, at half the volume. The mouse clicks the button of the panel, and everything else is as for a person: sentences for the test window, opening, switching and quitting apps, holding the key, and the name 「小糖」.
 
-On the test machine a virtual cable leads from the loudspeaker to the microphone. The mouse clicks the button of the panel, a voice of macOS speaks, and everything else is as for a person.
-
-| | Understood and done |
+| Version | Right |
 |---|---|
-| normal or slow | 44 of 44 |
-| very fast, 300 words a minute | 20 of 22 |
-| thirty times softer | 22 of 22 |
-| with a fan in the room | 22 of 22 |
-| with a loud one, about 10 dB below the voice | 15 of 16 |
-| a web page in Chrome, with tabs, reload and zoom | 27 of 27 |
-| opening, switching and quitting apps by name | 16 of 17 |
+| the first one that was tried this way | 35 of 41 |
+| after the changes for noise and lost syllables | 36 of 42 |
+| after those for the names of apps, twice | 38 of 42 |
+| the present one | 12 of 12, then somebody needed the Mac |
 
-Holding the key, the name 「小糖」, turning the microphone on and off quickly, changing it while listening, three phrases in a row and a phrase after 45 seconds of silence all work. The app that failed was 切换到 Chrome, where the recognizer wrote 切换到所有.
+What went wrong at last was a very soft sentence without any words, 回去 for 切回去, and pro for Chrome. The present version asks about the second, and takes pro for Chrome when no other open app comes close.
 
-`Scripts/check listen` repeats the main part of this. The free minutes of the test machine ran out during these trials, so the last changes, such as going on with 然后 after a pause or understanding 打开 Chrome 搜索天气, were only checked on the Mac and with recorded sound.
+At a desk where somebody was typing, noise opened a request 19 times in two minutes with the old rule. The same sound does so 4 times with the new one.
 
 ## Time
 
@@ -47,7 +41,7 @@ Holding the key, the name 「小糖」, turning the microphone on and off quickl
 | | the same, text the app draws itself | 1.6 to 1.9 s |
 | right Option key pressed | microphone open | 0.12 s |
 
-Of the 0.25 s, 0.16 s is the pause that shows that the phrase is over, and about 0.06 s is recognition. Listening while nobody speaks takes 3 % of one core. It uses 46 MB of memory.
+Of the 0.25 s, 0.16 s is the pause that shows that the phrase is over, and about 0.06 s is recognition. Listening while nobody speaks takes 2 to 4 % of one core. It uses 46 MB of memory, also after 13 minutes without a break.
 
 ## Phrases
 
@@ -58,9 +52,9 @@ The older voices of macOS speak Chinese very unclearly. The recognizer writes �
 ## Not verified
 
 - A person speaking. All sentences so far were read by voices of macOS.
-- Chinese names through the offline translation. It is not installed on either machine. The button for it opens the question of the system, but nothing was downloaded.
+- Chinese names through the offline translation. The button for it opens the question of the system, but nothing was downloaded.
 - Keys for volume, music and brightness, except mute. Screenshot, screen lock and Mission Control by voice.
-- Escape on macOS 27. Return works there, and both work on the test machine.
+- Escape on macOS 27. It is also the emergency stop of the program that ran the checks. Return works.
 - Running for days.
 
 ## Found on the way
@@ -76,6 +70,9 @@ The older voices of macOS speak Chinese very unclearly. The recognizer writes �
 | 点删除账户 pressed 删除 | unknown words were skipped | every word has to be explained |
 | Short words were missed by the real microphone only | a tap on the input delivers sound every 100 ms | an audio sink, every 11 ms |
 | A double click right after a click did nothing | lists of macOS 27 count clicks themselves | the double click waits for its turn |
+| A chair or the keyboard said yes | the recognizer returns 嗯 for noise, and 嗯 meant 确定 | noise opens a request less often, and 嗯 means nothing |
+| 切换到 Chrome became 切换到所有 | the final transcript is worse than the last guess before it | both count |
+| 关闭标签页 did nothing in Chrome with one tab | it was taken for that tab, which cannot be closed as a control | it is always the command |
 | Return cancelled instead of confirming | it went to the front app | Return and Escape belong to SugarDive while it asks |
 | Web pages looked empty | browsers describe them only when asked | asked when a window turns out empty |
 | Latin letters became pinyin | an input method was active | switched off while typing |
