@@ -53,12 +53,20 @@ private func state(_ e: AXUIElement) -> String {
     return ""
 }
 private func hit(_ point: CGPoint) throws -> AXUIElement {
-    var e: AXUIElement?
-    guard
-        AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &e)
-            == .success, let e
-    else { throw Problem.denied }
-    return e
+    for attempt in 0..<10 {
+        if attempt > 0 { usleep(20_000) }
+        var e: AXUIElement?
+        guard
+            AXUIElementCopyElementAtPosition(
+                AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &e) == .success, let e
+        else { throw Problem.denied }
+        var owner: pid_t = 0
+        // The highlight stays on screen briefly after it is ordered out. Wait for it instead of
+        // reporting the target as covered. The control panel itself still counts as cover.
+        if AXUIElementGetPid(e, &owner) == .success, owner == getpid() { continue }
+        return e
+    }
+    throw Problem.denied
 }
 private func inside(_ child: AXUIElement, _ parent: AXUIElement) -> Bool {
     var e: AXUIElement? = child
@@ -263,11 +271,13 @@ public actor Desktop {
         }
         return copy
     }
-    private func identity(_ s: Snapshot) throws {
+    // After an action the version and focus are expected to change, so only the window must match.
+    private func identity(_ s: Snapshot, acted: Bool = false) throws {
         let (app, w, pid) = try front()
-        guard s.id == serial, version == s.version, s.display == CGMainDisplayID(), s.pid == pid, let window,
+        guard s.id == serial, acted || version == s.version, s.display == CGMainDisplayID(), s.pid == pid, let window,
             CFEqual(w, window), rect(w) == s.bounds
         else { throw Problem.stale }
+        if acted { return }
         let current = element(app, "AXFocusedUIElement")
         if let focus {
             guard let current, CFEqual(focus, current) else { throw Problem.stale }
@@ -384,7 +394,7 @@ public actor Desktop {
         if t.action.op == .drag, let dest = t.action.to, let ref = refs[dest],
             let previous = t.snapshot.get(dest)
         {
-            try identity(t.snapshot)
+            try identity(t.snapshot, acted: true)
             let changed = state(ref)
             return !changed.isEmpty && changed != previous.state && rect(ref) == previous.rect
         }

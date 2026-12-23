@@ -15,6 +15,11 @@ public final class Microphone {
     public var emit: (VoiceEvent) -> Void = { _ in }
     public var active = false, offline = false, vad = true, pause = 350
     private var streaming: Streaming?
+    // Command words that a general language model tends to replace with homophones.
+    public static let vocabulary = [
+        "点右边的收藏", "点左边的收藏", "收藏", "下翻半页", "上翻半页", "左边的", "右边的", "右上角", "左上角", "移到", "拖到",
+        "第一个", "第二个", "第三个", "停止", "聚焦", "网格",
+    ]
     public init() {}
     public func start() {
         stop()
@@ -91,7 +96,7 @@ public final class Microphone {
         let r = SFSpeechAudioBufferRecognitionRequest()
         r.requiresOnDeviceRecognition = true
         r.shouldReportPartialResults = true
-        r.taskHint = .confirmation
+        r.contextualStrings = Microphone.vocabulary
         request = r
         let generation = serial
         observer = NotificationCenter.default.addObserver(

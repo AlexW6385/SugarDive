@@ -49,6 +49,27 @@ private final class Latest: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 }
+public enum TextReader {
+    // Vision skips text below a share of the image height, by default 1/32. In a full window that
+    // drops ordinary labels, so the limit is set in points instead.
+    public static func read(_ image: CGImage, in region: CGRect, minimumPoints: Double? = 8) throws -> [Element]
+    {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        let langs = try request.supportedRecognitionLanguages()
+        request.recognitionLanguages = ["zh-Hans", "en-US"].filter { langs.contains($0) }
+        guard !request.recognitionLanguages.isEmpty else { throw Problem.unavailable }
+        if let minimumPoints { request.minimumTextHeight = Float(min(1, minimumPoints / region.height)) }
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { box in
+            // Vision reports 0.3, 0.5 or 1. Labels must still match the goal exactly.
+            guard let text = box.topCandidates(1).first, text.confidence >= 0.3 else { return nil }
+            return Element(
+                0, "OCR", text.string, visionRect(box.boundingBox, in: region),
+                [.click, .move, .rightClick, .doubleClick, .drag])
+        }
+    }
+}
 public actor Pixels {
     private var stream: SCStream?, slot = Latest(), window = 0, display: UInt32 = 0
     private var previous = [Element](), area = CGRect.null
@@ -61,7 +82,7 @@ public actor Pixels {
         area = .null
         try? await old?.stopCapture()
     }
-    public func read(_ s: Snapshot, mode: String, fps: Int = 10, edge: Int = 1280) async throws -> [Element] {
+    public func read(_ s: Snapshot, mode: String, fps: Int = 10, edge: Int = 2560) async throws -> [Element] {
         guard CGPreflightScreenCaptureAccess(), s.display == CGMainDisplayID(), [5, 10, 15, 30].contains(fps)
         else { throw Problem.denied }
         if mode == "P2" || s.window != window || s.display != display { await stop() }
@@ -76,7 +97,9 @@ public actor Pixels {
                 display: d, excludingApplications: content.applications.filter { $0.processID == getpid() },
                 exceptingWindows: [])
             let c = SCStreamConfiguration()
-            let scale = Double(edge) / Double(max(d.width, d.height))
+            // Never upscale past the native pixels of the display.
+            let native = CGDisplayCopyDisplayMode(s.display).map { max($0.pixelWidth, $0.pixelHeight) }
+            let scale = Double(min(edge, native ?? edge)) / Double(max(d.width, d.height))
             c.width = Int(Double(d.width) * scale)
             c.height = Int(Double(d.height) * scale)
             c.queueDepth = 3
@@ -115,26 +138,7 @@ public actor Pixels {
                     throw Problem.unavailable
                 }
                 var items = previous.filter { mode == "P4" && area == win && !$0.rect.intersects(region) }
-                for level in [VNRequestTextRecognitionLevel.fast, .accurate] {
-                    let request = VNRecognizeTextRequest()
-                    request.recognitionLevel = level
-                    let langs = try request.supportedRecognitionLanguages()
-                    request.recognitionLanguages = ["zh-Hans", "en-US"].filter { langs.contains($0) }
-                    if request.recognitionLanguages.isEmpty { continue }
-                    try VNImageRequestHandler(cgImage: image).perform([request])
-                    let found = (request.results ?? []).compactMap { box -> Element? in
-                        guard let text = box.topCandidates(1).first, text.confidence > 0.5 else { return nil }
-                        return Element(
-                            0, "OCR", text.string, visionRect(box.boundingBox, in: region),
-                            [.click, .move, .rightClick, .doubleClick, .drag])
-                    }
-                    if !found.isEmpty
-                        && (level == .accurate || request.recognitionLanguages.contains("zh-Hans"))
-                    {
-                        items += found
-                        break
-                    }
-                }
+                items += try TextReader.read(image, in: region)
                 for i in items.indices { items[i].id = 1000 + i }
                 previous = items
                 area = win

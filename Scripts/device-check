@@ -35,6 +35,6 @@ if granted "$status" accessibility; then
   if granted "$status" screen; then run lab-vision "lab passed"; fi
 fi
 if granted "$status" screen; then run capture-quick "edge="; fi
-if granted "$status" speech; then run audio-check "speech case=10"; fi
+if granted "$status" speech; then run audio-check "speech vocabulary correct="; fi
 echo "Saved $log"
 ! grep -q '^FAIL' "$log"

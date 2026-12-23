@@ -13,6 +13,7 @@ var targets: [Target] = [
             name: "SugarDive", dependencies: ["Core", "Inference", "Mac", "Audio"], path: "Sources/App"),
         .executableTarget(name: "SugarDiveBench", dependencies: ["Core", "Inference"]),
         .executableTarget(name: "Lab", dependencies: ["Core"]),
+        .testTarget(name: "MacTests", dependencies: ["Core", "Mac"]),
     ]
 #endif
 

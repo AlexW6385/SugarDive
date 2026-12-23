@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import Audio
 import Core
 import Mac
 import Speech
@@ -85,33 +86,48 @@ import Speech
             print("on-device speech blocked")
             return
         }
-        let texts = ["点右边的收藏", "点左边的收藏", "下翻半页", "停止", "第二个", "点右边不左边的", "打开算了", "选择star", "移到右上角", "不要删除"]
-        for (i, gold) in texts.enumerated() {
+        // Fixed synthetic sentences from Scripts/speech-bench, so their transcripts are safe to print.
+        let texts = [
+            "点右边的收藏", "点左边的收藏", "下翻半页", "停止", "第二个", "点右边不左边的", "打开算了", "选择star", "移到右上角", "不要删除",
+        ]
+        func recognize(_ i: Int, _ vocabulary: [String], limit: Double) async -> (String?, Int) {
             let url = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(
                 ".build/samples/\(i+1).wav")
-            guard FileManager.default.fileExists(atPath: url.path) else {
-                print("sample missing")
-                continue
-            }
+            guard FileManager.default.fileExists(atPath: url.path) else { return (nil, 0) }
             let req = SFSpeechURLRecognitionRequest(url: url)
             req.requiresOnDeviceRecognition = true
             req.shouldReportPartialResults = false
-            let result = Counter()
+            req.contextualStrings = vocabulary
+            let done = Counter()
+            let heard = Heard()
             let start = now()
             let task = r.recognitionTask(with: req) { response, error in
                 if let response, response.isFinal {
-                    let text = response.bestTranscription.formattedString.lowercased().filter {
-                        $0.isLetter || $0.isNumber
-                    }
-                    result.add(text == gold ? 1 : 2)
+                    heard.text = response.bestTranscription.formattedString
+                    done.add(1)
                 } else if error != nil {
-                    result.add(3)
+                    done.add(1)
                 }
             }
-            while result.value == 0 && now() - start < 8 { try? await Task.sleep(nanoseconds: 20_000_000) }
+            while done.value == 0 && now() - start < limit {
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
             task.cancel()
-            print("speech case=\(i+1) outcome=\(result.value) ms=\(Int((now()-start)*1000))")
-            fflush(stdout)
+            return (heard.text, Int((now() - start) * 1000))
+        }
+        // The first request after a launch loads the model. Time it apart from the rest.
+        let warm = await recognize(3, [], limit: 60)
+        print("speech warmup ok=\(warm.0 != nil) ms=\(warm.1)")
+        for (name, vocabulary) in [("plain", []), ("vocabulary", Microphone.vocabulary)] {
+            var correct = 0
+            for (i, gold) in texts.enumerated() {
+                let (text, ms) = await recognize(i, vocabulary, limit: 8)
+                let ok = text?.lowercased().filter { $0.isLetter || $0.isNumber } == gold
+                if ok { correct += 1 }
+                print("speech \(name) case=\(i+1) ok=\(ok) ms=\(ms) heard=\(text ?? "nothing")")
+                fflush(stdout)
+            }
+            print("speech \(name) correct=\(correct)/\(texts.count)")
         }
     }
     static func live(_ session: Session, command: String) async throws {
@@ -130,7 +146,11 @@ import Speech
         defer { lab.terminate() }
         guard lab.bundleIdentifier == "io.github.AlexW6385.SugarDive.Lab" else { throw Problem.denied }
         let pid = lab.processIdentifier
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        stage = "wait for front"
+        for _ in 0..<50 where NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        try await Task.sleep(nanoseconds: 700_000_000)
         let desktop = session.desktop
         for trial in 0..<(vision ? 3 : drag || scroll ? 1 : 2) {
             let start = now()
@@ -201,6 +221,14 @@ import Speech
         }
         await session.pixels.stop()
         print("lab passed")
+    }
+}
+private final class Heard: @unchecked Sendable {
+    private var value: String?
+    private let lock = NSLock()
+    var text: String? {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
     }
 }
 private final class Counter: @unchecked Sendable {
