@@ -99,3 +99,16 @@ private func act(_ q: String, _ elements: [Element], focus: Int? = nil) -> Actio
         #expect(Spoken.normalize(heard) == meant)
     }
 }
+@Test func chineseNamesForEnglishControls() {
+    let keys = [button(1, "Add", 10, 10), button(2, "Equals", 100, 10), button(3, "Add to Memory", 200, 10)]
+    #expect(act("点加号", keys) == Action(.press, 1))
+    #expect(act("点等于号", keys) == Action(.press, 2))
+    #expect(act("点 add to memory", keys) == Action(.press, 3))
+    let dialog = [button(1, "Cancel", 10, 10), button(2, "Save", 100, 10)]
+    #expect(act("点取消", dialog) == Action(.press, 1))
+    #expect(act("点保存", dialog) == Action(.press, 2))
+    for q in ["取消", "别点取消", "不要保存", "点保存，取消"] { #expect(act(q, dialog).op == .ask, "\(q)") }
+    // Two controls that share a spoken name are a choice for the person.
+    #expect(act("点返回", [button(1, "Back", 10, 10), button(2, "Go Back", 200, 10)]).op == .ask)
+    #expect(act("打开", [button(1, "Open", 10, 10)]) == Action(.press, 1))
+}

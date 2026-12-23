@@ -13,7 +13,7 @@ import Mac
         ] {
             Diagnostics.stage = name
             do { try await read(name, id, session) } catch {
-                print("read \(name) failed \((error as? Problem).map { String(describing: $0) } ?? "error")")
+                print("read \(name) refused \((error as? Problem).map { String(describing: $0) } ?? "error")")
             }
         }
         try await calculate(session)
@@ -39,6 +39,7 @@ import Mac
             return
         }
         defer { app.terminate() }
+        print("read \(name) \(window(app.processIdentifier))")
         for limit in [300, 900] {
             let start = now()
             let s = try await session.desktop.observe(limit: limit, onlyPID: app.processIdentifier)
@@ -52,6 +53,22 @@ import Mac
                 "read \(name) limit=\(limit) ms=\(ms) partial=\(s.partial) elements=\(s.elements.count) press=\(press.count) named=\(named.count) unique=\(once.count) resolved=\(found.count) scroll=\(s.elements.filter { $0.verbs.contains(.scroll) }.count)"
             )
         }
+    }
+    // Why a window can be refused: none has focus, or it reaches past the main display.
+    private static func window(_ pid: pid_t) -> String {
+        let app = AXUIElementCreateApplication(pid)
+        func has(_ key: String) -> Bool {
+            var value: CFTypeRef?
+            return AXUIElementCopyAttributeValue(app, key as CFString, &value) == .success && value != nil
+        }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        let frames = list.filter { $0[kCGWindowOwnerPID as String] as? pid_t == pid }.compactMap {
+            ($0[kCGWindowBounds as String] as? NSDictionary).flatMap {
+                CGRect(dictionaryRepresentation: $0 as CFDictionary)
+            }
+        }
+        return
+            "focusedWindow=\(has("AXFocusedWindow")) mainWindow=\(has("AXMainWindow")) frames=\(frames.map(\.integral)) display=\(CGDisplayBounds(CGMainDisplayID()))"
     }
     private static func display(_ pid: pid_t) -> String {
         var queue = [AXUIElementCreateApplication(pid)]
@@ -82,12 +99,16 @@ import Mac
         let first = try await session.desktop.observe(limit: 900, onlyPID: pid)
         print("calculator labels=\(first.elements.filter { $0.verbs.contains(.press) }.map(\.label))")
         let before = display(pid)
-        for digit in ["7", "3", "5"] {
+        // An English interface, addressed in Chinese as the person would say it.
+        for (digit, labels) in [
+            ("7", ["7"]), ("3", ["3"]), ("5", ["5"]), ("加号", ["Add", "加"]), ("4", ["4"]),
+            ("等于", ["Equals", "等于"]),
+        ] {
             Diagnostics.stage = "calculator observe \(digit)"
             let start = now()
             let s = try await session.desktop.observe(limit: 900, onlyPID: pid)
             let a = Local.decide("点" + digit, s)
-            guard let e = s.get(a.target), e.label == digit, a.op == .press || a.op == .click else {
+            guard let e = s.get(a.target), labels.contains(e.label), a.op == .press || a.op == .click else {
                 print("calculator \(digit) proposal=\(a.op.rawValue)")
                 throw Problem.invalid
             }
@@ -110,6 +131,6 @@ import Mac
         let after = display(pid)
         print("calculator display before=\(before) after=\(after)")
         Diagnostics.stage = "calculator display"
-        guard after != before, after.contains("735") else { throw Problem.unavailable }
+        guard after != before, after.contains("739") else { throw Problem.unavailable }
     }
 }

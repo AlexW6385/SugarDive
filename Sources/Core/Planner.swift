@@ -53,9 +53,8 @@ public enum Local {
         let named = mentioned(q, s.elements)
         let command = remainder(q, named)
         guard !negations.contains(where: command.contains) else { return ask }
-        if named.contains(where: { e in negations.contains(where: e.label.lowercased().contains) }),
-            !verbs.contains(where: command.contains)
-        {
+        // A stop word that was read as part of a label needs a verb, so a bare 取消 never presses Cancel.
+        if negations.contains(where: q.contains), !verbs.contains(where: command.contains) {
             return ask
         }
         if let f = s.focus {
@@ -145,7 +144,7 @@ public enum Local {
         var spans = [String: [Range<String.Index>]]()
         for e in elements {
             let label = e.label.lowercased()
-            if spans[label] == nil { spans[label] = ranges(label, in: q) }
+            if spans[label] == nil { spans[label] = Glossary.spoken(label).flatMap { ranges($0, in: q) } }
         }
         return elements.filter { e in
             spans[e.label.lowercased()]!.contains { r in
@@ -159,7 +158,11 @@ public enum Local {
     private static func remainder(_ q: String, _ named: [Element]) -> String {
         var rest = q
         for label in Set(named.map { $0.label.lowercased() }).sorted(by: { ($0.count, $0) > ($1.count, $1) }) {
-            if let r = ranges(label, in: rest).last { rest.replaceSubrange(r, with: " ") }
+            // The longest spoken form goes first, so 等于号 does not leave 号 behind.
+            let forms = Glossary.spoken(label).sorted { $0.count > $1.count }
+            if let r = forms.lazy.compactMap({ ranges($0, in: rest).last }).first {
+                rest.replaceSubrange(r, with: " ")
+            }
         }
         return rest
     }
