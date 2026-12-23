@@ -1,7 +1,7 @@
 #!/bin/bash
 # On-screen checks. They operate the test window, Calculator, TextEdit and a test page, and compare what
 # the app reports with what was asked for. Keep hands off the mouse and keyboard meanwhile.
-# Usage: Scripts/check [panel|lab|calculator|apps|text|web|read <bundle id>|microphone|speech|voice|listen|soak]
+# Usage: Scripts/check [panel|lab|calculator|apps|text|web|requests|surf|browse <phrase>...|tell <phrase>...|read <bundle id>|microphone|speech|voice|listen|soak]
 # Without a name it runs everything but soak and keeps a log in Runs. listen speaks aloud.
 set -u
 cd "$(dirname "$0")/.."
@@ -52,6 +52,23 @@ case ${1:-all} in
     trap '[[ $volume == [0-9]* ]] && osascript -e "set volume output volume $volume output muted $muted"; rm -rf "$work"' EXIT
     osascript -e 'set volume output volume 50 output muted false'
     LIMIT=400 run --check-listen
+    ;;
+  tell) shift; IFS='|'; LIMIT=600 run --check-tell "$*" ;;
+  requests) LIMIT=900 run --check-requests "$PWD/Tests/requests.json" ;;
+  browse)
+    # The same as tell, in a browser with a profile of its own.
+    shift; IFS='|'
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --user-data-dir="$work/chrome" --no-first-run \
+      --no-default-browser-check --use-mock-keychain about:blank > /dev/null 2>&1 & browser=$!
+    sleep 5; LIMIT=600 run --check-tell "$*"; status=$?; kill $browser; wait $browser 2> /dev/null; exit $status
+    ;;
+  surf)
+    # A real video site in a browser with a profile of its own, which only says that it wants Chinese pages.
+    mkdir -p "$work/chrome/Default"
+    echo '{"intl":{"selected_languages":"zh-CN,zh","accept_languages":"zh-CN,zh"}}' > "$work/chrome/Default/Preferences"
+    chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    "$chrome" --user-data-dir="$work/chrome" --no-first-run --no-default-browser-check --use-mock-keychain about:blank > /dev/null 2>&1 & browser=$!
+    sleep 5; LIMIT=600 run --check-surf $browser; status=$?; kill $browser; wait $browser 2> /dev/null; exit $status
     ;;
   web)
     page="$work/check.html"

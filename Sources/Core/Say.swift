@@ -5,7 +5,7 @@ extension Plan {
     public enum Risk: Sendable { case none, normal, grave }
     public var risk: Risk {
         switch action.op {
-        case .scroll, .hover, .focus, .rightClick, .open, .hide: return .none
+        case .scroll, .hover, .focus, .rightClick, .open, .hide, .web, .slide: return .none
         case .key:
             let harmless = [
                 "tab", "escape", "left", "right", "up", "down", "pageup", "pagedown", "home", "end",
@@ -15,24 +15,49 @@ extension Plan {
             return harmless.contains(action.chord!.key) || Plan.views.contains(action.chord!)
                 ? .none : .normal
         case .press where target?.role == "AXMenuBarItem": return .none
+        // Text that is typed can be taken back, text that is sent cannot.
+        case .type where !action.submit || action.harmless: return .none
+        case .press where target?.place == .menu && target?.chord.map(Plan.views.contains) == true:
+            return .none
         default:
-            let words = [target, to].compactMap { $0 }.flatMap { $0.names }.map { " \(key($0)) " }
+            // The title of an article or a video may contain any word.
+            let words = [target, to].compactMap { $0 }.flatMap { $0.names }
+                .filter { target?.kind != .link || $0.count <= 16 }.map { " \(key($0)) " }
             return Plan.grave.contains { g in words.contains { $0.contains(g.first!.han ? g : " \(g) ") } }
                 ? .grave : .normal
         }
     }
-    /// A picture of the screen, the desktop, Spotlight and the next window. Nothing is lost by them.
-    private static let views: Set<Chord> = [
-        Chord("3", [.command, .shift]), Chord("f11"), Chord("space", .command), Chord("`", .command),
-    ]
+    /// Something new, a copy, another view. Nothing is lost by them, so nobody has to agree first.
+    private static let views: Set<Chord> = {
+        let plain = "tnfaclgmh0=-,`[]".map { Chord(String($0), .command) }
+        return Set(plain).union([
+            Chord("3", [.command, .shift]), Chord("4", [.command, .shift]), Chord("5", [.command, .shift]),
+            Chord("t", [.command, .shift]), Chord("n", [.command, .shift]), Chord("f11"),
+            Chord("space", .command),
+            Chord("tab", .command), Chord("tab", .control), Chord("tab", [.control, .shift]),
+            Chord("f", [.command, .control]), Chord("up", .control), Chord("down", .control),
+            Chord("left", .control), Chord("right", .control),
+        ])
+    }()
     /// Words for steps that are hard to take back. Missing one only means that a voice can confirm it.
     private static let grave = [
         "删除", "移除", "清空", "抹掉", "废纸篓", "发送", "提交", "发布", "购买", "支付", "付款", "转账", "下单", "结账", "订阅", "注销",
-        "退出登录", "卸载", "还原", "重置", "授权", "同意", "重新启动", "关机", "delete", "remove", "erase", "trash", "send",
+        "退出登录", "卸载", "还原", "重置", "授权", "同意", "允许", "上传", "安装", "重新启动", "关机", "delete", "remove", "erase",
+        "trash", "send",
         "submit", "publish", "post", "buy", "purchase", "pay", "checkout", "place order", "transfer",
         "subscribe", "log out", "sign out", "uninstall", "reset", "restart", "shut down", "authorize",
-        "agree", "format",
+        "agree", "allow", "upload", "install", "format",
     ]
+    /// The page behind bilibili.com or https://github.com/x. Nil for words to look up.
+    public static func address(_ text: String) -> URL? {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        guard !t.contains(" "), t.allSatisfy(\.isASCII),
+            let url = URL(string: t.contains("://") ? t : "https://" + t), let host = url.host(),
+            ["http", "https"].contains(url.scheme), host.split(separator: ".").count > 1,
+            host.split(separator: ".").last!.contains(where: \.isLetter), url.user() == nil
+        else { return nil }
+        return url
+    }
     /// The plan in one line, as the person would say it.
     public var words: String {
         func name(_ e: Element?) -> String { e.map { $0.label.isEmpty ? $0.called : "「\($0.label)」" } ?? "" }
@@ -61,6 +86,8 @@ extension Plan {
         case .type:
             let into = target.map { $0.label.isEmpty ? "" : "到\(name($0))" } ?? ""
             return "输入「\(action.text!)」\(into)\(action.submit ? "并回车" : "")"
+        case .web: return "\(Plan.address(action.text!) == nil ? "上网搜" : "打开网址")「\(action.text!)」"
+        case .slide: return "把\(name(target))调到 \(action.text!)"
         case .scroll:
             let s = action.scroll!
             let way = s.y > 0 ? "下" : s.y < 0 ? "上" : s.x > 0 ? "右" : "左"

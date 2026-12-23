@@ -94,7 +94,7 @@ private func q(_ s: String, _ e: [Element], partial: Bool = false) -> String {
     #expect(
         ask("输入abc", world([Element(2, "AXSecureTextField", ["密码"], box(10, 90, 200))], focus: 2))
             == "blocked 密码请自己输入")
-    #expect(ask("输入abc", world([button(1, "好", 10, 10)])) == "blocked 先点一下要输入的地方")
+    #expect(ask("输入abc", world([button(1, "好", 10, 10)])) == "type 0 abc")
 }
 @Test func chineseForEnglishControls() {
     let keys = [button(1, "Add", 10, 10), button(2, "Equals", 100, 10), button(3, "7", 200, 10)]

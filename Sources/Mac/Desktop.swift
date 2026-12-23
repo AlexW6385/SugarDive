@@ -260,9 +260,12 @@ public actor Desktop {
         }
         trace =
             "read nodes=\(i) elements=\(items.count) partial=\(i < queue.count) ms=\(Int((now() - start) * 1000))"
-        return Snapshot(
+        var s = Snapshot(
             serial, items, pid: pid, window: windowID, focus: focused, partial: i < queue.count,
             bounds: bounds, time: start)
+        s.title = String((value(w, "AXTitle") as? String ?? "").prefix(60))
+        s.full = value(w, "AXFullScreen") as? Bool == true
+        return s
     }
     private func children(_ e: AXUIElement, _ role: String) -> [AXUIElement] {
         // Long lists only say which rows can be seen when asked for them.
@@ -434,7 +437,13 @@ public actor Desktop {
                 f.names.isEmpty || e.names.isEmpty || !Set(f.names).isDisjoint(with: e.names)
             else { throw Problem.stale }
             guard f.enabled else { throw Problem.unavailable }
-            guard let top = hit(e.aim) else { throw Problem.denied }
+            guard var top = hit(e.aim) else { throw Problem.denied }
+            if !related(top, ref), process(top) == t.snapshot.pid {
+                // Players hide their controls until the pointer comes.
+                mouse(.mouseMoved, e.aim)
+                usleep(300_000)
+                top = hit(e.aim) ?? top
+            }
             let owner = process(top)
             trace +=
                 " top=\(value(top, "AXRole") as? String ?? "?") sameApp=\(owner == t.snapshot.pid) own=\(owner == getpid())"
@@ -551,6 +560,7 @@ public actor Desktop {
                     mouse(.leftMouseUp, p)
                 })
         case .scroll: try scroll(a.scroll!, a.times, e, ref, t.snapshot.bounds, check)
+        case .slide: try slide(e!, ref, a.text!, check)
         case .key:
             for _ in 0..<a.times {
                 try check()
@@ -559,14 +569,43 @@ public actor Desktop {
             }
         case .type:
             if let e, e.id != t.snapshot.focus { try focus(e, ref, check) }
-            try type(a.text!, check)
+            try type(a.text!, check, alone: e == nil)
             if a.submit {
                 usleep(60_000)
                 try check()
                 try strike(Chord("return"))
             }
-        case .open, .quit, .hide: throw Problem.invalid
+        case .open, .quit, .hide, .web: throw Problem.invalid
         }
+    }
+    /// Types into the address field, which ⌘L reaches in every browser.
+    func look(up text: String, in pid: pid_t, _ stop: () throws -> Void) throws {
+        func check() throws {
+            try stop()
+            guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { throw Problem.denied }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+                throw Problem.stale
+            }
+        }
+        try check()
+        try strike(Chord("l", .command))
+        usleep(120_000)
+        try type(text, check, alone: false)
+        usleep(60_000)
+        try check()
+        try strike(Chord("return"))
+    }
+    /// Sliders tell their length in seconds when they belong to a video. A click on the bar moves every kind.
+    private func slide(_ e: Element, _ ref: AXUIElement?, _ to: String, _ check: () throws -> Void) throws {
+        let length = ref.flatMap { value($0, "AXMaxValue") as? NSNumber }?.doubleValue ?? 0
+        guard let share = Chord.share(to, of: length) else { throw Problem.unavailable }
+        // The knob keeps a little distance from the ends.
+        let s = min(0.995, max(0.005, share))
+        let r = e.rect
+        let point =
+            r.width >= r.height
+            ? CGPoint(x: r.minX + r.width * s, y: r.midY) : CGPoint(x: r.midX, y: r.maxY - r.height * s)
+        try click(point, check)
     }
     /// False when the element has no such action, in which case nothing happened yet.
     private func press(_ e: AXUIElement) -> Bool {
@@ -595,7 +634,8 @@ public actor Desktop {
             if focused() { return }
         }
     }
-    private func type(_ text: String, _ check: () throws -> Void) throws {
+    /// `alone` sends each character by itself, as keys come from a hand. Windows without a text field need that.
+    private func type(_ text: String, _ check: () throws -> Void, alone: Bool) throws {
         // Long strings in one event get cut off, so send them in pieces that keep each character whole.
         var piece = [UInt16]()
         func flush() throws {
@@ -612,7 +652,7 @@ public actor Desktop {
         }
         for c in text {
             let units = Array(String(c).utf16)
-            if piece.count + units.count > 16 { try flush() }
+            if alone || piece.count + units.count > 16 { try flush() }
             piece += units
         }
         try flush()
@@ -648,7 +688,7 @@ public actor Desktop {
     // MARK: What happened
 
     /// Watches for a reaction. This only observes and never repeats the action.
-    public func settle(_ t: Ticket, _ before: Int, limit: Double = 0.7) async -> Echo {
+    public func settle(_ t: Ticket, _ before: Int, limit: Double = 1.5) async -> Echo {
         let deadline = now() + limit
         var echo = Echo.silent
         repeat {

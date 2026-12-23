@@ -197,7 +197,7 @@ public enum Words {
 /// Commands that macOS itself defines the same way for every app. The front app's own menu decides
 /// whether one exists and what it is called there.
 public struct Command: Sendable, Equatable {
-    public enum Part: Sendable { case close, minimize, zoom, fullScreen, hide, quit, recent }
+    public enum Part: Sendable { case close, minimize, zoom, fullScreen, wayBack, hide, quit, recent }
     public let names: [String], chord: Chord
     /// The shortcut means the same in every app. Otherwise the menu title has to agree as well.
     public let fixed: Bool
@@ -241,9 +241,12 @@ public struct Command: Sendable, Equatable {
             "最大化|最大化窗口|窗口最大化|放大窗口|窗口放大|填充|填满屏幕|maximize|fill|缩放|缩放窗口|zoom|zoom window", "", [],
             fixed: false, part: .zoom),
         Command(
-            "全屏|进入全屏|全屏显示|窗口全屏|进入全屏幕|退出全屏|退出全屏幕|取消全屏|full screen|fullscreen|enter full screen|exit full screen",
-            "f",
+            "全屏|进入全屏|全屏显示|窗口全屏|进入全屏幕|full screen|fullscreen|enter full screen", "f",
             [.command, .control], fixed: false, part: .fullScreen),
+        Command(
+            "退出全屏|退出全屏幕|取消全屏|关闭全屏|exit full screen|leave full screen", "f", [.command, .control],
+            fixed: false,
+            part: .wayBack),
         Command("隐藏应用|隐藏应用程序|隐藏窗口|隐藏app|hide app", "h", .command, part: .hide),
         Command(
             "退出应用|退出应用程序|退出程序|退出软件|退出app|关闭应用|关闭应用程序|关闭app|quit app", "q", .command, part: .quit),

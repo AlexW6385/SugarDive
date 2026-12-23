@@ -2,7 +2,7 @@
 
 Operate a Mac by voice or text, in Chinese, with English names mixed in: 「点右边的收藏」, 「往下翻半页」, 「打开备忘录」.
 
-It works on whatever app is in front. There is no list of supported apps or buttons. Names come from the window itself, the menus of the app, the installed apps, and the translations that macOS and its apps ship with, so an English button also answers to its Chinese name. Everything runs on the Mac.
+It works on whatever app is in front. There is no list of supported apps or buttons. Names come from the window itself, the menus of the app, the installed apps, and the translations that macOS and its apps ship with, so an English button also answers to its Chinese name. A language model on the Mac understands what is said in other words: 「看看何同学做的那个桌子」, 「上B站看看」. Everything runs on the Mac.
 
 [How it works](DESIGN.md) · [Measurements and open points](docs/EVALUATION.md)
 
@@ -12,6 +12,7 @@ macOS 14 or later on Apple silicon, Swift 5.9 or later.
 
 ```bash
 Scripts/signing-setup   # once, so that macOS keeps the permissions after a new build
+Scripts/model           # once, downloads the language model and its server (2.7 GB)
 Scripts/package         # builds SugarDive.app and Lab.app, a window for testing
 open SugarDive.app
 ```
@@ -39,21 +40,22 @@ Click the microphone and speak. The ring around it moves with your voice, and th
 | Apps and windows | 打开微信 · 打开浏览器 · 切换到 Safari · 切回去 · 退出音乐 · 新建标签页 · 最大化窗口 |
 | Menus | 点文件菜单里的导出图片 |
 | Drag | 把项目拖到目标文件夹 |
+| In your own words | 那个讲黑洞的视频打开看看 · 后面还有吗 · 上 YouTube 看看 · 35 除以 7 是几 |
 | Several steps | 点分享然后点复制链接 · 打开 Chrome 搜索天气 |
 | Things without a name | 显示编号 · 网格 |
 | Stop | 取消 · 停止 · 停止听 |
 
-Every word has to be understood. If one is not, nothing happens and SugarDive says which name it was looking for.
+Plain commands are carried out by rules within a few milliseconds. Everything else goes to the model, which can only choose something that is on the screen at that moment. Without the model the plain commands still work.
 
-- **At once**: scrolling, moving the pointer, opening menus, opening and switching apps.
-- **After an answer**: clicks and typing. The target is highlighted. 「确定」 or Return carries it out, 「取消」 or Escape drops it. A setting skips this when every word matched exactly.
+- **At once**: whatever was understood and does no harm, such as clicking, scrolling, typing and opening apps. A setting brings back a question before clicks and typing.
+- **After an answer**: guesses. The target is highlighted. 「确定」 or Return carries it out, 「取消」 or Escape drops it.
 - **Only by hand**: whatever is hard to take back, such as delete, send or pay. A voice in the room or in a video could say yes, so this needs Return or the mouse.
 
 Using the mouse or the keyboard yourself cancels whatever is pending. The app can listen all the time, while the right Option key is held, or after its name 「小糖」.
 
 ## Privacy
 
-Recognition, reading and translation happen on the Mac, and nothing is sent anywhere. Recordings, transcripts, pictures and names from the screen are kept in memory only as long as they are needed. Two things are stored: your settings, and a copy of the public translations of macOS. Password fields are never read or filled, and while one is active SugarDive stays out. In the mode that listens all the time, it hears everyone in the room.
+Recognition, reading, translation and the model run on the Mac, and nothing is sent anywhere. The model answers on a local port with a key that changes at every start, and stops when it has not been needed for ten minutes. Recordings, transcripts, pictures and names from the screen are kept in memory only as long as they are needed. Two things are stored: your settings, and a copy of the public translations of macOS. Password fields are never read or filled, and while one is active SugarDive stays out. In the mode that listens all the time, it hears everyone in the room.
 
 ## Test
 
@@ -62,4 +64,4 @@ swift test       # Scripts/swift test when only the Command Line Tools are insta
 Scripts/check    # on the screen and aloud, about eight minutes. Keep hands off the Mac meanwhile
 ```
 
-`Scripts/check` works in Lab.app, Calculator, TextEdit and a test page in the browsers that are installed, reads System Settings and Font Book, and speaks to the microphone through the loudspeaker. It closes what it has opened, and leaves the settings, the clipboard and the volume as they were. One part alone: `Scripts/check listen`, or any other name listed at its top.
+`Scripts/check requests` puts 181 spoken requests to the rules and the model on screens that are written down in [requests.json](Tests/requests.json). `Scripts/check` works in Lab.app, Calculator, TextEdit and a test page in the browsers that are installed, reads System Settings and Font Book, and speaks to the microphone through the loudspeaker. It closes what it has opened, and leaves the settings, the clipboard and the volume as they were. One part alone: `Scripts/check listen`, or any other name listed at its top.

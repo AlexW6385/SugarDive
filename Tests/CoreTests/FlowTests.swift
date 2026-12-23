@@ -132,14 +132,16 @@ extension Flow {
     await g.tell("确定")
     #expect(e.done == ["focus 4", "type 4 猫 ↩"])
     // Text that sounds like steps is still text.
-    let (h, _) = make()
+    let (h, i) = make()
     await h.tell("在搜索框输入先吃饭然后睡觉")
-    #expect(h.ticket.map { short($0.plan) } == "type 4 先吃饭然后睡觉")
+    #expect(i.done == ["type 4 先吃饭然后睡觉"])
 }
 @MainActor @Test func stepsNeedNoWordBetweenThem() async {
-    for (q, did, asks) in [
-        ("打开 Chrome 搜索天气", ["open Google Chrome"], "type 4 天气 ↩"), ("点搜索框输入猫", ["focus 4"], "type 4 猫"),
-        ("打开 Chrome 新建标签页搜索天气", ["open Google Chrome"], "press New Tab"), ("打开微信点分享", ["open 微信"], "press 8"),
+    for (q, did, asks): (String, [String], String?) in [
+        ("打开 Chrome 搜索天气", ["open Google Chrome", "type 4 天气 ↩"], nil),
+        ("点搜索框输入猫", ["focus 4", "type 4 猫"], nil),
+        ("打开 Chrome 新建标签页搜索天气", ["open Google Chrome", "press New Tab", "type 4 天气 ↩"], nil),
+        ("打开微信点分享", ["open 微信"], "press 8"),
     ] {
         let (f, d) = make()
         await f.tell(q)

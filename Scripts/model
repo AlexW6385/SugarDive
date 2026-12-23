@@ -1,0 +1,20 @@
+#!/bin/bash
+# Downloads the language model and the server that runs it into ~/Library/Application Support/SugarDive/model.
+# Nothing else is needed, and deleting that folder removes everything.
+set -eu
+folder="$HOME/Library/Application Support/SugarDive/model"
+mkdir -p "$folder/server"
+get() { # address, file, checksum
+  if [[ -f $2 ]] && echo "$3  $2" | shasum -a 256 -c - > /dev/null 2>&1; then return; fi
+  curl -fL --retry 5 -C - --progress-bar -o "$2.part" "$1"
+  echo "$3  $2.part" | shasum -a 256 -c - > /dev/null || { rm -f "$2.part"; echo "Wrong checksum: $1"; exit 1; }
+  mv "$2.part" "$2"
+}
+# llama.cpp, and Qwen3.5 4B in 4 bits from the Ollama library, whose addresses are the checksums.
+server=39eb218b6bc096a6697427407d19c45969eb9e2f7eb4e1d1bb767f7807746c0a
+weights=a9d0a3e1d8c91732a3812becd31f8d4a8ff57414903f226306069f0437e2ac50
+get https://github.com/ggml-org/llama.cpp/releases/download/b13638/llama-b13638-bin-macos-arm64.tar.gz "$folder/server.tgz" $server
+tar -xzf "$folder/server.tgz" -C "$folder/server" --strip-components 1
+get "https://registry.ollama.ai/v2/library/qwen3.5/blobs/sha256:$weights" "$folder/weights.gguf" $weights
+"$folder/server/llama-server" --version 2>&1 | head -1
+du -sh "$folder" | cut -f1

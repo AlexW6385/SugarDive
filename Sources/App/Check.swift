@@ -51,6 +51,9 @@ import Speech
         case "check": ok = await Trial(s).lab()
         case "check-calculator": ok = await Trial(s).calculator()
         case "check-web": ok = await Trial(s).web(argument)
+        case "check-surf": ok = await Trial(s).surf(argument)
+        case "check-tell": ok = await Trial(s).tell(argument)
+        case "check-requests": ok = await requests(s, argument)
         case "show":
             NSApp.windows.first { $0 is Panel }?.orderFrontRegardless()
             if argument.hasPrefix("-") == false { s.flow.submit(argument) }
@@ -245,7 +248,7 @@ import Speech
             switch Finder(w).resolve(text) {
             case .act(let p): return "\(p.words) \(p.target?.id ?? 0)"
             case .choose(let l): return "choose \(l.count)"
-            case .blocked(let why): return why
+            case .blocked(let why), .say(let why): return why
             case .unknown: return "?"
             }
         }
@@ -985,6 +988,114 @@ private final class Pulse: @unchecked Sendable {
         for _ in 0..<20 where here() { await Check.pause(0.1) }
         print("\(here() ? "FAIL" : "ok  ") web 关闭标签页 [\(flow.message)]")
         return passed && !here()
+    }
+    private func ready() async -> Bool { await Check.ready(s) }
+    /// Says one phrase after the other to whatever is in front, and prints what became of each. Apps that were
+    /// not open before are closed again.
+    func tell(_ list: String) async -> Bool {
+        guard await ready() else { return false }
+        s.direct = true
+        func open() -> [NSRunningApplication] {
+            NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        }
+        let before = Set(open().map(\.processIdentifier))
+        defer { for app in open() where !before.contains(app.processIdentifier) { app.terminate() } }
+        for q in list.components(separatedBy: "|") {
+            flow.warm()
+            // About as long as it takes to say it.
+            await Check.pause(2.5)
+            let start = now()
+            flow.submit(q, spoken: true)
+            await rest()
+            let ms = Int((flow.acted - start) * 1000)
+            var said = flow.message
+            if flow.ticket != nil {
+                flow.confirm()
+                await rest()
+                said += " → 确定 → " + flow.message
+            }
+            await Check.pause(0.7)
+            let w = try? await s.hands.look(fresh: true, wide: false)
+            let on = (w?.snapshot.elements ?? []).filter { $0.state == "selected" && !$0.label.isEmpty }
+            print(
+                "tell 「\(q)」 → \(said)\(ms > 0 ? " in \(ms) ms" : "")   now \(w?.front?.label ?? "?")「\(w?.snapshot.title ?? "")」 \(on.prefix(3).map(\.label).joined(separator: ", "))"
+            )
+        }
+        return true
+    }
+    /// A video site, used the way somebody would ask a person to: it is only named, and videos are only
+    /// described. Runs in a browser with an empty profile.
+    func surf(_ id: String) async -> Bool {
+        guard let app = pid_t(id).flatMap(NSRunningApplication.init(processIdentifier:)), await ready() else {
+            return false
+        }
+        for _ in 0..<50 where NSWorkspace.shared.frontmostApplication != app {
+            app.activate()
+            await Check.pause(0.1)
+        }
+        s.hands.only = app.processIdentifier
+        s.direct = true
+        await s.hands.arrived(app)
+        var failed = 0
+        func scene() async -> World? { try? await s.hands.look(fresh: true, wide: false) }
+        func title() async -> String { await scene()?.snapshot.title ?? "" }
+        /// One request. Waits for the page, then looks whether the window is as it should be.
+        func ask(_ q: String, _ test: (World) -> Bool = { _ in true }) async {
+            flow.warm()
+            await Check.pause(2.5)
+            let start = now()
+            flow.submit(q, spoken: true)
+            await rest()
+            let ms = Int((flow.acted - start) * 1000)
+            let asked = flow.ticket?.plan.words
+            if asked != nil {
+                flow.confirm()
+                await rest()
+            }
+            var ok = false
+            for _ in 0..<40 {
+                if let w = await scene(), test(w) { ok = true }
+                if ok { break }
+                await Check.pause(0.25)
+            }
+            ok = ok && flow.message.contains("✓") && inFront(app.processIdentifier)
+            if !ok { failed += 1 }
+            print(
+                "\(ok ? "ok  " : "FAIL") surf \(q) → \(asked.map { "asked \($0), " } ?? "")\(flow.message) in \(ms) ms, window「\(await title())」"
+            )
+        }
+        await ask("打开哔哩哔哩视频网站") { $0.snapshot.title.lowercased().contains("bilibili") }
+        await Check.pause(3)
+        await ask("帮我刷新一下视频")
+        await ask("往下滑")
+        await ask("再往上滑一点")
+        // Some words from the middle of a title that is on screen now, as somebody remembers it.
+        for round in 0..<2 {
+            guard let w = await scene() else { break }
+            let titles = w.snapshot.elements.filter {
+                $0.kind == .link && $0.enabled
+                    && $0.label.filter { $0.unicodeScalars.first!.value > 0x3400 }.count > 11
+            }.map(\.label)
+            guard let pick = titles.dropFirst(round * 3 + 1).first else {
+                print("FAIL surf no titles on screen")
+                failed += 1
+                break
+            }
+            let parts: [Substring] = pick.split(whereSeparator: { c in !c.isLetter && !c.isNumber })
+            let part = parts.max { $0.count < $1.count }.map(String.init) ?? pick
+            let some = String(part.dropFirst(part.count / 4).prefix(6))
+            await ask("打开那个什么\(some)的视频") { $0.snapshot.title.contains(pick.prefix(6)) }
+            print("     the title was \(pick)")
+            await Check.pause(4)
+            if let w = await scene() { print("SCREEN\n" + Scene(w).text) }
+            for q in ["先暂停一下", "接着放", "进度条拖到一半", "快进一点"] { await ask(q) }
+            await ask("全屏看") { $0.snapshot.full }
+            // Otherwise this would press Escape, which ends more than a video on a Mac that is being looked after.
+            if await scene()?.snapshot.full == true { await ask("退出全屏") { !$0.snapshot.full } }
+            await ask("回到刚才那个页面") { !$0.snapshot.title.contains(pick.prefix(6)) }
+        }
+        print("surf failed=\(failed)")
+        return failed == 0
     }
     /// Reads an app without touching it: how much has a name, and whether saying a name leads back to it.
     /// One that is already open stays open.

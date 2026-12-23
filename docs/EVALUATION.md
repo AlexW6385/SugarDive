@@ -15,6 +15,18 @@
 | The same, thirty times softer | 22 |
 | 打开计算器, 打开 Chrome, 切回去 and so on, from recorded sound | 5 of 6, one 切换到 Chrome went to Calculator |
 
+## The model
+
+`Scripts/check requests` puts spoken requests to everything between the words and the action, on 17 screens that are written down. 116 of them were known while the instructions for the model were written. The other 65 were not, so they say more.
+
+| Qwen3.5 4B, 4 bits, llama.cpp | Right |
+|---|---|
+| new requests | 61 of 65 |
+| known requests | 101 of 116 |
+| of these, a title that is only roughly remembered | 15 of 15 |
+
+34 of the 181 are plain commands and take about 6 ms. The others take 0.43 s at the median and 1.0 s at the 95th percentile, once the screen has been read. Reading a new page takes 1 to 5 s, longer while a video plays. The server uses 0.8 GB besides the 2.6 GB of weights, which stay on disk until they are needed.
+
 ## Through the room
 
 `Scripts/check listen` speaks with a voice of macOS through the loudspeaker into the microphone, at half the volume. The mouse clicks the button of the panel, and everything else is as for a person: sentences for the test window, opening, switching and quitting apps, holding the key, and the name 「小糖」.

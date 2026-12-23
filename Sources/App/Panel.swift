@@ -1,5 +1,6 @@
 import AppKit
 import Core
+import Inference
 import Mac
 import SwiftUI
 
@@ -78,6 +79,13 @@ struct Control: View {
                     }
                 }
             }.frame(height: min(120, Double((flow.choices.count + 1) / 2) * 27))
+        }
+        switch s.engine.state {
+        case .loading:
+            Label("模型在启动，先只懂简单的指令", systemImage: "hourglass").font(.caption).foregroundStyle(.secondary)
+        case .missing: Text("还没有装模型，只懂简单的指令。装法见 README").font(.caption).foregroundStyle(.secondary)
+        case .failed(let why): Text(why + "，只懂简单的指令").font(.caption).foregroundStyle(.secondary)
+        case .off, .ready: EmptyView()
         }
         if !AXIsProcessTrusted() {
             Button("需要辅助功能权限，点这里打开") { Permission.accessibility() }.font(.caption)

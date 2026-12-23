@@ -9,7 +9,9 @@ var targets: [Target] = [
 #if os(macOS)
     targets += [
         .target(name: "Mac", dependencies: ["Core"]), .target(name: "Audio", dependencies: ["Core"]),
-        .executableTarget(name: "SugarDive", dependencies: ["Core", "Mac", "Audio"], path: "Sources/App"),
+        .target(name: "Inference", dependencies: ["Core"]),
+        .executableTarget(
+            name: "SugarDive", dependencies: ["Core", "Mac", "Audio", "Inference"], path: "Sources/App"),
         .executableTarget(name: "Lab"),
         .testTarget(name: "MacTests", dependencies: ["Core", "Mac", "Audio"]),
     ]

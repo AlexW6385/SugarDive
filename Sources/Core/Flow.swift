@@ -48,6 +48,10 @@ public enum Echo: Equatable, Sendable {
     /// When the last request came in, was understood and was carried out. For measuring.
     public private(set) var received = 0.0, planned = 0.0, acted = 0.0
     let desk: Desk
+    /// Understands what the plain commands do not cover. Without it only those work.
+    public var mind: Mind?
+    /// An answer that was asked for while the person was still speaking.
+    private var ahead: (words: String, scene: Scene, answer: Task<String, Error>, known: Bool)?
     private let lock = Interlock()
     private var gate = Gate()
     private var rest: String?, stepNumber = 0, queued: String?, retries = 0
@@ -108,6 +112,7 @@ public enum Echo: Equatable, Sendable {
                 {
                     $0.names.prefix(2).map { $0.split(separator: " ").last.map(String.init) ?? $0 }
                 }.filter { seen.insert(key($0)).inserted }
+                if !world.snapshot.secret { mind?.look(Scene(world)) }
             }
             if !heard.isEmpty {
                 predict()
@@ -135,7 +140,7 @@ public enum Echo: Equatable, Sendable {
                 && (k.isEmpty
                     || !world.snapshot.elements.contains { key($0.label).hasPrefix(k) && key($0.label) != k })
         case .choose: complete = true
-        case .blocked, .unknown: break
+        case .blocked, .unknown, .say: break
         }
     }
     /// Called often while something is pending. Ends phrases and drops what has expired.
@@ -146,17 +151,71 @@ public enum Echo: Equatable, Sendable {
             let typing = !Reader.typing(heard).isEmpty || !Reader.search(heard).isEmpty
             // Seconds of silence, seconds without a new word, and the limit in a noisy room. While somebody
             // speaks the transcript can stand still for more than half a second.
-            let (q, s, limit) = typing ? (0.9, 0.3, 1.8) : complete ? (0.2, 0.1, 1.0) : (0.8, 0.3, 1.5)
+            if quiet > 0.1, !typing, !complete { think(ahead: heard) }
+            // Words that the model could make something of are most likely complete as well.
+            let known = ahead?.words == heard && ahead?.known == true
+            let (q, s, limit) =
+                typing
+                ? (0.9, 0.3, 1.8) : complete ? (0.2, 0.1, 1.0) : known ? (0.4, 0.2, 1.2) : (0.8, 0.3, 1.5)
             if (quiet >= q && (settled || steady >= s)) || steady >= limit { finish() }
         }
         switch gate.phase {
         case .preview, .asking: if heard.isEmpty, t - since > 20 { cancel("等太久了，请再说一次") }
         // Whatever hangs in the system or in an app must not make this one deaf.
-        case .planning, .executing: if t - since > 10 { giveUp() }
+        case .planning: if t - since > 15 { giveUp() }
+        case .executing: if t - since > 10 { giveUp() }
         // An app that is slow to start does not hold up the next phrase for long.
         case .verifying: if t - acted > Flow.patience, let next = queued { goOn(next) }
         case .idle: break
         }
+    }
+    private func think(ahead words: String) {
+        guard let mind, let world, !world.snapshot.secret, ahead?.words != words, !Reader.bare(words),
+            !Reply.noise(words), [.idle, .verifying].contains(gate.phase)
+        else { return }
+        ahead?.answer.cancel()
+        let scene = Scene(world)
+        let answer = Task { try await mind.think(scene, words) }
+        ahead = (words, scene, answer, false)
+        Task {
+            guard let text = try? await answer.value, ahead?.words == words else { return }
+            ahead?.known = (try? Step(text)).map { $0.action != "none" } == true
+        }
+    }
+    /// What the model makes of the words, and what is left to do after it.
+    private func decide(_ text: String, _ w: World) async throws -> (Outcome?, rest: String?) {
+        guard let mind else { throw Problem.unavailable }
+        // The page may have moved on a little since the question was asked, which does not matter as long as the
+        // chosen thing is still there. That is checked before it is used.
+        let early = ahead?.words == text ? ahead : nil
+        ahead = nil
+        var scene = early?.scene ?? Scene(w)
+        let answer: String
+        if let early {
+            answer = try await early.answer.value
+        } else {
+            answer = try await mind.think(scene, text)
+        }
+        let step = try Step(answer)
+        for what in step.unnamed {
+            guard let e = try await locate(String(what.dropFirst()), w) else {
+                return (.say("没看到「\(what.dropFirst())」"), nil)
+            }
+            scene.targets.append((what, e))
+        }
+        let more = step.rest?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return (Finder(w, last: last?.target).take(step, scene), more.isEmpty || more == text ? nil : more)
+    }
+    /// Something that the list does not name, but that is there under another name or as text in the picture.
+    private func locate(_ what: String, _ w: World) async throws -> Element? {
+        if case .act(let p) = answer(what, w, guesses: false).0, p.sure, let e = p.target, e.place == .window
+        {
+            return e
+        }
+        guard let seen = try await desk.readText(w), case .act(let p) = answer(what, seen, guesses: false).0,
+            p.sure
+        else { return nil }
+        return p.target
     }
     private static let patience = 3.0
     private static let blind = "现在读不到这个窗口，请检查辅助功能权限"
@@ -258,6 +317,22 @@ public enum Echo: Equatable, Sendable {
             return
         }
         // Somebody talks while a question is open. It stays open, unless the words ask for something else.
+        if spoken, mind != nil, gate.phase == .preview || gate.phase == .asking, let world,
+            !clear(answer(text, world, guesses: false).0)
+        {
+            since = now()
+            let epoch = gate.epoch
+            Task {
+                let step = try? await self.decide(text, world)
+                guard epoch == self.gate.epoch else { return }
+                if step?.0 != nil {
+                    self.begin(text, spoken: true, versions: versions)
+                } else {
+                    self.changed()
+                }
+            }
+            return
+        }
         if spoken, gate.phase == .preview || gate.phase == .asking, let world,
             case .unknown(let miss) = answer(text, world).0, !miss.verb,
             sounding(versions.isEmpty ? [text] : versions, world) == nil
@@ -277,6 +352,9 @@ public enum Echo: Equatable, Sendable {
             run(p, world, chosen: true)
             return
         }
+        begin(text, spoken: spoken, versions: versions)
+    }
+    private func begin(_ text: String, spoken: Bool, versions: [String]) {
         let (first, more) = Reply.steps(text)
         rest = more
         stepNumber = 0
@@ -303,13 +381,18 @@ public enum Echo: Equatable, Sendable {
                 var w = try await desk.look(fresh: !first, wide: wide)
                 try check(epoch)
                 var phrase = text
-                var (outcome, ask) = answer(text, w)
+                var (outcome, ask) = answer(text, w, guesses: mind == nil)
                 if w.snapshot.secret {
                     guard case .act(let p) = outcome, p.target?.place == .app else {
                         cancel("有密码框在等输入，现在只能打开和切换应用")
                         return
                     }
                 }
+                if mind != nil, !clear(outcome), let found = try await understood(text, w, epoch) {
+                    present(found, w)
+                    return
+                }
+                if mind != nil { (outcome, ask) = answer(text, w) }
                 if guessing(outcome), let (head, tail) = joint(text, w) {
                     rest = rest.map { "\(tail)，然后\($0)" } ?? tail
                     phrase = head
@@ -362,6 +445,41 @@ public enum Echo: Equatable, Sendable {
                 if epoch == gate.epoch { cancel(p == .denied ? Flow.blind : "窗口刚刚变了，请再说一次") }
             } catch {}
         }
+    }
+    /// Nothing is left to interpret: every word is explained, or it says why it cannot be done.
+    private func clear(_ o: Outcome) -> Bool {
+        switch o {
+        case .act(let p): return p.sure
+        case .choose(let list): return list.allSatisfy(\.sure)
+        case .say: return true
+        case .blocked, .unknown: return false
+        }
+    }
+    /// Asks the model, once more on a fresh copy when the first one had nothing that fits. Nil when there is no
+    /// model to ask, so that the plain ways can go on.
+    private func understood(_ text: String, _ first: World, _ epoch: Int) async throws -> Outcome? {
+        var w = first
+        for again in [false, true] {
+            if again { w = try await desk.look(fresh: true, wide: false) }
+            guard let (outcome, more) = try? await decide(text, w) else {
+                try check(epoch)
+                return nil
+            }
+            try check(epoch)
+            world = w
+            guard let outcome else { return .unknown(Miss(phrase: text, name: text, verb: false)) }
+            if case .blocked = outcome, !again { continue }
+            if let more { rest = rest.map { "\(more)，然后\($0)" } ?? more }
+            lastPhrase = text
+            if case .act(let p) = outcome, let e = p.target, e.place == .window, !e.label.isEmpty {
+                // So that 左边那个 or 另一个 can go on from here.
+                var want = Want()
+                want.name = key(e.label)
+                asked = .point(.press, want, times: 1)
+            }
+            return outcome
+        }
+        return nil
     }
     /// The first step and the others, when the phrase as a whole means nothing and nothing separates them.
     private func joint(_ text: String, _ w: World) -> (String, String)? {
@@ -416,6 +534,7 @@ public enum Echo: Equatable, Sendable {
     private func retry(_ o: Outcome) -> Bool {
         switch o {
         case .unknown, .blocked: return true
+        case .say: return false
         case .act(let p): return !p.sure
         case .choose(let list): return !list.allSatisfy(\.sure)
         }
@@ -463,7 +582,9 @@ public enum Echo: Equatable, Sendable {
             lock.update(gate.epoch)
             let onScreen = list.contains { $0.target?.place == .window }
             say("有 \(list.count) 个，说编号\(onScreen ? "或位置" : "")，例如「第二个」\(onScreen ? "「左边的」" : "")")
-        case .blocked(let why): cancel(why)
+        case .blocked(let why), .say(let why): cancel(why)
+        case .unknown(let miss) where mind != nil && !miss.verb:
+            cancel("没有听出要做什么：「\(miss.phrase.prefix(24))」")
         case .unknown(let miss):
             cancel(
                 Reply.of(miss.phrase) == .confirm
@@ -587,7 +708,7 @@ public enum Echo: Equatable, Sendable {
     }
     /// Actions that often change nothing visible in the window itself.
     private func quiet(_ p: Plan) -> Bool {
-        [.hover, .hide, .quit, .key, .scroll, .focus].contains(p.action.op)
+        [.hover, .hide, .quit, .key, .scroll, .focus, .web].contains(p.action.op)
     }
     private func check(_ epoch: Int) throws {
         guard epoch == gate.epoch, !Task.isCancelled else { throw CancellationError() }

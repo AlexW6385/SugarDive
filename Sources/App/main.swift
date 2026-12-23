@@ -68,6 +68,7 @@ final class Host: NSHostingView<Control> {
         return bar
     }
     func applicationWillTerminate(_ notification: Notification) {
+        session.engine.stop()
         let done = DispatchSemaphore(value: 0)
         let desktop = session.hands.desktop
         Task.detached {

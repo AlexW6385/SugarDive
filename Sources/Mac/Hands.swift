@@ -173,6 +173,9 @@ import CoreAudio
             case .quit: guard app?.terminate() == true else { throw Problem.unavailable }
             default: guard app?.hide() == true else { throw Problem.unavailable }
             }
+        case .web:
+            try lock.check(t.epoch)
+            try await browse(a.text!, t, lock)
         case .key where Media.keys[a.chord!.key] != nil:
             try lock.check(t.epoch)
             // One key does both. With nothing playing 暂停 would start the music, and 静音 said twice would
@@ -203,6 +206,41 @@ import CoreAudio
             if t.plan.target?.place == .menu { release() }
             try await desktop.perform(t, lock)
         }
+    }
+    /// The browser in front, or else the one that opens links.
+    private var browser: URL? {
+        let link = URL(string: "https://example.com")!
+        let mine = NSWorkspace.shared.urlsForApplications(toOpen: link).first { $0 == front?.bundleURL }
+        return mine ?? NSWorkspace.shared.urlForApplication(toOpen: link)
+    }
+    /// In the browser in front both go into the address field, so the search engine is the one that the person has
+    /// chosen there. From another app an address opens as a link does.
+    private func browse(_ text: String, _ t: Ticket, _ lock: Interlock) async throws {
+        guard let app = browser else { throw Problem.unavailable }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        if front?.bundleURL != app {
+            if let url = Plan.address(text) {
+                NSWorkspace.shared.open(
+                    [url], withApplicationAt: app, configuration: config, completionHandler: nil)
+                return
+            }
+            NSWorkspace.shared.openApplication(at: app, configuration: config, completionHandler: nil)
+            let start = now()
+            while front?.bundleURL != app {
+                guard now() - start < 8 else { throw Problem.unavailable }
+                try await Task.sleep(nanoseconds: 50_000_000)
+                try lock.check(t.epoch)
+            }
+            try await Task.sleep(nanoseconds: 300_000_000)
+        }
+        release()
+        guard let pid = front?.processIdentifier else { throw Problem.unavailable }
+        let source = Keyboard.plain()
+        defer { if let source { Keyboard.select(source) } }
+        try await Task.sleep(nanoseconds: 60_000_000)
+        try await desktop.look(up: text, in: pid) { try lock.check(t.epoch) }
+        try? await Task.sleep(nanoseconds: 120_000_000)
     }
     /// Some apps run from a different place than the one they are listed at.
     private func running(_ url: URL) -> NSRunningApplication? {
@@ -236,6 +274,18 @@ import CoreAudio
             return .silent
         case .quit, .hide:
             try? await Task.sleep(nanoseconds: 200_000_000)
+            return .responded
+        case .web:
+            // The page is read when it is there. Until then the old one would be mistaken for it.
+            let start = now()
+            var seen = await desktop.changes
+            var calm = now()
+            while now() - start < 6, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                let new = await desktop.changes
+                if new != seen { (seen, calm) = (new, now()) }
+                if now() - start > 1, now() - calm > 0.5, front?.bundleURL == browser { return .responded }
+            }
             return .responded
         default: return await desktop.settle(t, before)
         }

@@ -2,6 +2,7 @@ import AVFoundation
 import AppKit
 import Audio
 import Core
+import Inference
 import Mac
 import SwiftUI
 
@@ -32,6 +33,8 @@ import SwiftUI
     let hands = Hands()
     let flow: Flow
     let mic = Microphone()
+    /// The language model, for everything that is not a plain command.
+    let engine = Engine()
     private let keys = AnswerKeys()
     /// The last transcript, and all versions of it, for checks.
     private(set) var last = "", versions = [String]()
@@ -46,7 +49,7 @@ import SwiftUI
     init() {
         let d = UserDefaults.standard
         mode = Listening(rawValue: d.string(forKey: "listening") ?? "") ?? .always
-        direct = d.bool(forKey: "direct")
+        direct = d.object(forKey: "direct") as? Bool ?? true
         readsScreen = d.object(forKey: "readsScreen") as? Bool ?? true
         flow = Flow(hands)
         flow.changed = { [weak self] in self?.refresh() }
@@ -74,6 +77,15 @@ import SwiftUI
         mic.hint = { [weak self] text in
             guard let flow = self?.flow, flow.heard.isEmpty, flow.phase == .idle else { return }
             flow.say(text)
+        }
+        flow.mind = engine
+        engine.note = { [weak self] in self?.write($0) }
+        engine.changed = { [weak self] in
+            guard let self else { return }
+            objectWillChange.send()
+            write("model \(engine.state)")
+            // What is on screen now is the first thing that it reads.
+            if engine.state == .ready { flow.warm() }
         }
         keys.confirm = { [weak self] in self?.submit() }
         keys.cancel = { [weak self] in self?.flow.cancel() }
@@ -131,6 +143,7 @@ import SwiftUI
         listening = true
         awakeUntil = 0
         mic.eager = false
+        engine.start()
         mic.start()
         flow.say(mode == .wake ? "叫一声「小糖」再说指令" : "在听，直接说")
         flow.warm()
@@ -177,6 +190,7 @@ import SwiftUI
             held = true
             listening = true
             mic.eager = true
+            engine.start()
             mic.start()
             // An open question stays on the panel, since the next words are probably the answer.
             if flow.phase == .idle { flow.say("在听，松开就执行") }
@@ -216,6 +230,7 @@ import SwiftUI
     // MARK: Events
 
     func tick() {
+        if !listening { engine.rest() }
         if log != nil {
             // Nothing can be heard or clicked while the main thread is busy.
             let late = now() - ticked - (busy ? 0.04 : 0.5)

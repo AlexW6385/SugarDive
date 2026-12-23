@@ -254,6 +254,12 @@ public enum Reader {
     static func typing(_ raw: String) -> [Ask] {
         for verb in typers {
             let asks = objects(raw, verb).compactMap { field, rest -> Ask? in
+                // 输入搜索猫 asks for a search.
+                if searchers.contains(where: { rest.lowercased().hasPrefix($0) && rest.count > $0.count }) {
+                    return nil
+                }
+                // 写封信 and 写一句祝福 describe a text, they are not the text.
+                if verb == "写", "一个封篇段句首几两".contains(rest.first!) { return nil }
                 var text = rest
                 var submit = false
                 if let r = text.range(

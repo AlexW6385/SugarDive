@@ -94,6 +94,8 @@ func short(_ p: Plan) -> String {
     case .scroll: out = "scroll \(a.scroll!.x) \(a.scroll!.y) \(a.scroll!.percent)"
     case .key: out = "key \(a.chord!.symbol)"
     case .type: out = "type \(p.target?.id ?? 0) \(a.text!)\(a.submit ? " ↩" : "")"
+    case .web: out = "web \(a.text!)"
+    case .slide: out = "slide \(p.target!.id) \(a.text!)"
     case .drag: out = "drag \(p.target!.id) \(p.to!.id)"
     default:
         let e = p.target!
@@ -107,6 +109,7 @@ func short(_ o: Outcome) -> String {
     case .act(let p): return short(p)
     case .choose(let list): return "choose " + list.map { short($0) }.joined(separator: " | ")
     case .blocked(let why): return "blocked \(why)"
+    case .say(let text): return "say \(text)"
     case .unknown(let m): return "unknown \(m.name)"
     }
 }

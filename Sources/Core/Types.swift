@@ -16,6 +16,10 @@ public enum Problem: Error, Equatable {
 /// The closed set of things SugarDive can do. Everything else is a name found on screen.
 public enum Op: String, Sendable, CaseIterable {
     case press, doubleClick, rightClick, hover, focus, drag, scroll, type, key, open, quit, hide
+    /// Goes to an address, or looks words up, in the browser that the person uses.
+    case web
+    /// Puts a slider, such as the one of a video, to a share like 50% or to a time like 3:20.
+    case slide
 }
 
 public struct Element: Equatable, Sendable {
@@ -101,6 +105,10 @@ public struct Snapshot: Sendable {
     public var partial: Bool
     /// Not read at all, because somebody is typing a password.
     public var secret = false
+    /// What the window is called.
+    public var title = ""
+    /// The window has the screen to itself.
+    public var full = false
     public var bounds: CGRect, time: Double
     public init(
         _ id: Int, _ elements: [Element], pid: Int32 = 1, window: Int = 1, focus: Int? = nil,
@@ -131,6 +139,16 @@ public struct Chord: Hashable, Sendable {
         self.key = key
         self.mods = mods
     }
+    /// The share of a slider that 50% or, with a length in seconds, 1:30 stands for.
+    public static func share(_ text: String, of length: Double) -> Double? {
+        if text.hasSuffix("%") {
+            return Double(text.dropLast()).flatMap { (0...100).contains($0) ? $0 / 100 : nil }
+        }
+        let parts = text.split(separator: ":", omittingEmptySubsequences: false).map { Double($0) }
+        guard (2...3).contains(parts.count), !parts.contains(nil), length > 0 else { return nil }
+        let seconds = parts.reduce(0) { $0 * 60 + $1! }
+        return seconds <= length ? seconds / length : nil
+    }
     public static let named: [String: String] = [
         "return": "↩", "tab": "⇥", "space": "␣", "delete": "⌫", "forwarddelete": "⌦", "escape": "⎋",
         "left": "←", "right": "→",
@@ -139,6 +157,38 @@ public struct Chord: Hashable, Sendable {
         "next": "下一首",
         "previous": "上一首", "brighter": "亮度+", "darker": "亮度-",
     ]
+    /// The keys that have a name, as the model writes them.
+    static let spoken = [
+        "return", "space", "tab", "escape", "delete", "left", "right", "up", "down", "pageup", "pagedown",
+        "home",
+        "end", "volumeup", "volumedown", "mute", "unmute", "brightnessup", "brightnessdown", "play", "pause",
+        "next", "previous",
+    ]
+    /// cmd+t, shift+cmd+n, return or volumeup, as people write shortcuts. Nil when there is no such key.
+    public init?(written text: String) {
+        let parts = text.lowercased().replacingOccurrences(of: " ", with: "").components(separatedBy: "+")
+        guard let last = parts.last, !last.isEmpty else { return nil }
+        let mods: [String: Mods] = [
+            "cmd": .command, "command": .command, "shift": .shift, "option": .option, "opt": .option,
+            "alt": .option,
+            "ctrl": .control, "control": .control, "fn": [],
+        ]
+        var m = Mods()
+        for p in parts.dropLast() {
+            guard let one = mods[p] else { return nil }
+            m.insert(one)
+        }
+        let same = [
+            "enter": "return", "esc": "escape", "backspace": "delete", "brightnessup": "brighter",
+            "brightnessdown": "darker", "playpause": "play", "plus": "=", "minus": "-",
+        ]
+        let name = same[last] ?? last
+        let plain = "abcdefghijklmnopqrstuvwxyz0123456789=-[];',./\\`".contains(name) && name.count == 1
+        guard plain || Chord.named[name] != nil || (1...12).contains(where: { name == "f\($0)" }) else {
+            return nil
+        }
+        self.init(name, m)
+    }
     public var symbol: String {
         (mods.contains(.control) ? "⌃" : "") + (mods.contains(.option) ? "⌥" : "")
             + (mods.contains(.shift) ? "⇧" : "") + (mods.contains(.command) ? "⌘" : "")
@@ -160,9 +210,11 @@ public struct Scroll: Equatable, Sendable {
 
 public struct Action: Equatable, Sendable {
     public var op: Op, text: String?, submit = false, chord: Chord?, scroll: Scroll?, times = 1
+    /// Return only starts a search or a sum here and sends nothing to anybody.
+    public var harmless = false
     public init(
         _ op: Op, text: String? = nil, submit: Bool = false, chord: Chord? = nil, scroll: Scroll? = nil,
-        times: Int = 1
+        times: Int = 1, harmless: Bool = false
     ) {
         self.op = op
         self.text = text
@@ -170,6 +222,7 @@ public struct Action: Equatable, Sendable {
         self.chord = chord
         self.scroll = scroll
         self.times = times
+        self.harmless = harmless
     }
 }
 
@@ -189,9 +242,12 @@ public struct Plan: Equatable, Sendable {
             guard e.enabled, !e.secure else { throw Problem.denied }
             guard e.place != .window || !e.rect.isEmpty else { throw Problem.invalid }
         }
-        let needsTarget: [Op] = [.press, .doubleClick, .rightClick, .hover, .focus, .drag, .open, .quit]
+        let needsTarget: [Op] = [
+            .press, .doubleClick, .rightClick, .hover, .focus, .drag, .open, .quit, .slide,
+        ]
         guard target != nil || !needsTarget.contains(action.op), (to != nil) == (action.op == .drag),
-            to == nil || to?.id != target?.id, (action.text != nil) == (action.op == .type),
+            to == nil || to?.id != target?.id,
+            (action.text != nil) == [.type, .web, .slide].contains(action.op),
             (action.chord != nil) == (action.op == .key), (action.scroll != nil) == (action.op == .scroll),
             (1...20).contains(action.times)
         else { throw Problem.invalid }

@@ -1,0 +1,179 @@
+import Core
+import Foundation
+
+/// The language model, as a server of its own on this Mac. It only listens on the loopback address, needs a key
+/// that changes with every start, and never goes online.
+@MainActor public final class Engine: Mind {
+    public enum State: Equatable, Sendable {
+        case missing, off, loading, ready
+        case failed(String)
+    }
+    public private(set) var state = State.off { didSet { if state != oldValue { changed() } } }
+    public var changed: () -> Void = {}
+    /// For finding problems: how long an answer took and what it was.
+    public var note: (String) -> Void = { _ in }
+    /// Where Scripts/model puts the server and the weights.
+    nonisolated public static let folder = FileManager.default.urls(
+        for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("SugarDive/model")
+    private let port = Int.random(in: 20_000...60_000), key = UUID().uuidString
+    private var process: Process?, leash: Pipe?, starting: Task<Void, Error>?
+    private var reading: (scene: Scene, task: Task<Void, Never>)?, used = 0.0,
+        pressure: DispatchSourceMemoryPressure?
+    private lazy var session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.connectionProxyDictionary = [:]
+        c.urlCache = nil
+        c.timeoutIntervalForRequest = 30
+        return URLSession(configuration: c)
+    }()
+
+    public init() {
+        if !Engine.installed { state = .missing }
+        // The Mac needs its memory more than the model does.
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: .critical, queue: .main)
+        source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.stop() } }
+        source.activate()
+        pressure = source
+    }
+    private static var server: URL { folder.appendingPathComponent("server/llama-server") }
+    private static var weights: URL { folder.appendingPathComponent("weights.gguf") }
+    public static var installed: Bool {
+        FileManager.default.isExecutableFile(atPath: server.path)
+            && FileManager.default.fileExists(atPath: weights.path)
+    }
+    public var memory: Int32? { process.flatMap { $0.isRunning ? $0.processIdentifier : nil } }
+
+    // MARK: Starting and stopping
+
+    /// Loads the weights, which takes a few seconds. Called when somebody starts to listen.
+    public func start() {
+        guard starting == nil else { return }
+        guard Engine.installed else {
+            state = .missing
+            return
+        }
+        state = .loading
+        starting = Task {
+            do {
+                try launch()
+                let deadline = now() + 60
+                while true {
+                    if (try? await send("health", nil, timeout: 1)) != nil { break }
+                    guard process?.isRunning == true, now() < deadline else { throw Problem.unavailable }
+                    try await Task.sleep(nanoseconds: 100_000_000)
+                }
+                // The instructions are the same every time. Reading them once by themselves keeps them ready.
+                _ = try await read(Prompt.start)
+                used = now()
+                state = .ready
+            } catch {
+                stop()
+                state = .failed("模型没有启动起来")
+                throw error
+            }
+        }
+    }
+    public func stop() {
+        reading?.task.cancel()
+        reading = nil
+        starting?.cancel()
+        starting = nil
+        // The shell that holds the server ends it when this end closes, also if this app crashes.
+        try? leash?.fileHandleForWriting.close()
+        leash = nil
+        process = nil
+        if state != .missing { state = .off }
+    }
+    /// Gives the memory back when nobody has needed the model for a while.
+    public func rest(after seconds: Double = 600) { if state == .ready, now() - used > seconds { stop() } }
+    private func launch() throws {
+        let p = Process()
+        let pipe = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments =
+            ["-c", "\"$@\" & pid=$!; read _; kill $pid", "sh", Engine.server.path] + [
+                "--model", Engine.weights.path, "--host", "127.0.0.1", "--port", String(port), "--api-key",
+                key,
+                // A checkpoint is where reading can go on after the screen has changed.
+                "--ctx-size", "6144", "--parallel", "1", "--ctx-checkpoints", "8", "--cache-ram", "0",
+                "--offline", "--no-webui", "--reasoning", "off", "--log-disable",
+            ]
+        p.standardInput = pipe
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        (process, leash) = (p, pipe)
+    }
+
+    // MARK: Asking
+
+    /// Whether it still reads what is on screen.
+    public private(set) var busy = false
+    public func look(_ s: Scene) {
+        guard state == .ready, reading?.scene != s else { return }
+        reading?.task.cancel()
+        used = now()
+        reading = (
+            s,
+            Task {
+                busy = true
+                if let spent = try? await read(Prompt.beginning(s)) {
+                    note("model read \(s.targets.count) things, \(spent)")
+                }
+                if !Task.isCancelled { busy = false }
+            }
+        )
+    }
+    private func read(_ text: String) async throws -> String {
+        let start = now()
+        let body: [String: Any] = ["prompt": text, "n_predict": 0, "cache_prompt": true]
+        return Engine.spent(try await send("completion", body, timeout: 30), since: start)
+    }
+    /// What an answer cost: tokens read, tokens written and the time.
+    private static func spent(_ answer: [String: Any], since start: Double) -> String {
+        let t = answer["timings"] as? [String: Any]
+        func n(_ key: String) -> Int { (t?[key] as? NSNumber)?.intValue ?? -1 }
+        return "read \(n("prompt_n")) wrote \(n("predicted_n")) in \(Int((now() - start) * 1000)) ms"
+    }
+    public func think(_ new: Scene, _ words: String) async throws -> String {
+        if state == .off { start() }
+        guard let starting else { throw Problem.unavailable }
+        try await starting.value
+        // What it still reads is not needed any more, unless it is this screen.
+        // The same screen under another title needs no second reading.
+        if let reading, reading.scene == new {
+            await reading.task.value
+        } else {
+            reading?.task.cancel()
+            reading = (new, Task {})
+        }
+        let s = reading!.scene
+        used = now()
+        let body: [String: Any] = [
+            "prompt": Prompt.whole(s, words), "n_predict": 160, "temperature": 0, "cache_prompt": true,
+            "grammar": s.grammar, "stop": ["<|im_end|>"],
+        ]
+        let start = now()
+        let answer = try await send("completion", body, timeout: 14)
+        guard let text = answer["content"] as? String, answer["truncated"] as? Bool != true else {
+            throw Problem.invalid
+        }
+        note("model 「\(words)」 → \(text), \(Engine.spent(answer, since: start))")
+        return text
+    }
+    private func send(_ path: String, _ body: [String: Any]?, timeout: Double) async throws -> [String: Any] {
+        var r = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/\(path)")!, timeoutInterval: timeout)
+        r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        if let body {
+            r.httpMethod = "POST"
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            r.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, response) = try await session.data(for: r)
+        try Task.checkCancellation()
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+            let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { throw Problem.unavailable }
+        return object
+    }
+}

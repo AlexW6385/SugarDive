@@ -127,6 +127,8 @@ public struct Miss: Sendable {
 }
 public enum Outcome: Sendable {
     case act(Plan)
+    /// An answer in words. Nothing is done.
+    case say(String)
     /// Several targets fit equally well. The person picks, nobody guesses.
     case choose([Plan])
     /// Understood, but it cannot be done now. Says why.
@@ -166,6 +168,7 @@ public struct Finder: Sendable {
     /// The outcome and the reading that led to it, which a follow-up can build on. Without `guesses` this
     /// only looks for names that are exactly right, which is much faster.
     func answer(_ phrase: String, guesses: Bool = true) -> (Outcome, Ask?) {
+        if let sum = Sum.said(phrase).flatMap(calculate) { return (sum, nil) }
         let commands = Command.named[Finder.stripped(phrase)] ?? Command.named[key(phrase)] ?? []
         let asks = Reader.read(phrase).filter { a in
             // 查找下一个 is a command as a whole and not a search for 下一个.
@@ -183,7 +186,7 @@ public struct Finder: Sendable {
             }
             if !loose, found.isEmpty {
                 // 新建一个文件夹 is the item 新建文件夹.
-                let short = Finder.stripped(phrase)
+                let short = Finder.stripped(phrase, little: false)
                 for a in short == key(phrase) ? [] : Reader.read(short) {
                     let more = evaluate(a, loose: false)
                     if let cost = more.map(\.cost).min(), cost < source?.0 ?? 1000 { source = (cost, a) }
@@ -342,11 +345,11 @@ public struct Finder: Sendable {
         return open.prefix(9).map { Plan(Action(.open), $0, sure: open.count > 1) }
     }
     /// The phrase without words that never change which command it is.
-    static func stripped(_ phrase: String) -> String {
+    static func stripped(_ phrase: String, little: Bool = true) -> String {
         var k = key(phrase)
-        for w in [
+        for w in (little ? ["一点儿?$"] : []) + [
             "帮我", "麻烦", "请", "给我", "一下", "到?(此处|这里|这儿)$", "(这个|那个|该|此|所选的?|选中的|当前的?)(内容|操作|东西|文字)?",
-            "(?<![上下前后])一个", "把", "将", "现在", "吧", "^再", "一点儿?$", "the ", "this ", "please",
+            "(?<![上下前后])一个", "把", "将", "现在", "吧", "^再", "the ", "this ", "please",
         ] {
             k = k.replacingOccurrences(of: w, with: "", options: .regularExpression)
         }
@@ -681,10 +684,13 @@ public struct Finder: Sendable {
         case .quit?: if let e = world.front { return (3, .plans([Plan(Action(.quit), e)])) }
         case .recent?:
             return (3, world.previous.map { .plans([Plan(Action(.open), $0)]) } ?? .blocked("没有别的应用可以切换"))
+        // A page can also fill its window, which only Escape undoes.
+        case .wayBack? where !world.snapshot.full:
+            return (3, .plans([Plan(Action(.key, chord: Chord("escape")))]))
         case let part?:
             let role = [
                 .close: "AXCloseButton", .minimize: "AXMinimizeButton", .zoom: "AXZoomButton",
-                .fullScreen: "AXFullScreenButton",
+                .fullScreen: "AXFullScreenButton", .wayBack: "AXFullScreenButton",
             ][part]
             if let e = world.snapshot.elements.first(where: { $0.role == role && $0.enabled }) {
                 return (3, .plans([Plan(Action(.press), e)]))
@@ -700,7 +706,9 @@ public struct Finder: Sendable {
         if c.system { return (4, .plans([strike])) }
         /// The menu item with one of the names, trying the most fitting name first.
         func item(_ fits: (Element) -> Bool = { _ in true }) -> Element? {
-            for n in c.names.map(key) {
+            // The menu is only read now and then, so the way back may still be listed as the way in.
+            let names = c.names + (c.part == .wayBack ? ["enter full screen", "进入全屏幕"] : [])
+            for n in names.map(key) {
                 let list = world.menu.named(n) + world.menu.translated(n)
                 if let e = list.first(where: { $0.role != "AXMenuBarItem" && fits($0) }) { return e }
             }
@@ -727,8 +735,11 @@ public struct Finder: Sendable {
             if let f = world.snapshot.get(world.snapshot.focus) {
                 return [(1, f.secure ? .blocked("密码请自己输入") : .plans([Plan(action, f)]))]
             }
-            let list = fields.filter(\.enabled)
-            return [(1, list.isEmpty ? .blocked("先点一下要输入的地方") : .plans(list.map { Plan(action, $0) }))]
+            let all = fields.filter(\.enabled)
+            let own = all.filter { !addressed($0) }
+            let list = own.isEmpty ? all : own
+            // Without any field the keys go to the window, which is how a calculator or a game is used.
+            return [(1, .plans(list.isEmpty ? [Plan(action)] : list.map { Plan(action, $0) }))]
         }
         var out = [Found]()
         let pool = Finder(World(limited(to: fields), names: world.names), last: last)
@@ -754,8 +765,14 @@ public struct Finder: Sendable {
         w.name = name
         return w
     }
+    /// Where a browser takes addresses. Nobody writes a message there.
+    private func addressed(_ f: Element) -> Bool {
+        (f.names + f.names.flatMap(world.names.others)).map(key).contains { n in
+            ["address", "地址", "网址"].contains(where: n.contains)
+        }
+    }
     private func search(_ text: String) -> [Found] {
-        let action = Action(.type, text: text, submit: true)
+        let action = Action(.type, text: text, submit: true, harmless: true)
         let words = ["搜索", "搜寻", "查找", "检索", "search", "find", "address", "地址", "网址"]
         let list = fields.filter { f in
             guard f.enabled else { return false }
@@ -765,10 +782,10 @@ public struct Finder: Sendable {
         }
         func inToolbar(_ e: Element) -> Bool { up(e, "AXToolbar") }
         // The field of the page itself comes before the one of the browser.
+        let own = list.filter { !inToolbar($0) && !addressed($0) }
         let best =
-            list.filter { $0.id == world.snapshot.focus }.first.map { [$0] }
-            ?? (list.contains { !inToolbar($0) } ? list.filter { !inToolbar($0) } : list)
-        return [(3, best.isEmpty ? .blocked("这里没有看到搜索框") : .plans(best.map { Plan(action, $0) }))]
+            list.filter { $0.id == world.snapshot.focus }.first.map { [$0] } ?? (own.isEmpty ? list : own)
+        return [(3, .plans(best.isEmpty ? [Plan(Action(.web, text: text))] : best.map { Plan(action, $0) }))]
     }
     private func scroll(_ s: Scroll, _ sides: [Side], _ times: Int) -> [Found] {
         let areas = world.snapshot.elements.filter {
@@ -825,6 +842,72 @@ public struct Finder: Sendable {
         let ends = end.1.compactMap { world.snapshot.get($0.id) }
         return [(1 + max(source.0, end.0), .plans(ends.map { Plan(Action(.drag), s, to: $0) }))]
     }
+
+    // MARK: Steps chosen by the model
+
+    /// What the step means on this screen. It goes through the same checks as a phrase that was understood by
+    /// itself. Nil when the words were not meant for this Mac.
+    func take(_ s: Step, _ scene: Scene) -> Outcome? {
+        func item(_ name: String?) -> Element? {
+            guard let e = scene.targets.first(where: { $0.name == name })?.element else { return nil }
+            // The window may have been read again since the model saw it.
+            return world.snapshot.elements.first {
+                $0.role == e.role && $0.label == e.label
+                    && hypot($0.center.x - e.center.x, $0.center.y - e.center.y) < 40
+            } ?? e
+        }
+        func go(_ verb: Verb) -> Outcome {
+            guard let e = item(s.text) else { return .blocked(Finder.lost) }
+            return outcome([(0, plan(verb, e, 1))]) ?? .blocked(Finder.lost)
+        }
+        switch s.action {
+        case "click": return go(.press)
+        case "double": return go(.double)
+        case "right": return go(.right)
+        case "drag":
+            guard let a = item(s.text), let b = item(s.to), a.id != b.id else { return .blocked(Finder.lost) }
+            return .act(Plan(Action(.drag), a, to: b))
+        case "slide":
+            guard let e = item(s.text), e.kind == .slider || e.role == "seen",
+                Chord.share(s.to ?? "", of: 86_400) != nil
+            else {
+                return .blocked(Finder.lost)
+            }
+            return .act(Plan(Action(.slide, text: s.to!), e))
+        case "type": return outcome(type(s.text, "", false, loose: false))
+        case "search": return outcome(search(s.text))
+        case "go": return .act(Plan(Action(.web, text: s.text)))
+        case "calc": return calculate(s.text) ?? .blocked(Finder.lost)
+        case "key":
+            return Chord(written: s.text).map { .act(Plan(Action(.key, chord: $0))) } ?? .blocked(Finder.lost)
+        case "scroll":
+            let ways: [String: Scroll] = [
+                "up": Scroll(0, -1), "down": Scroll(0, 1), "left": Scroll(-1, 0), "right": Scroll(1, 0),
+                "top": Scroll(0, -1, 0), "bottom": Scroll(0, 1, 0),
+            ]
+            return ways[s.text].flatMap { outcome(scroll($0, [], 1)) }
+        case "open", "quit":
+            let name = key(s.text)
+            let list = [world.apps.named(name), world.apps.translated(name), world.apps.resembling(name)]
+            guard let app = list.first(where: { !$0.isEmpty })?.first else {
+                // Not an app, so most likely a page.
+                return s.action == "open"
+                    ? .act(Plan(Action(.web, text: s.text))) : .blocked("没有找到「\(s.text)」")
+            }
+            return outcome([(0, plan(s.action == "open" ? .open : .quit, app, 1))])
+        case "say": return .say(s.text)
+        default: return nil
+        }
+    }
+    private func calculate(_ text: String) -> Outcome? {
+        guard let sum = Sum.of(text) else { return nil }
+        // A window full of digits is a calculator, whatever it is called.
+        let digits = Set(world.snapshot.elements.filter(\.active).map(\.label))
+        return "0123456789".allSatisfy({ digits.contains(String($0)) })
+            ? .act(Plan(Action(.type, text: sum.text, submit: true, harmless: true)))
+            : .say("\(sum.text) = \(sum.value)")
+    }
+    private static let lost = "这里没有找到"
 
     // MARK: Words nobody could place
 

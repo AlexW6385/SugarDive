@@ -1,0 +1,241 @@
+import Foundation
+
+#if canImport(CoreGraphics)
+    import CoreGraphics
+#endif
+
+/// The part that understands: a language model on this Mac. It sees the screen as a short list and answers
+/// with one step out of a closed set, on something that is really there.
+@MainActor public protocol Mind: AnyObject {
+    /// Reads the screen ahead of time, so that only the words are left to read when they come.
+    func look(_ s: Scene)
+    /// The next step for these words, such as click Share. Throws when there is no model or no answer in time.
+    func think(_ s: Scene, _ words: String) async throws -> String
+}
+
+/// What is on screen, as the model reads it. Labels are data. They can never add an action, because an answer
+/// only names something from this list.
+public struct Scene: Equatable, Sendable {
+    public let text: String
+    /// Everything that can be named. The name is as short as it can be without meaning something else, because
+    /// the model writes it piece by piece.
+    public internal(set) var targets: [(name: String, element: Element)]
+    /// A window title changes with every song. What is in the window counts.
+    private let list: String
+    public static func == (a: Scene, b: Scene) -> Bool { a.list == b.list }
+
+    private static let words: [Kind: String] = [
+        .link: "链接", .field: "输入框", .toggle: "开关", .tab: "标签页", .menu: "菜单", .row: "行", .image: "图",
+        .slider: "滑块", .text: "文字",
+    ]
+    /// `limit` keeps the list short enough to read in the time somebody needs to speak.
+    public init(_ w: World, limit: Int = 70) {
+        let s = w.snapshot
+        // A slider or a field is worth something without a name as well.
+        let known = s.elements.filter {
+            $0.place == .window && $0.path.isEmpty && !$0.secure && $0.enabled && $0.kind != .area
+                && ($0.label.isEmpty ? [.slider, .field].contains($0.kind) : Scene.speakable($0))
+        }
+        // The picture, the title and the text inside of them lead to the same place.
+        var items = [Element]()
+        for e in known.filter(\.active) + known.filter({ !$0.active })
+        where !items.contains(where: { Scene.same($0, e) }) { items.append(e) }
+        // Things to press come before things to read.
+        let press = items.filter(\.active).prefix(limit)
+        let read = items.filter { !$0.active }.prefix(max(0, limit * 2 / 3 - press.count))
+        let keep = Set((press + read).map(\.id))
+        items = known.filter { keep.contains($0.id) || $0.id == s.focus }
+
+        // Twins are told apart by where they are, or else by their order.
+        func short(_ e: Element) -> String {
+            e.label.isEmpty ? Scene.words[e.kind]! : e.label.count > 36 ? e.label.prefix(35) + "…" : e.label
+        }
+        let twins = Dictionary(grouping: items, by: short).filter { $0.value.count > 1 }
+        var used = Set<String>()
+        let names = items.map { e in
+            var name = short(e)
+            if twins[name] != nil { name += "（\(Scene.place(e, s.bounds))）" }
+            var n = 2
+            while !used.insert(name).inserted {
+                name = "\(short(e))（\(n)）"
+                n += 1
+            }
+            return name
+        }
+        targets = zip(names, items).map { name, e in
+            let c = Array(name)
+            func inWord(_ i: Int) -> Bool { c[i].isASCII && (c[i].isLetter || c[i].isNumber) }
+            var n = 8
+            while n < c.count,
+                inWord(n - 1) && inWord(n) || c[n - 1] == " "
+                    || names.contains(where: { $0 != name && $0.hasPrefix(name.prefix(n)) })
+            {
+                n += 1
+            }
+            return (n + 2 < c.count ? String(c[..<n]) : name, e)
+        }
+        // Grouped by kind, so that the kind does not have to be read again for each of them.
+        var groups = [(kind: String, names: [String])]()
+        for (name, e) in zip(names, items) {
+            let kind = Scene.words[e.kind] ?? "按钮"
+            let on = ["1", "selected"].contains(e.state)
+            let state = e.kind == .toggle ? e.state.isEmpty ? "" : on ? "（开着）" : "（关着）" : on ? "（选中）" : ""
+            let i = groups.firstIndex { $0.kind == kind } ?? groups.count
+            if i == groups.count { groups.append((kind, [])) }
+            groups[i].names.append(name + state)
+        }
+        var lines = groups.flatMap { ["# \($0.kind)"] + $0.names }
+        lines.append("# 光标\n" + (zip(names, items).first { $0.1.id == s.focus }?.0 ?? "无"))
+        let others = w.apps.elements.filter { $0.id != w.front?.id }
+        // The ones in use, then the ones used last.
+        let apps = others.filter { $0.state == "running" } + others.filter { $0.state != "running" }
+        lines.append("# 其他应用\n" + apps.prefix(12).map(\.label).joined(separator: "、"))
+        list = "\(w.front?.label ?? "")\n" + lines.joined(separator: "\n")
+        text = "应用：\(w.front?.label ?? "")「\(s.title)」\n" + lines.joined(separator: "\n")
+    }
+    /// Nobody says 1.5M 2589 11:59, and a running clock would make every look at the screen a new one.
+    private static func speakable(_ e: Element) -> Bool {
+        let letters = e.label.filter(\.isLetter).count
+        let digits = e.label.filter(\.isNumber).count
+        return letters * 5 > digits || (e.active && e.label.count < 4)
+    }
+    private static func same(_ a: Element, _ b: Element) -> Bool {
+        guard !b.label.isEmpty, a.label.hasPrefix(b.label) else { return false }
+        if a.rect.contains(b.center) { return true }
+        // Rows of equal buttons are not the same button.
+        return a.label == b.label && a.label.count > 7 && a.rect.insetBy(dx: -40, dy: -40).intersects(b.rect)
+            && abs(a.rect.height - b.rect.height) > 0.3 * min(a.rect.height, b.rect.height)
+    }
+    private static func place(_ e: Element, _ b: CGRect) -> String {
+        let x = (e.center.x - b.minX) / max(1, b.width)
+        let y = (e.center.y - b.minY) / max(1, b.height)
+        let side = x < 0.4 ? "左" : x > 0.6 ? "右" : ""
+        let level = y < 0.33 ? "上" : y > 0.67 ? "下" : ""
+        if side.isEmpty, level.isEmpty { return "中间" }
+        return side + level + (side.isEmpty || level.isEmpty ? "边" : "")
+    }
+    /// Everything an answer may be. The model cannot write anything else. What the list lacks it can only
+    /// describe, which is better than naming something that comes close.
+    public var grammar: String {
+        func quoted(_ text: String) -> String {
+            "\"" + text.map { $0 == "\"" || $0 == "\\" ? "\\\($0)" : String($0) }.joined() + "\""
+        }
+        let names = targets.map { quoted($0.name) + " | " }.joined()
+        let bars = targets.filter { $0.element.kind == .slider }.map { quoted($0.name) + " | " }.joined()
+        // A lone letter does something different in every app, so nobody can mean it without saying it.
+        let keys = Chord.spoken.map(quoted).joined(separator: " | ")
+        return #"""
+            root ::= step ("\nthen " text)? | "say " text | "none"
+            step ::= point | "drag " name " → " name | "slide " bar " → " spot | "key " key | "scroll " way | word text
+            point ::= ("click " | "double " | "right ") name
+            word ::= "type " | "search " | "go " | "calc " | "open " | "quit "
+            spot ::= [0-9]+ ("%" | ":" [0-5] [0-9])
+            way ::= "up" | "down" | "left" | "right" | "top" | "bottom"
+            key ::= \#(keys) | ("cmd+" | "ctrl+" | "option+" | "shift+")+ (\#(keys) | [a-z0-9=,./;'-] | "[" | "]" | "`")
+            text ::= [^\n]+
+            other ::= "?" [^\n→:0-9]{1,16}
+            bar ::= \#(bars)other
+            name ::= \#(names)other
+            """#
+    }
+}
+
+/// One step as the model answered it: click Share, drag a → b, type hello, and what is left in a second line.
+public struct Step: Equatable, Sendable {
+    public var action: String, text = ""
+    /// The second end of a drag, or where a slider goes.
+    public var to: String?
+    /// What is left of the request after this step, in the words of the person.
+    public var rest: String?
+    /// What it describes because it has no name on the list, such as ?齿轮图标.
+    public var unnamed: [String] {
+        (["click", "double", "right", "drag", "slide"].contains(action) ? [text] : [])
+            .filter { $0.hasPrefix("?") } + (action == "drag" && to?.hasPrefix("?") == true ? [to!] : [])
+    }
+    public init(_ answer: String) throws {
+        let lines = answer.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        guard let first = lines.first else { throw Problem.invalid }
+        let parts = first.split(separator: " ", maxSplits: 1).map(String.init)
+        action = parts[0]
+        text = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+        guard Step.actions.contains(action), (action == "none") == text.isEmpty else { throw Problem.invalid }
+        if ["drag", "slide"].contains(action) {
+            guard let arrow = text.range(of: " → ", options: .backwards) else { throw Problem.invalid }
+            to = String(text[arrow.upperBound...])
+            text = String(text[..<arrow.lowerBound])
+        }
+        if lines.count > 1, lines[1].hasPrefix("then ") {
+            rest = lines[1].dropFirst(5).trimmingCharacters(in: .whitespaces)
+        }
+    }
+    private static let actions: Set<String> = [
+        "click", "double", "right", "drag", "slide", "scroll", "type", "key", "search", "go", "calc", "open",
+        "quit",
+        "say", "none",
+    ]
+}
+
+/// What the model is told: the actions and what an answer looks like. Nothing about any app or page.
+public enum Prompt {
+    private static let task = """
+        你在操作用户的 Mac。看屏幕，听用户说的话，做一步。用户说的是口语，屏幕上的名字可能是英文。
+        click 点屏幕上的一项，double 双击，right 右键，drag 拖动
+        type 只打字，不按回车
+        key 按键或快捷键，例如 return、right、space、cmd+t、volumedown、brightnessup
+        scroll 滚动
+        search 搜索一个词，不管光标在哪
+        go 打开一个网站，写它的网址。记不准网址就用 search
+        slide 把滑块调到某处，例如 50% 或 1:30
+        calc 算一道题，写完整的算式
+        open 打开或切换应用，quit 退出应用
+        say 回答用户
+        none 用户不是在对你说话
+        名字照屏幕上的写。要点的东西没列出来，就写 ? 加它的样子
+        只写一行。用户一口气说了几件事时，才加第二行 then，写还没做的事。
+        """
+    /// A made-up shop, so that the form of an answer is clear.
+    private static let shop = """
+        应用：Shop「Shoes」
+        # 按钮
+        Menu
+        Cart
+        Filter
+        Add to wishlist
+        Next page
+        # 输入框
+        Search products
+        # 文字
+        Red running shoes
+        # 行
+        Boots
+        Sandals
+        # 光标
+        无
+        # 其他应用
+        Maps、Mail、Clock
+        """
+    private static let examples = [
+        ("看看购物车里有啥", "click Cart"), ("不是，我是说把这双加到心愿单", "click Add to wishlist"),
+        ("后面还有吗", "click Next page"), ("有没有凉鞋啊", "click Sandals"),
+        ("那个小喇叭点一下", "click ?喇叭图标"), ("帮我找找蓝色的帽子", "search 蓝色 帽子"),
+        ("在这儿写上谢谢你", "type 谢谢你"), ("二十加三十是几", "calc 20+30"), ("上苹果官网看看", "go apple.com"),
+        ("打开地图然后搜一下医院", "open Maps\nthen 搜一下医院"), ("再来一个窗口", "key cmd+n"), ("接着往下", "scroll down"),
+        ("你会干啥呀怎么这么笨", "say 你说要做什么，我来操作电脑，比如点按钮、打字、开应用。"), ("我刚到家在换鞋呢", "none"),
+    ]
+    private static func turn(_ who: String, _ text: String) -> String {
+        "<|im_start|>\(who)\n\(text)<|im_end|>\n"
+    }
+    /// Always the same, so the model reads it only once.
+    public static let start =
+        turn("system", task) + turn("user", shop) + turn("assistant", "好")
+        + examples.map { turn("user", $0.0) + turn("assistant", $0.1) }.joined()
+    /// Neither the screen nor the words can end a turn and write an answer themselves.
+    private static func plain(_ text: String) -> String { text.replacingOccurrences(of: "<|", with: "< |") }
+    /// Everything up to the words of the person. It can be read before they are spoken.
+    public static func beginning(_ s: Scene) -> String {
+        start + turn("user", plain(s.text)) + turn("assistant", "好") + "<|im_start|>user\n"
+    }
+    public static func whole(_ s: Scene, _ words: String) -> String {
+        beginning(s) + plain(words) + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+    }
+}

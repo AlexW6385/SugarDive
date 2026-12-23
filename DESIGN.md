@@ -6,7 +6,18 @@ The goal: understand the basic commands reliably, act as fast as possible, and k
 
 What people ask for is a small closed set: press, scroll, type, drag, hit a key, open an app. The words for these are grammar and can be written down ([Words.swift](Sources/Core/Words.swift)). What they ask it *of* is open. Names of things are never written down here. They come from the Mac at that moment.
 
-A phrase is understood only when every word is explained, either as grammar or as part of a name that exists. 「点删除账户」 therefore never presses 删除: with no 删除账户 on screen, nothing happens.
+Plain commands go through rules, which take a few milliseconds. They accept a phrase only when every word is explained, either as grammar or as part of a name that exists. Everything else goes to a language model on the Mac.
+
+## The model
+
+The controls of the window, as macOS lists them for accessibility, and the words of the person go in. One step comes out, such as `click Share`, `slide Volume → 30%` or `go wikipedia.org`. It is carried out, and the screen is read again before the next step.
+
+- **It cannot make anything up.** A grammar limits every answer to the actions above and to names that are on the list right now. What is missing from the list it can only describe, and then SugarDive says that it does not see it.
+- **What it says is checked like any other request**: the target is looked up again, and grave steps still need a hand on the Mac.
+- **It knows no app or website.** The instructions are the list of actions and a made-up shop as an example ([Mind](Sources/Core/Mind.swift)).
+- **Reading comes before speaking.** The model reads the screen as soon as it changes, and starts to answer while the person pauses. Things that lead to the same place are listed once, and long names are cut in the answer, because every word costs time.
+
+Qwen3.5 4B in 4 bits, run by llama.cpp as a server of its own ([Engine](Sources/Inference/Engine.swift)). How it was chosen is in the [measurements](docs/EVALUATION.md).
 
 ## From sound to action
 
@@ -16,6 +27,7 @@ A phrase is understood only when every word is explained, either as grammar or a
 | Decide when the phrase is over, keep the conversation, ask, confirm, go on | [Flow](Sources/Core/Flow.swift) |
 | List every way to read the phrase | [Reader](Sources/Core/Reader.swift) |
 | Match the readings with the window, the menus and the apps | [Finder](Sources/Core/Finder.swift) |
+| Understand everything else | [Mind](Sources/Core/Mind.swift), [Engine](Sources/Inference/Engine.swift) |
 | Compare by sound when the transcript makes no sense | [Ear](Sources/Core/Ear.swift) |
 | Read the window, check the target again, act, watch what happens | [Desktop](Sources/Mac/Desktop.swift), [Hands](Sources/Mac/Hands.swift) |
 
@@ -60,13 +72,14 @@ Chromium, Firefox and Electron describe their pages only when asked. SugarDive a
 
 ## Tried and dropped
 
-- **A small language model** (0.8B, on this 8 GB Mac): 7 of 49 answers were right, and swap grew by 2 GB until the test was stopped. The rules do the same requests in a few milliseconds. The model that comes with macOS is not available on this Mac.
+- **Answers as numbers or JSON.** Numbers picked the neighbour of what was meant, and JSON took three times as long to write as a short line.
 - **Sentence embeddings of macOS** for requests in other words: 新写一封信 was as close to 归档 as to 写邮件.
 - **A separate speech engine** (streaming Zipformer): more setup, and 7 of 10 test sentences right where the engine of macOS now gets nearly all.
 - **A table with the Chinese names of common buttons**: the tables of the apps cover more and need no care.
 
 ## Limits
 
-- A request in other words than those on screen is not understood: 「写封信」 does not find 新邮件. 显示编号 always works.
+- What macOS does not list cannot be used by name, such as icons without a label or the progress bar of some players. 显示编号 and 网格 always work.
+- A new page takes the model 1 to 5 seconds to read. Plain commands do not wait for that.
 - Text can only be typed as a whole. There are no commands for editing it by voice.
 - Only the front window is operated. Other windows of the same app can be the end of a drag.
