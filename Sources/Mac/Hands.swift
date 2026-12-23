@@ -8,6 +8,8 @@ import Core
     /// Lets the front app have the keyboard back before anything is typed.
     public var release: () -> Void = {}
     public var readsScreen = true
+    /// Set by checks. Other apps can then come to the front, but they are neither read nor touched.
+    public var only: pid_t?
     /// Why text on screen could not be read, for the check log.
     public private(set) var reading = ""
     private var recent = [pid_t]()
@@ -27,7 +29,9 @@ import Core
         recent.removeAll { $0 == app.processIdentifier }
         recent.insert(app.processIdentifier, at: 0)
         recent = Array(recent.prefix(20))
-        guard app.processIdentifier != getpid(), AXIsProcessTrusted() else { return }
+        guard app.processIdentifier != getpid(), AXIsProcessTrusted(),
+            only == nil || only == app.processIdentifier
+        else { return }
         _ = await dictionary(app)
         try? await Task.sleep(nanoseconds: 250_000_000)
         guard app.processIdentifier == front?.processIdentifier else { return }
@@ -79,7 +83,9 @@ import Core
     // MARK: Desk
 
     public func look(fresh: Bool, wide: Bool) async throws -> World {
-        guard AXIsProcessTrusted(), let app = front else { throw Problem.denied }
+        guard AXIsProcessTrusted(), let app = front, only == nil || only == app.processIdentifier else {
+            throw Problem.denied
+        }
         let pid = app.processIdentifier
         let s = try await desktop.look(pid, fresh: fresh, wide: wide)
         var names = await dictionary(app)

@@ -215,6 +215,7 @@ private final class Box: @unchecked Sendable {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
+        s.hands.only = app.processIdentifier
         return app
     }
     private func texts(_ pid: pid_t, _ wanted: (String) -> Bool) -> [String] {
@@ -330,10 +331,10 @@ private final class Box: @unchecked Sendable {
                 ("滚到底部", ""), ("点文件200", "selected row 200"), ("回到顶部", ""), ("点文件1", "selected row 1"),
                 ("往下翻半页", ""),
             ])
-        return await answers() && phrases
+        return await answers(app.processIdentifier) && phrases
     }
     /// Return and Escape, pressed while the test window has the keyboard.
-    private func answers() async -> Bool {
+    private func answers(_ pid: pid_t) async -> Bool {
         var ok = true
         for (name, code, want) in [("Escape", 53, false), ("Return", 36, true)] as [(String, CGKeyCode, Bool)]
         {
@@ -341,13 +342,18 @@ private final class Box: @unchecked Sendable {
             await rest()
             // An answer in the first moment would not be one.
             try? await Task.sleep(nanoseconds: 500_000_000)
-            let (asked, before) = (flow.phase == .preview, flow.acted)
+            // Without an open question the keys would go to whatever is in front.
+            guard flow.phase == .preview, flow.ticket?.snapshot.pid == pid, await inFront(pid) else {
+                print("FAIL \(name) not pressed [\(flow.message)]")
+                return false
+            }
+            let before = flow.acted
             for down in [true, false] {
                 CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)?.post(tap: .cghidEventTap)
             }
             for _ in 0..<20 where flow.phase == .preview { try? await Task.sleep(nanoseconds: 50_000_000) }
             await rest()
-            let right = asked && (flow.acted > before) == want
+            let right = (flow.acted > before) == want
             print("\(right ? "ok  " : "FAIL") \(name) answers [\(flow.message)]")
             ok = ok && right
         }
@@ -367,13 +373,9 @@ private final class Box: @unchecked Sendable {
         var plans = [Int]()
         var acts = [Int]()
         for f in files {
-            if let other = NSWorkspace.shared.frontmostApplication,
-                other.processIdentifier != app.processIdentifier
-            {
-                print(
-                    "voice: \(other.bundleIdentifier ?? "?") was in front, lab running=\(!app.isTerminated)")
-                app.activate()
-                try? await Task.sleep(nanoseconds: 800_000_000)
+            guard await inFront(app.processIdentifier) else {
+                print("voice stopped, another app came to the front")
+                return false
             }
             let (planned, acted) = (flow.planned, flow.acted)
             guard let end = try? await s.rehearse(URL(fileURLWithPath: folder).appendingPathComponent(f))
@@ -492,6 +494,7 @@ private final class Box: @unchecked Sendable {
             app.activate()
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
+        s.hands.only = app.processIdentifier
         await s.hands.arrived(app)
         print("web \(id) after arriving: \(await s.hands.desktop.trace)")
         try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -520,6 +523,7 @@ private final class Box: @unchecked Sendable {
         if app == nil { app = await open(url, wait: 0) }
         guard let app else { return false }
         defer { if running == nil { app.terminate() } }
+        s.hands.only = app.processIdentifier
         for round in 0..<4 {
             let start = now()
             guard let w = try? await s.hands.look(fresh: true, wide: false) else {
