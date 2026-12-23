@@ -349,6 +349,7 @@ public enum Echo: Equatable, Sendable {
                     if !retry(o) || (outcome.missed && !o.missed) { (outcome, ask, w) = (o, a, seen) }
                 }
                 try check(epoch)
+                if spoken, let other = rival(outcome, text, versions, w) { outcome = other }
                 world = w
                 asked = ask ?? asked
                 lastPhrase = phrase
@@ -371,6 +372,19 @@ public enum Echo: Equatable, Sendable {
                 return false
             }
         }
+    }
+    /// 切换到Calculator and 切换到Chrome for the same sound: when the recognizer cannot tell which app it was,
+    /// the person can.
+    private func rival(_ o: Outcome, _ text: String, _ versions: [String], _ w: World) -> Outcome? {
+        guard case .act(let p) = o, p.action.op == .open else { return nil }
+        var plans = [p]
+        for v in versions where v != text {
+            guard case .act(let q) = answer(v, w, guesses: false).0, q.sure, q.action.op == .open,
+                !plans.contains(where: { $0.target?.id == q.target?.id })
+            else { continue }
+            plans.append(q)
+        }
+        return plans.count > 1 ? .choose(plans) : nil
     }
     /// 然后连左边的收藏 was 然后点左边的收藏.
     private func slurred(_ versions: [String]) -> String? {

@@ -115,6 +115,8 @@ import Testing
 @MainActor @Test func aLaterVersionMayBeCloser() async {
     for (heard, want) in [
         ("打开Cm/打开Come/打开Km", "choose 2"), ("切换到from/切换到Chrome/切换到pro", "open Google Chrome"),
+        // Two apps for one sound are a question. The same one in two spellings is not.
+        ("切换到Safari/切换到所有/切换到微信", "choose 2"), ("打开Safari/打开safari", "open Safari"),
     ] {
         let (f, done) = await say(heard.components(separatedBy: "/"))
         #expect(result(f, done) == want, "\(heard): \(f.message)")

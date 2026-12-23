@@ -188,35 +188,29 @@ import SwiftUI
         }
     }
 
-    /// For checks: plays a recording at its real pace through the same path as the microphone. Returns
-    /// when the last loud moment was.
+    /// For checks: plays a recording at its real pace through the same path as the microphone, with a moment
+    /// before and after it, and as much noise as a quiet room has. Returns when the last loud moment was.
     func rehearse(_ file: URL, _ gain: Float = 1) async throws -> Double {
         let audio = try AVAudioFile(forReading: file)
         listening = true
         awakeUntil = 0
         let n = AVAudioFrameCount(audio.processingFormat.sampleRate / 50)
         let start = now()
-        var i = 0
-        func push(_ b: AVAudioPCMBuffer) async {
+        var end = 0.0
+        for i in 0... {
+            guard let b = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: n) else { break }
+            let speaking = i >= 15 && audio.framePosition < audio.length
+            if speaking { try audio.read(into: b, frameCount: n) } else { b.frameLength = n }
+            for k in 0..<Int(b.frameLength) {
+                let voice = speaking ? b.floatChannelData![0][k] * gain : 0
+                b.floatChannelData![0][k] = voice + Float.random(in: -0.002...0.002)
+            }
             mic.rehearse(b)
-            i += 1
-            let wait = start + Double(i) * 0.02 - now()
+            let wait = start + Double(i + 1) * 0.02 - now()
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
+            if speaking { end = now() } else if i > 15, end > 0, now() - end > 1.8 { break }
         }
-        while audio.framePosition < audio.length {
-            guard let b = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: n) else { break }
-            try audio.read(into: b, frameCount: n)
-            for i in 0..<Int(b.frameLength) { b.floatChannelData![0][i] *= gain }
-            await push(b)
-        }
-        let end = lastVoice
-        for _ in 0..<90 {
-            guard let b = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: n) else { break }
-            b.frameLength = n
-            for k in 0..<Int(n) { b.floatChannelData![0][k] = Float.random(in: -0.0008...0.0008) }
-            await push(b)
-        }
-        return end
+        return lastVoice
     }
 
     // MARK: Events
