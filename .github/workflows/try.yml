@@ -1,26 +1,38 @@
-# Temporary: runs a patch against main on a macOS machine without committing it.
+# Temporary: runs uncommitted work on a macOS machine. Removed when the rewrite is committed.
 name: try
 on:
   workflow_dispatch:
     inputs:
       image:
         default: macos-26
-      patch:
+      keep:
+        default: ""
+      part:
         default: ""
       script:
         default: ""
 permissions:
   contents: read
 jobs:
-  try:
-    runs-on: ${{ inputs.image }}
-    timeout-minutes: 15
+  store:
+    if: inputs.keep != ''
+    runs-on: ubuntu-latest
     env:
-      PATCH: ${{ inputs.patch }}
+      PART: ${{ inputs.part }}
+    steps:
+      - run: mkdir -p part && echo "$PART" > part/data
+      - uses: actions/cache/save@v4
+        with: { path: part, key: "part-${{ inputs.keep }}" }
+  try:
+    if: inputs.keep == ''
+    runs-on: ${{ inputs.image }}
+    timeout-minutes: 20
+    env:
       SCRIPT: ${{ inputs.script }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with: { path: part, key: "part-${{ inputs.part }}" }
       - run: |
-          if [[ -n $PATCH ]]; then echo "$PATCH" | base64 -d | gunzip | git apply --binary; fi
           echo "$SCRIPT" | base64 -d > "$RUNNER_TEMP/run.sh"
           bash "$RUNNER_TEMP/run.sh"
