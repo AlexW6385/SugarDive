@@ -1,0 +1,536 @@
+import Foundation
+
+#if canImport(CoreGraphics)
+    import CoreGraphics
+#endif
+
+/// What the window did after an action.
+public enum Echo: Sendable { case changed, responded, silent }
+
+/// Everything the flow needs from the Mac. Tests use a scripted one.
+@MainActor public protocol Desk: AnyObject {
+    /// The front window, its menus and the installed apps. `fresh` rules out a recent copy, `wide` adds
+    /// the other windows of the app as places to drop something.
+    func look(fresh: Bool, wide: Bool) async throws -> World
+    /// The same plan as the screen shows it now. Throws when the target is gone, covered or different.
+    func review(_ t: Ticket) async throws -> Plan
+    func perform(_ t: Ticket, _ lock: Interlock) async throws
+    func settle(_ t: Ticket) async -> Echo
+    /// Adds text that is only visible as pixels. Nil when that is not allowed or finds nothing.
+    func readText(_ w: World) async throws -> World?
+}
+
+/// One conversation: from words to a plan, a confirmation, an action and the next step.
+@MainActor public final class Flow {
+    public private(set) var message = "", heard = ""
+    public private(set) var ticket: Ticket?
+    /// Numbered from 1 on screen, in reading order.
+    public private(set) var choices = [Plan]()
+    /// The likely target while the person is still speaking.
+    public private(set) var draft: Plan?
+    public var phase: Phase { gate.phase }
+    /// Seconds since the current question was asked.
+    public var age: Double { now() - since }
+    /// Runs clicks and typing without confirmation when every word matched exactly.
+    public var direct = false
+    public var changed: () -> Void = {}
+    /// The phrase is complete. The microphone should start a new one.
+    public var phraseEnded: () -> Void = {}
+    /// The person asked to stop listening.
+    public var sleep: () -> Void = {}
+    public private(set) var job: Task<Void, Never>?
+    /// When the last request came in, was understood and was carried out. For measuring.
+    public private(set) var received = 0.0, planned = 0.0, acted = 0.0
+    let desk: Desk
+    private let lock = Interlock()
+    private var gate = Gate()
+    private var rest: String?, stepNumber = 0, queued: String?, retries = 0
+    private var asked: Ask?, last: Plan?, lastPhrase = "", grid: (CGRect, Int)?
+    /// Guesses the person said no to, which are not made again until something worked.
+    private var refused = Set<String>()
+    private var world: World?, looking: Task<Void, Never>?, running: UUID?
+    private var since = 0.0, lastVoice = 0.0, lastText = 0.0, complete = false, settled = false,
+        others = [String]()
+    public init(_ desk: Desk) { self.desk = desk }
+
+    // MARK: Speech
+
+    /// Sound above the background level. Used to notice the end of a phrase early.
+    public func voice(at t: Double = now()) { lastVoice = t }
+    /// The transcript so far, best version first. `settled` means that only new words can still change it.
+    public func hearing(_ versions: [String], settled: Bool = false, at t: Double = now()) {
+        self.settled = settled
+        guard let text = versions.first else { return }
+        if text == heard {
+            others = Array(versions.dropFirst())
+            return
+        }
+        if heard.isEmpty { warm() }
+        heard = text
+        others = Array(versions.dropFirst())
+        lastText = t
+        // A stop does not wait for the end of the phrase.
+        if Reply.of(text) == .stop, gate.phase != .idle {
+            finish()
+            return
+        }
+        predict()
+        changed()
+        if settled { tick(t) }
+    }
+    /// What is on screen, for the speech recognizer. Knowing the names makes them much easier to hear.
+    public private(set) var labels = [String]()
+    /// Reads the window ahead of time, so nothing has to wait for it when the phrase ends.
+    public func warm() {
+        guard looking == nil else { return }
+        looking = Task {
+            world = try? await desk.look(fresh: false, wide: false)
+            looking = nil
+            if let world {
+                let names = world.snapshot.elements.map(\.label).filter { (2...16).contains($0.count) }
+                labels = Array(Set(names).sorted().prefix(70))
+            }
+            if !heard.isEmpty {
+                predict()
+                changed()
+            }
+        }
+    }
+    private func predict() {
+        draft = nil
+        complete = false
+        if answers(heard) {
+            complete = true
+            return
+        }
+        guard let world, Reader.typing(heard).isEmpty, Reader.search(heard).isEmpty else { return }
+        let text = sensible([heard] + others, world)
+        switch answer(text, world, guesses: false).0 {
+        case .act(let p):
+            if p.sure { draft = p }
+            // 点收藏 may still become 点收藏夹.
+            let k = key(p.target?.label ?? "")
+            complete =
+                p.sure
+                && (k.isEmpty
+                    || !world.snapshot.elements.contains { key($0.label).hasPrefix(k) && key($0.label) != k })
+        case .choose: complete = true
+        case .blocked, .unknown: break
+        }
+    }
+    /// Called often while something is pending. Ends phrases and drops what has expired.
+    public func tick(_ t: Double = now()) {
+        if !heard.isEmpty {
+            let quiet = t - lastVoice
+            let steady = t - lastText
+            let typing = !Reader.typing(heard).isEmpty || !Reader.search(heard).isEmpty
+            // Seconds of silence, seconds without a new word, and the limit in a noisy room.
+            let (q, s, limit) = typing ? (0.9, 0.3, 1.6) : complete ? (0.2, 0.1, 0.5) : (0.8, 0.3, 1.2)
+            if (quiet >= q && (settled || steady >= s)) || steady >= limit { finish() }
+        }
+        if gate.phase == .preview || gate.phase == .asking, heard.isEmpty, t - since > 20 {
+            cancel("等太久了，请再说一次")
+        }
+    }
+    /// The phrase is over, by silence, by the recognizer or by letting go of the key.
+    public func finish(_ final: [String]? = nil) {
+        if let final, let text = final.first, !text.isEmpty {
+            heard = text
+            others = Array(final.dropFirst())
+        }
+        guard !heard.isEmpty else { return }
+        let versions = [heard] + others
+        // Recognition is less sure than the screen. Take the first version that makes sense here.
+        let text = world.map { sensible(versions, $0) } ?? heard
+        heard = ""
+        others = []
+        settled = false
+        draft = nil
+        phraseEnded()
+        submit(text, spoken: true, versions: versions)
+    }
+    private func sensible(_ versions: [String], _ w: World) -> String {
+        Finder(w, last: last?.target).sensible(versions, follow: asked != nil) { text in
+            if self.answers(text) || !Reader.typing(text).isEmpty { return true }
+            switch self.answer(text, w, guesses: false).0 {
+            case .act(let p): return p.sure
+            case .choose: return true
+            default: return false
+            }
+        }
+    }
+    /// A short answer. A number only is one while there are numbers to choose from.
+    private func answers(_ text: String) -> Bool {
+        switch Reply.of(text) {
+        case .request: return false
+        case .number: return !choices.isEmpty
+        default: return true
+        }
+    }
+
+    // MARK: Requests
+
+    /// `versions` are the other transcripts of the same phrase.
+    public func submit(_ text: String, spoken: Bool = false, versions: [String] = []) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        switch Reply.of(text) {
+        case .confirm where ticket != nil:
+            confirm(spoken: spoken)
+            return
+        case .stop, .cancel:
+            // The first stop ends what is going on, a second one ends listening.
+            if gate.phase == .idle, Reply.of(text) == .stop {
+                sleep()
+                say("已停止")
+            } else {
+                cancel("已取消")
+            }
+            return
+        case .sleep:
+            cancel("已停止听")
+            sleep()
+            return
+        case .wrong:
+            let had = ticket != nil || !choices.isEmpty
+            if let p = ticket?.plan, !p.sure { refused.insert(p.words) }
+            cancel(had ? "那是哪一个？说位置或名字" : "请再说一次")
+            return
+        case .again(let n) where !lastPhrase.isEmpty:
+            start(lastPhrase, times: n)
+            return
+        case .numbers:
+            number()
+            return
+        case .grid:
+            divide()
+            return
+        case .number(let n) where !choices.isEmpty:
+            choose(n - 1)
+            return
+        default: break
+        }
+        if gate.phase == .executing {
+            // Never interrupt an action halfway with the next one.
+            queued = text
+            return
+        }
+        if !choices.isEmpty, let world, let p = Finder(world, last: last?.target).pick(text, from: choices) {
+            run(p, world, chosen: true)
+            return
+        }
+        let (first, more) = Reply.steps(text)
+        rest = more
+        stepNumber = 0
+        retries = 0
+        start(first, spoken: spoken, versions: more == nil && !versions.isEmpty ? versions : [first])
+    }
+    private func start(_ text: String, times: Int = 1, spoken: Bool = false, versions: [String] = []) {
+        // The target on offer, so that 另一个 can leave it out.
+        let offered = ticket?.plan
+        received = now()
+        reset(.planning)
+        if let offered { last = offered }
+        message = text
+        changed()
+        let epoch = gate.epoch
+        let first = stepNumber == 0
+        let looking = self.looking
+        job = Task {
+            do {
+                await looking?.value
+                let wide = Reader.read(text).contains {
+                    if case .drag = $0 { return true } else { return false }
+                }
+                var w = try await desk.look(fresh: !first, wide: wide)
+                try check(epoch)
+                var phrase = text
+                var (outcome, ask) = answer(text, w)
+                // Other people talk too. Only words that sound like a request are worth more effort.
+                if spoken, case .unknown(let miss) = outcome, !miss.request, sounding(versions, w) == nil {
+                    cancel("没听懂「\(text.prefix(20))」")
+                    return
+                }
+                // A cached copy can miss it, and so can a window that is still changing after the last step.
+                let deadline = max(now() + (first ? 0 : 3), acted + 1.2)
+                while retry(outcome) {
+                    w = try await desk.look(fresh: true, wide: wide)
+                    try check(epoch)
+                    (outcome, ask) = answer(text, w)
+                    if spoken, outcome.missed, let near = sounding(versions, w) {
+                        (phrase, outcome, ask) = near
+                        break
+                    }
+                    guard retry(outcome), now() < deadline else { break }
+                    try await Task.sleep(nanoseconds: 150_000_000)
+                }
+                // Some apps draw their text themselves. An exact match there beats a guess.
+                if phrase == text, guessing(outcome), !Reply.negated(text),
+                    let seen = try await desk.readText(w)
+                {
+                    try check(epoch)
+                    let (o, a) = answer(text, seen)
+                    if !retry(o) || (outcome.missed && !o.missed) { (outcome, ask, w) = (o, a, seen) }
+                }
+                try check(epoch)
+                world = w
+                asked = ask ?? asked
+                lastPhrase = phrase
+                if times > 1, case .act(var p) = outcome, [.press, .key, .scroll].contains(p.action.op) {
+                    p.action.times = min(20, p.action.times * times)
+                    outcome = .act(p)
+                }
+                present(outcome, w)
+            } catch let p as Problem {
+                if epoch == gate.epoch { cancel(p == .denied ? "现在读不到这个窗口，请检查辅助功能权限" : "窗口刚刚变了，请再说一次") }
+            } catch {}
+        }
+    }
+    /// What was probably said, going by the sound. Always a question.
+    private func sounding(_ versions: [String], _ w: World) -> (String, Outcome, Ask?)? {
+        guard let phrase = Finder(w, last: last?.target).sounding(versions, follow: asked != nil) else {
+            return nil
+        }
+        let (o, a) = answer(phrase, w)
+        if case .act(let p) = o, refused.contains(p.words) { return nil }
+        return o.missed ? nil : (phrase, o.doubted, a)
+    }
+    private func guessing(_ o: Outcome) -> Bool {
+        if case .blocked = o { return false } else { return retry(o) }
+    }
+    /// Whether a better answer may exist, on a fresh copy of the window or in another reading.
+    private func retry(_ o: Outcome) -> Bool {
+        switch o {
+        case .unknown, .blocked: return true
+        case .act(let p): return !p.sure
+        case .choose(let list): return !list.allSatisfy(\.sure)
+        }
+    }
+    private func answer(_ text: String, _ w: World, guesses: Bool = true) -> (Outcome, Ask?) {
+        let (o, a) = understand(text, w, guesses)
+        if case .act(let p) = o, !p.sure, refused.contains(p.words) {
+            return (.unknown(Finder(w).miss(text)), nil)
+        }
+        return (o, a)
+    }
+    /// A phrase on its own, or as a follow-up to the last one.
+    private func understand(_ text: String, _ w: World, _ guesses: Bool) -> (Outcome, Ask?) {
+        let finder = Finder(w, last: last?.target)
+        // 左边的 alone is about what was just asked for, not about the leftmost thing on screen.
+        if asked != nil, Finder.elliptic(text) {
+            let (o, a) = finder.follow(text, asked, guesses: guesses)
+            if a != nil { return (o, a) }
+        }
+        let (whole, ask) = finder.answer(text, guesses: guesses)
+        if asked == nil, Finder.elliptic(text) {
+            if case .act(let p) = whole, p.sure, p.target?.place == .window { return (whole, ask) }
+            return (.blocked("说一下要点什么，例如「左边的收藏」"), nil)
+        }
+        if !retry(whole) { return (whole, ask) }
+        if let (before, after) = Reply.correction(text) {
+            let base = before.isEmpty ? asked : finder.answer(before, guesses: guesses).1 ?? asked
+            let (o, a) = finder.follow(after, base, guesses: guesses)
+            if a != nil { return (o, a) }
+        }
+        if Reply.negated(text) { return (.blocked("好，不动"), nil) }
+        return (whole, ask)
+    }
+    private func present(_ outcome: Outcome, _ w: World) {
+        since = now()
+        switch outcome {
+        case .act(let p): run(p, w)
+        case .choose(let list):
+            choices = list.sorted { a, b in
+                let (p, q) = (a.to ?? a.target, b.to ?? b.target)
+                guard let p, let q else { return false }
+                return abs(p.center.y - q.center.y) > 12 ? p.center.y < q.center.y : p.center.x < q.center.x
+            }
+            gate.revoke(.asking)
+            lock.update(gate.epoch)
+            say("有 \(list.count) 个，说编号或位置，例如「第二个」「左边的」")
+        case .blocked(let why): cancel(why)
+        case .unknown(let miss): cancel("没找到「\(miss.name)」。说「显示编号」可以按编号选")
+        }
+    }
+    private func run(_ p: Plan, _ w: World, chosen: Bool = false) {
+        do {
+            if gate.phase != .planning { reset(.planning) }
+            var s = w.snapshot
+            s.time = now()
+            let t = try gate.offer(p, s, gate.epoch)
+            since = now()
+            planned = since
+            ticket = t
+            choices = []
+            let free = p.risk == .none ? p.sure : p.risk == .normal && ((direct && p.sure) || chosen)
+            if free {
+                execute(t)
+            } else {
+                let question = p.sure ? p.words : "是\(p.words)吗？"
+                say(p.risk == .grave ? "\(question)\(p.sure ? "。" : "")这一步不好撤回，请用鼠标或回车确认" : question)
+            }
+        } catch { cancel("这个做不了") }
+    }
+
+    // MARK: Confirmation and action
+
+    public func confirm(spoken: Bool = false) {
+        guard let t = ticket, gate.phase == .preview else { return }
+        // Anyone in the room or a video can say yes, so a grave step needs a hand on the Mac.
+        if spoken, t.plan.risk == .grave {
+            say("这一步请用鼠标或回车确认")
+            return
+        }
+        execute(t)
+    }
+    public func choose(_ i: Int) {
+        guard choices.indices.contains(i), let world else {
+            say("没有这个编号")
+            return
+        }
+        let p = choices[i]
+        if let (_, level) = grid, let e = p.target, level < 2 {
+            divide(e.rect, level + 1)
+            return
+        }
+        // The number sits on the target, so naming it is the confirmation.
+        run(p, world, chosen: true)
+    }
+    private func execute(_ t: Ticket) {
+        // Saying 确定 twice must not run it twice, nor call the first one a failure.
+        guard running != t.nonce else { return }
+        running = t.nonce
+        let plan = t.plan
+        message = plan.words
+        changed()
+        job = Task {
+            do {
+                let fresh = try await desk.review(t)
+                try gate.claim(t, fresh, allowed: true)
+                changed()
+                try await desk.perform(t, lock)
+                acted = now()
+                try check(t.epoch)
+                gate.sent()
+                ticket = nil
+                refused = []
+                last = plan
+                world = nil
+                changed()
+                if let next = queued {
+                    queued = nil
+                    submit(next)
+                    return
+                }
+                let echo = await desk.settle(t)
+                try check(t.epoch)
+                gate.revoke(.idle)
+                lock.update(gate.epoch)
+                if rest == nil { warm() }
+                if echo == .silent, !quiet(plan) {
+                    rest = nil
+                    say("\(plan.words)，但没看到窗口有反应")
+                    return
+                }
+                if let more = rest, stepNumber < 8 {
+                    let (first, after) = Reply.steps(more)
+                    rest = after
+                    stepNumber += 1
+                    start(first)
+                } else {
+                    say("\(plan.words) ✓")
+                }
+            } catch let p as Problem {
+                guard t.epoch == gate.epoch else { return }
+                queued = nil
+                if p == .stale, gate.phase == .preview, !lastPhrase.isEmpty, retries < 2 {
+                    // It moved between showing and doing. Find it again and ask again.
+                    retries += 1
+                    start(lastPhrase)
+                } else {
+                    cancel(
+                        p == .denied
+                            ? "目标被挡住了，或者正在输入密码"
+                            : p == .unavailable ? "\(plan.words)：现在不可用" : "\(plan.words)没有成功")
+                }
+            } catch {}
+        }
+    }
+    /// Actions that often change nothing visible in the window itself.
+    private func quiet(_ p: Plan) -> Bool {
+        [.hover, .open, .hide, .quit, .key, .scroll, .focus].contains(p.action.op)
+    }
+    private func check(_ epoch: Int) throws {
+        guard epoch == gate.epoch, !Task.isCancelled else { throw CancellationError() }
+    }
+
+    // MARK: Numbers and grid
+
+    private func number() {
+        reset(.planning)
+        let epoch = gate.epoch
+        job = Task {
+            guard let w = try? await desk.look(fresh: true, wide: false), epoch == gate.epoch else { return }
+            world = w
+            let finder = Finder(w)
+            let list = w.snapshot.elements.filter { $0.active && $0.enabled && !$0.secure && $0.path.isEmpty }
+            present(list.isEmpty ? .blocked("这里没有可以编号的控件，试试「网格」") : .choose(finder.presses(list)), w)
+            if !choices.isEmpty { say("说出编号就会点击") }
+        }
+    }
+    private func divide(_ area: CGRect? = nil, _ level: Int = 0) {
+        reset(.planning)
+        let epoch = gate.epoch
+        job = Task {
+            guard let w = try? await desk.look(fresh: false, wide: false), epoch == gate.epoch else { return }
+            world = w
+            let r = area ?? w.snapshot.bounds
+            choices = (0..<9).map { i in
+                let cell = CGRect(
+                    x: r.minX + Double(i % 3) * r.width / 3, y: r.minY + Double(i / 3) * r.height / 3,
+                    width: r.width / 3,
+                    height: r.height / 3)
+                return Plan(Action(.press), Element(90_000 + level * 9 + i, "grid", ["区域 \(i + 1)"], cell))
+            }
+            grid = (r, level)
+            since = now()
+            gate.revoke(.asking)
+            lock.update(gate.epoch)
+            say(level < 2 ? "说编号放大这一格" : "说编号点击这一格")
+        }
+    }
+
+    // MARK: Ending
+
+    public func cancel(_ note: String = "已取消") {
+        reset(.idle)
+        rest = nil
+        queued = nil
+        say(note)
+    }
+    /// The person used the mouse or the keyboard. Their hands always win.
+    public func touched() {
+        switch gate.phase {
+        case .preview, .asking: cancel("你在操作，已取消")
+        case .executing: cancel("你在操作，已停下")
+        default: break
+        }
+    }
+    public func frontChanged() {
+        world = nil
+        if gate.phase == .preview || gate.phase == .asking { cancel("窗口换了，请再说一次") }
+    }
+    private func reset(_ phase: Phase) {
+        gate.revoke(phase)
+        lock.update(gate.epoch)
+        job?.cancel()
+        ticket = nil
+        choices = []
+        grid = nil
+        draft = nil
+    }
+    public func say(_ text: String) {
+        message = text
+        changed()
+    }
+}

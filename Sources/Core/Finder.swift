@@ -1,0 +1,790 @@
+import Foundation
+
+#if canImport(CoreGraphics)
+    import CoreGraphics
+#endif
+
+/// Elements that can be found by name, in either language.
+public struct Index: Sendable {
+    public let elements: [Element]
+    let keys: [[String]]
+    private let exact: [String: [Int]], alias: [String: [Int]]
+    public init(_ elements: [Element], _ names: Names = Names()) {
+        self.elements = elements
+        var keys = [[String]]()
+        var exact = [String: [Int]]()
+        var alias = [String: [Int]]()
+        for (i, e) in elements.enumerated() {
+            let own = e.names.map(key).filter { !$0.isEmpty }
+            keys.append(own)
+            for k in Set(own) { exact[k, default: []].append(i) }
+            var others = Set(e.names.flatMap(names.others).map(key))
+            if e.role == "app" {
+                // People leave out the maker: chrome for Google Chrome.
+                for k in own {
+                    let parts = k.split(separator: " ")
+                    for n in 1..<max(1, parts.count) {
+                        others.insert(parts.dropFirst(n).joined(separator: " "))
+                    }
+                }
+            }
+            for k in others.subtracting(own) where !k.isEmpty { alias[k, default: []].append(i) }
+        }
+        self.keys = keys
+        self.exact = exact
+        self.alias = alias
+    }
+    func named(_ name: String) -> [Element] { (exact[name] ?? []).map { elements[$0] } }
+    func translated(_ name: String) -> [Element] { (alias[name] ?? []).map { elements[$0] } }
+    /// The right sounds in the wrong characters, or nearly.
+    func sounding(_ name: String) -> (Double, [Element])? {
+        guard name.contains(where: \.han) else { return nil }
+        let length = Double(Sound.of(name).count)
+        var best = 0.2
+        var found = [Element]()
+        func test(_ k: String, _ list: [Element]) {
+            guard k != name, abs(k.count - name.count) < 2, k.contains(where: \.han) else { return }
+            let d = Sound.distance(name, k) / length
+            guard d <= best, d == 0 || length > 1 else { return }
+            if d < best { found = [] }
+            best = d
+            for e in list where !found.contains(where: { $0.id == e.id }) { found.append(e) }
+        }
+        for (i, own) in keys.enumerated() { for k in own { test(k, [elements[i]]) } }
+        for (k, list) in alias { test(k, list.map { elements[$0] }) }
+        return found.isEmpty ? nil : (best, found)
+    }
+    /// Every Chinese name in here, for comparing by sound.
+    var spoken: [String] {
+        Set(keys.joined()).union(alias.keys).filter {
+            (1...12).contains($0.count) && $0.contains { $0.han || $0.isNumber }
+        }
+    }
+    /// Longer names that contain the words, or names that are a character or two off.
+    func resembling(_ name: String) -> [Element] {
+        let han = name.contains(where: \.han)
+        guard name.count >= (han ? 2 : 3) else { return [] }
+        let chars = Array(name)
+        var scored = [(Double, Element)]()
+        func score(_ k: String) -> Double? {
+            guard k.count <= 40 else { return nil }
+            if let r = k.range(of: name) {
+                let before = r.lowerBound > k.startIndex ? k[k.index(before: r.lowerBound)] : " "
+                let after = r.upperBound < k.endIndex ? k[r.upperBound] : " "
+                let whole = han || (!(before.word && !before.han) && !(after.word && !after.han))
+                if whole { return 1 + Double(name.count) / Double(k.count) }
+            }
+            // Shared characters in the same order: 加入购物车 and 添加到购物车 have four of them.
+            guard chars.count >= 3, k.count >= 3 else { return nil }
+            let same = Double(2 * common(chars, Array(k))) / Double(chars.count + k.count)
+            return same >= 0.7 ? same : nil
+        }
+        for (i, own) in keys.enumerated() {
+            if let s = own.compactMap(score).max() { scored.append((s, elements[i])) }
+        }
+        for (k, list) in alias {
+            if let s = score(k) { for i in list { scored.append((s * 0.99, elements[i])) } }
+        }
+        guard let top = scored.map(\.0).max() else { return [] }
+        var seen = Set<Int>()
+        // A clearly better match wins alone. Otherwise the person picks.
+        return scored.filter { $0.0 >= top * 0.9 }.map(\.1).filter { seen.insert($0.id).inserted }
+    }
+}
+
+public struct World: Sendable {
+    public var snapshot: Snapshot, menu: Index, apps: Index, names: Names
+    /// The app in front, the one used before it, and whatever is under the mouse pointer.
+    public var front: Element?, previous: Element?, pointer: Element?
+    public init(
+        _ snapshot: Snapshot, menu: Index = Index([]), apps: Index = Index([]), names: Names = Names(),
+        front: Element? = nil,
+        previous: Element? = nil, pointer: Element? = nil
+    ) {
+        self.snapshot = snapshot
+        self.menu = menu
+        self.apps = apps
+        self.names = names
+        self.front = front
+        self.previous = previous
+        self.pointer = pointer
+    }
+    public func get(_ id: Int?) -> Element? {
+        snapshot.get(id) ?? menu.elements.first { $0.id == id } ?? apps.elements.first { $0.id == id }
+    }
+}
+
+/// Words that name nothing on this screen.
+public struct Miss: Sendable {
+    public let phrase: String, name: String
+    /// It has a verb, or is short enough to be a name.
+    public let request: Bool
+}
+public enum Outcome: Sendable {
+    case act(Plan)
+    /// Several targets fit equally well. The person picks, nobody guesses.
+    case choose([Plan])
+    /// Understood, but it cannot be done now. Says why.
+    case blocked(String)
+    case unknown(Miss)
+
+    var missed: Bool { if case .unknown = self { return true } else { return false } }
+    /// The same, but the person has to agree first.
+    var doubted: Outcome {
+        func doubt(_ p: Plan) -> Plan { Plan(p.action, p.target, to: p.to, sure: false) }
+        switch self {
+        case .act(let p): return .act(doubt(p))
+        case .choose(let list): return .choose(list.map(doubt))
+        default: return self
+        }
+    }
+}
+
+/// Matches the readings of a phrase with what is on screen, in the menus and among the apps.
+public struct Finder: Sendable {
+    let world: World, last: Element?
+    private let screen: Index
+    public init(_ world: World, last: Element? = nil) {
+        self.world = world
+        self.last = last
+        screen = Index(world.snapshot.elements.filter { $0.place == .window && $0.path.isEmpty }, world.names)
+    }
+    private enum Result {
+        case plans([Plan])
+        case blocked(String)
+    }
+    /// Lower is better. From 10 on the match is a guess that the person has to confirm.
+    private typealias Found = (cost: Int, result: Result)
+    private static let guess = 10
+
+    public func resolve(_ phrase: String) -> Outcome { answer(phrase).0 }
+    /// The outcome and the reading that led to it, which a follow-up can build on. Without `guesses` this
+    /// only looks for names that are exactly right, which is much faster.
+    func answer(_ phrase: String, guesses: Bool = true) -> (Outcome, Ask?) {
+        let commands = Command.named[Finder.stripped(phrase)] ?? Command.named[key(phrase)] ?? []
+        let asks = Reader.read(phrase).filter { a in
+            // 查找下一个 is a command as a whole and not a search for 下一个.
+            if case .search = a { return commands.isEmpty } else { return true }
+        }
+        // The phrase as a whole comes before any reading that leaves some of its words out.
+        var found = commands.compactMap { command($0) }.map { ($0.cost - 1, $0.result) }
+        var source: (Int, Ask)?
+        // Looser matching costs more time and is rarely needed.
+        for loose in guesses ? [false, true] : [false] {
+            for a in asks {
+                let more = evaluate(a, loose: loose)
+                if let cost = more.map(\.cost).min(), cost < source?.0 ?? 1000 { source = (cost, a) }
+                found += more
+            }
+            if !found.isEmpty { break }
+        }
+        return (outcome(found) ?? .unknown(miss(phrase, asks)), source?.1)
+    }
+    private func outcome(_ found: [Found]) -> Outcome? {
+        guard let best = found.map(\.cost).min() else { return nil }
+        var plans = [Plan]()
+        var reason: String?
+        for f in found where f.cost == best {
+            switch f.result {
+            case .plans(let list): for p in list where !plans.contains(p) { plans.append(p) }
+            case .blocked(let why): reason = why
+            }
+        }
+        if best >= Finder.guess { plans = plans.map { Plan($0.action, $0.target, to: $0.to, sure: false) } }
+        if plans.isEmpty { return .blocked(reason ?? "") }
+        return plans.count == 1 ? .act(plans[0]) : .choose(plans)
+    }
+    private static let other = Set(["另一个", "另外一个", "另外那个", "换一个", "换那个", "其他的", "other one", "the other one"])
+    /// Only a position or a count, without saying of what.
+    static func elliptic(_ phrase: String) -> Bool {
+        other.contains(key(phrase))
+            || Reader.points(key(phrase)).contains { a in
+                guard case .point(let v, let w, _) = a else { return false }
+                return w.name.isEmpty && w.kind == nil && !w.this && (v == nil || v == .press)
+                    && (!w.before.isEmpty || w.nth != nil)
+            }
+    }
+    /// 左边的, 第二个, 另一个 or a new name after an earlier request, keeping its verb. The reading is nil
+    /// when the words do not continue anything.
+    func follow(_ phrase: String, _ before: Ask?, guesses: Bool = true) -> (Outcome, Ask?) {
+        guard case .point(let verb, let old, let times)? = before, !old.name.isEmpty || old.kind != nil else {
+            let (o, a) = answer(phrase, guesses: guesses)
+            if case .unknown = o { return (o, nil) }
+            return (o, a)
+        }
+        if Finder.other.contains(key(phrase)) {
+            var w = old
+            (w.before, w.after, w.nth) = ([], [], nil)
+            var rest = [Found]()
+            for f in point(verb, w, times, loose: false) {
+                if case .plans(let list) = f.result {
+                    rest.append((f.cost, .plans(list.filter { $0.target != last })))
+                }
+            }
+            return (
+                outcome(
+                    rest.filter {
+                        if case .plans(let l) = $0.result { return !l.isEmpty } else { return false }
+                    }) ?? .blocked("没有别的了"), .point(verb, w, times: times)
+            )
+        }
+        for a in Reader.points(key(phrase)) {
+            guard case .point(let v, let new, _) = a, new.name.isEmpty, !new.this, v == nil || v == .press,
+                !new.before.isEmpty || new.nth != nil
+            else { continue }
+            var w = old
+            w.before = new.before
+            w.after = []
+            w.nth = new.nth
+            w.kind = new.kind ?? old.kind
+            if let o = outcome(point(verb, w, times, loose: false)) {
+                return (o, .point(verb, w, times: times))
+            }
+        }
+        let (o, a) = answer(phrase, guesses: guesses)
+        if case .unknown = o { return (o, nil) }
+        return (o, a)
+    }
+    /// Whether the phrase names something here without any guessing.
+    public func fits(_ text: String) -> Bool {
+        if Reply.of(text) != .request || !Reader.typing(text).isEmpty { return true }
+        switch answer(text, guesses: false).0 {
+        case .act(let p): return p.sure
+        case .choose(let list): return list.allSatisfy(\.sure)
+        default: return false
+        }
+    }
+    /// The first transcript that means something on this screen, or a phrase that sounds just like it.
+    public func sensible(_ versions: [String], follow: Bool = false, fits test: ((String) -> Bool)? = nil)
+        -> String
+    {
+        let good = test ?? fits
+        if let v = versions.first(where: good) { return v }
+        if let v = versions.lazy.flatMap(Ear.openings).first(where: good) { return v }
+        let short = Reply.spoken + (follow ? Words.pointers : [])
+        if let m = ear(short).closest(versions), m.sure, good(m.phrase) { return m.phrase }
+        return versions[0]
+    }
+    /// The phrase that comes closest in sound, if one is close enough to ask about.
+    public func sounding(_ versions: [String], follow: Bool = false) -> String? {
+        guard let m = ear(follow ? Words.pointers : []).closest(versions), m.distance <= Ear.near else {
+            return nil
+        }
+        return m.phrase
+    }
+    private func ear(_ short: [String]) -> Ear {
+        Ear(names: screen.spoken, elsewhere: Array(Set(world.menu.spoken + world.apps.spoken)), short: short)
+    }
+    /// Which of the offered plans the words mean, by position or by name.
+    func pick(_ phrase: String, from plans: [Plan]) -> Plan? {
+        let ends = plans.compactMap { $0.to ?? $0.target }
+        guard ends.count == plans.count else { return nil }
+        for a in Reader.points(key(phrase)) {
+            guard case .point(let v, let w, _) = a, v == nil || v == .press, !w.this else { continue }
+            let list = w.name.isEmpty ? ends : ends.filter { $0.names.map(key).contains(w.name) }
+            guard !list.isEmpty, !w.before.isEmpty || !w.after.isEmpty || w.nth != nil || !w.name.isEmpty
+            else { continue }
+            var place = w
+            place.before += place.after
+            place.after = []
+            if case .one(let e) = narrow(list, place), let i = ends.firstIndex(of: e) { return plans[i] }
+        }
+        return nil
+    }
+    func presses(_ list: [Element]) -> [Plan] {
+        list.compactMap { e in if case .plans(let p) = plan(.press, e, 1) { return p[0] } else { return nil }
+        }
+    }
+    /// The phrase without words that never change which command it is.
+    static func stripped(_ phrase: String) -> String {
+        var k = key(phrase)
+        for w in [
+            "帮我", "麻烦", "请", "给我", "一下", "到?(此处|这里|这儿)$", "(这个|那个|该|此|所选的?|选中的|当前的?)(内容|操作|东西|文字)?",
+            "(?<![上下前后])一个", "把", "将", "现在", "吧", "the ", "this ", "please",
+        ] {
+            k = k.replacingOccurrences(of: w, with: "", options: .regularExpression)
+        }
+        return key(k)
+    }
+    private func evaluate(_ ask: Ask, loose: Bool) -> [Found] {
+        switch ask {
+        case .point(let verb, let want, let times): return point(verb, want, times, loose: loose)
+        case .type(let text, let field, let submit): return type(text, field, submit, loose: loose)
+        case .search(let text, let field):
+            return field.isEmpty || ["网页", "网页中", "页面", "这里", "浏览器"].contains(field)
+                ? search(text) : type(text, field, true, loose: loose)
+        case .key(let chord, let times):
+            return [(4, .plans([Plan(Action(.key, chord: chord, times: times))]))]
+        case .scroll(let x, let y, let percent, let sides, let times):
+            return scroll(Scroll(x, y, percent), sides, times)
+        case .drag(let from, let to): return drag(from, to, loose: loose)
+        }
+    }
+
+    // MARK: Things with a name or a position
+
+    private func point(_ verb: Verb?, _ w: Want, _ times: Int, loose: Bool) -> [Found] {
+        var out = [Found]()
+        let plain = w.before.isEmpty && w.after.isEmpty && w.nth == nil && w.inside.isEmpty
+        // 复制这段文字 is a command on the selection, 新建文件夹 is not the command 新建.
+        if plain, !loose, [nil, .press, .open, .launch, .close].contains(verb),
+            w.kind == nil || w.kind == .text || (w.this && w.kind == .row)
+        {
+            for c in Command.named[w.name] ?? [] { out += command(c, times).map { [$0] } ?? [] }
+        }
+        if plain, w.name.isEmpty || w.name == "窗口", !loose, let c = about(verb, w), let f = command(c) {
+            out.append(f)
+        }
+        if !w.inside.isEmpty { return out + inMenu(verb, w, times, loose: loose) }
+        if w.bare, !loose, let verb, let e = world.pointer, [.press, .double, .right].contains(verb) {
+            // 双击 on its own happens where the pointer is.
+            return out + [(5, plan(verb, e, times))]
+        }
+        for (cost, list) in locate(verb, w, loose: loose) {
+            let bucket = w.name.isEmpty ? list : collapse(list)
+            switch narrow(bucket, w) {
+            case .plans: break
+            case .one(let e): out.append((cost, plan(verb, e, times)))
+            case .many(let some):
+                let results = some.map { plan(verb, $0, times) }
+                let plans = results.flatMap { r -> [Plan] in
+                    if case .plans(let p) = r { return p } else { return [] }
+                }
+                // 底部按钮 may be a name that is not on screen yet, so a mere position stays open.
+                out.append(
+                    (
+                        cost + (w.name.isEmpty ? Finder.guess : 0),
+                        plans.isEmpty ? results[0] : .plans(Array(plans.prefix(30)))
+                    ))
+            }
+        }
+        return out
+    }
+    /// 关闭, 退出 and 隐藏 without a name are about the window, tab or app in front.
+    private func about(_ verb: Verb?, _ w: Want) -> Command? {
+        let name: String
+        switch (verb, w.kind) {
+        case (.close, .tab?): name = "关闭标签页"
+        case (.close, nil) where w.name == "窗口": name = "关闭窗口"
+        case (.close, nil) where w.name.isEmpty: name = "关闭标签页"
+        case (.quit, nil) where w.name.isEmpty, (.quit, .app?), (.close, .app?): name = "退出应用"
+        case (.hide, nil) where w.name.isEmpty || w.name == "窗口", (.hide, .app?): name = "隐藏应用"
+        case (.open, nil) where w.name.isEmpty && !w.this: name = "打开文件"
+        default: return nil
+        }
+        return Command.named[name]?.first
+    }
+    private func locate(_ verb: Verb?, _ w: Want, loose: Bool) -> [(Int, [Element])] {
+        if w.name.isEmpty {
+            // A position alone is weak: 回到顶部 scrolls, it does not press the topmost button.
+            return loose
+                ? []
+                : unnamed(w).map { [(w.kind == nil && w.nth == nil && !w.this ? Finder.guess + 2 : 0, $0)] }
+                    ?? []
+        }
+        var out = [(Int, [Element])]()
+        func add(_ base: Int, _ list: [Element]) {
+            var groups = [Int: [Element]]()
+            for e in list {
+                guard var cost = price(verb, e, w, loose) else { continue }
+                if let kind = w.kind, !kind.covers(e.kind, e) { cost += 4 }
+                groups[base + cost, default: []].append(e)
+            }
+            out += groups.map { ($0.key, $0.value) }
+        }
+        for index in [screen, world.menu, world.apps] {
+            if loose {
+                if let (d, list) = index.sounding(w.name) { add(Finder.guess + Int(d * 40), list) }
+                add(Finder.guess * 2, index.resembling(w.name))
+            } else {
+                add(0, index.named(w.name))
+                add(1, index.translated(w.name))
+            }
+        }
+        return out
+    }
+    /// How natural it is to use this verb on this element. Nil when it makes no sense.
+    private func price(_ verb: Verb?, _ e: Element, _ w: Want, _ loose: Bool) -> Int? {
+        // Menus and apps have no left or right and no second one.
+        if e.place != .window, !w.before.isEmpty || !w.after.isEmpty || w.nth != nil { return nil }
+        switch e.place {
+        case .window:
+            if verb == .quit || verb == .hide { return e.active ? 6 : nil }
+            if verb == .close, e.kind != .toggle { return 6 }
+            return (e.active ? 0 : 2) + (verb == .launch ? 3 : 0)
+        case .menu:
+            guard [nil, .press, .open].contains(verb) else { return nil }
+            if w.kind == .menu, e.role == "AXMenuBarItem" { return 0 }
+            // 底部按钮 asks for a button, so a menu item called 底部 is only a guess.
+            return w.kind == nil || w.kind == .menu || w.this ? 5 : 10
+        case .app:
+            switch verb {
+            case .launch, .quit, .hide: return 0
+            case .close: return 1
+            case .open: return w.kind == .app ? 0 : 1
+            // A guess at an app needs a word like 打开, otherwise too much sounds like one.
+            case nil: return loose ? nil : 7
+            case .press: return loose ? nil : 9
+            default: return nil
+            }
+        }
+    }
+    /// The window's own buttons are called by their commands, not counted among its contents.
+    private static let frame = Set([
+        "AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton",
+    ])
+    private func unnamed(_ w: Want) -> [Element]? {
+        let all = world.snapshot.elements.filter {
+            $0.place == .window && $0.path.isEmpty && !Finder.frame.contains($0.role)
+        }
+        func fits(_ e: Element) -> Bool { w.kind.map { $0 == e.kind || $0.covers(e.kind, e) } ?? true }
+        if w.this, w.nth == nil, w.before.isEmpty {
+            let chosen = all.filter { $0.state == "selected" && fits($0) }
+            if !chosen.isEmpty { return chosen }
+            if let last,
+                let e = all.first(where: { $0.role == last.role && $0.names == last.names && fits($0) })
+            {
+                return [e]
+            }
+            return world.snapshot.get(world.snapshot.focus).flatMap { fits($0) ? [$0] : nil }
+        }
+        guard w.kind != nil || w.nth != nil || !w.before.isEmpty else { return nil }
+        let kind = w.kind ?? (w.nth != nil ? .row : .button)
+        var list = all.filter {
+            kind == $0.kind || (kind == .button && $0.active && kind.covers($0.kind, $0))
+        }
+        if kind == .row, list.isEmpty { list = all.filter { $0.kind == .link } }
+        if w.nth == nil {
+            // Neither 点按钮 nor 点左边的 says enough when several fit.
+            if w.before.isEmpty { return list.count == 1 ? list : nil }
+            if w.kind == nil { return extreme(list, w.before).map { [$0] } }
+        }
+        return list.isEmpty ? nil : list
+    }
+    /// A control and the text inside it often repeat the same name. Keep the control.
+    private func collapse(_ list: [Element]) -> [Element] {
+        list.enumerated().filter { i, e in
+            !list.enumerated().contains { j, f in
+                guard f.id != e.id, f.place == e.place, f.rect.contains(e.center) else { return false }
+                return f.active == e.active ? j < i && f.rect.contains(e.rect) : f.active
+            }
+        }.map(\.element)
+    }
+    private func plan(_ verb: Verb?, _ e: Element, _ times: Int) -> Result {
+        let name = e.label.isEmpty ? "这个控件" : "「\(e.label)」"
+        guard e.enabled else { return .blocked("\(name)现在不可用") }
+        func go(_ op: Op, _ times: Int = 1) -> Result { .plans([Plan(Action(op, times: times), e)]) }
+        if e.place == .app {
+            switch verb {
+            case .quit, .close: return e.state == "running" ? go(.quit) : .blocked("\(name)没有在运行")
+            case .hide: return e.state == "running" ? go(.hide) : .blocked("\(name)没有在运行")
+            default: return go(.open)
+            }
+        }
+        let toggle = e.kind == .toggle && e.role != "AXRadioButton"
+        // One click selects a file or a message, two open it.
+        if verb == .open, !e.active, e.kind == .image || inRow(e) { return go(.doubleClick) }
+        switch verb {
+        case .open where toggle && e.state == "1": return .blocked("\(name)已经是打开的")
+        case .close where toggle: return e.state == "0" ? .blocked("\(name)已经是关闭的") : go(.press)
+        case .close, .quit, .hide: return .blocked("\(name)不能这样关闭")
+        case .double: return go(.doubleClick)
+        case .right: return go(.rightClick)
+        case .hover: return go(.hover)
+        case .focus: return go(.focus)
+        case nil, .press, .open, .launch: return e.kind == .field ? go(.focus) : go(.press, times)
+        }
+    }
+    private func up(_ e: Element, _ role: String) -> Bool {
+        var e = e
+        for _ in 0..<12 {
+            if e.role == role { return true }
+            guard let next = world.snapshot.get(e.parent) else { return false }
+            e = next
+        }
+        return false
+    }
+    private func inRow(_ e: Element) -> Bool { up(e, "AXRow") || up(e, "AXCell") }
+    private func inMenu(_ verb: Verb?, _ w: Want, _ times: Int, loose: Bool) -> [Found] {
+        let menus = world.menu.elements.filter { $0.role == "AXMenuBarItem" }
+        let top = Index(menus, world.names)
+        let owners = top.named(w.inside) + top.translated(w.inside) + (top.sounding(w.inside)?.1 ?? [])
+        guard let owner = owners.first else { return [] }
+        let items = Index(
+            world.menu.elements.filter { $0.path.first == owner.label && $0.id != owner.id }, world.names)
+        let list =
+            loose
+            ? (items.sounding(w.name)?.1 ?? items.resembling(w.name))
+            : items.named(w.name).isEmpty ? items.translated(w.name) : items.named(w.name)
+        return list.map { ((loose ? Finder.guess : 0), plan(verb, $0, times)) }
+    }
+
+    // MARK: Which one of several
+
+    private enum Narrowed {
+        case one(Element)
+        case many([Element])
+        case plans
+    }
+    private func narrow(_ list: [Element], _ w: Want) -> Narrowed {
+        guard !list.isEmpty else { return .plans }
+        if !w.after.isEmpty, list.count == 1 {
+            // 分享下面的按钮: there is only one 分享, so the position leads away from it.
+            return beside(list[0], w.after, w.kind).map(Narrowed.one) ?? .plans
+        }
+        let sides = w.before + w.after
+        if let n = w.nth {
+            guard !world.snapshot.partial, let line = ordered(list, sides) else { return .many(list) }
+            let i = n > 0 ? n - 1 : line.count + n
+            return line.indices.contains(i) ? .one(line[i]) : .many(list)
+        }
+        guard list.count > 1 else { return .one(list[0]) }
+        guard !sides.isEmpty else { return .many(list) }
+        guard !world.snapshot.partial, let best = extreme(list, sides) else { return .many(list) }
+        return .one(best)
+    }
+    /// The candidate ahead of every other one on each requested side and behind on none. Disabled ones
+    /// count too, otherwise "the right one" silently becomes the left one.
+    private func extreme(_ list: [Element], _ sides: [Side]) -> Element? {
+        if sides.contains(.middle) {
+            guard list.count % 2 == 1, let line = ordered(list, []) else { return nil }
+            return line[line.count / 2]
+        }
+        func lead(_ a: Element, _ b: Element) -> [Double] {
+            sides.compactMap { s in
+                let across = max(1, min(a.rect.width, b.rect.width))
+                let along = max(1, min(a.rect.height, b.rect.height))
+                switch s {
+                case .left: return (b.center.x - a.center.x) / across
+                case .right: return (a.center.x - b.center.x) / across
+                case .up: return (b.center.y - a.center.y) / along
+                case .down: return (a.center.y - b.center.y) / along
+                default: return nil
+                }
+            }
+        }
+        return list.first { a in
+            list.allSatisfy { b in
+                guard a.id != b.id else { return true }
+                let v = lead(a, b)
+                return (v.max() ?? 0) >= 0.5 && (v.min() ?? 0) > -0.5
+            }
+        }
+    }
+    /// Counting needs one row, one column or a regular grid.
+    private func ordered(_ list: [Element], _ sides: [Side]) -> [Element]? {
+        var rows = [[Element]]()
+        for e in list.sorted(by: { $0.center.y < $1.center.y }) {
+            if let r = rows.last?.first, abs(r.center.y - e.center.y) < min(r.rect.height, e.rect.height) / 2
+            {
+                rows[rows.count - 1].append(e)
+            } else {
+                rows.append([e])
+            }
+        }
+        rows = rows.map { $0.sorted { $0.center.x < $1.center.x } }
+        for r in rows.dropFirst() {
+            guard r.count <= rows[0].count else { return nil }
+            for (a, b) in zip(rows[0], r)
+            where abs(a.center.x - b.center.x) > max(a.rect.width, b.rect.width) / 2 { return nil }
+        }
+        for r in rows.dropLast() where r.count != rows[0].count { return nil }
+        let line = Array(rows.joined())
+        return sides.contains(.right) || sides.contains(.down) ? line.reversed() : line
+    }
+    private func beside(_ e: Element, _ sides: [Side], _ kind: Kind?) -> Element? {
+        let near = world.snapshot.elements.filter { f in
+            guard f.id != e.id, f.place == .window, f.path.isEmpty, f.names != e.names,
+                !f.rect.contains(e.center), !e.rect.contains(f.center)
+            else { return false }
+            guard kind.map({ $0 == f.kind || $0.covers(f.kind, f) }) ?? f.active else { return false }
+            return sides.allSatisfy { s in
+                let across = min(f.rect.maxX, e.rect.maxX) - max(f.rect.minX, e.rect.minX) > 0
+                let along = min(f.rect.maxY, e.rect.maxY) - max(f.rect.minY, e.rect.minY) > 0
+                switch s {
+                case .left: return f.center.x < e.rect.minX && (along || sides.count > 1)
+                case .right: return f.center.x > e.rect.maxX && (along || sides.count > 1)
+                case .up: return f.center.y < e.rect.minY && (across || sides.count > 1)
+                case .down: return f.center.y > e.rect.maxY && (across || sides.count > 1)
+                default: return true
+                }
+            }
+        }.map { (hypot($0.center.x - e.center.x, $0.center.y - e.center.y), $0) }.sorted { $0.0 < $1.0 }
+        guard let first = near.first, near.count == 1 || near[1].0 > first.0 * 1.2 else { return nil }
+        return first.1
+    }
+
+    // MARK: Commands, text, scrolling, dragging
+
+    private func command(_ c: Command, _ times: Int = 1) -> Found? {
+        let strike = Plan(Action(.key, chord: c.chord, times: times))
+        switch c.part {
+        case .hide?: if let e = world.front { return (3, .plans([Plan(Action(.hide), e)])) }
+        case .quit?: if let e = world.front { return (3, .plans([Plan(Action(.quit), e)])) }
+        case .recent?:
+            return (3, world.previous.map { .plans([Plan(Action(.open), $0)]) } ?? .blocked("没有别的应用可以切换"))
+        case let part?:
+            let role = [
+                .close: "AXCloseButton", .minimize: "AXMinimizeButton", .zoom: "AXZoomButton",
+                .fullScreen: "AXFullScreenButton",
+            ][part]
+            if let e = world.snapshot.elements.first(where: { $0.role == role && $0.enabled }) {
+                return (3, .plans([Plan(Action(.press), e)]))
+            }
+        case nil:
+            // 后退一页 is the button that this app calls Back.
+            for name in c.names.map(key) {
+                let list = collapse(
+                    (screen.named(name) + screen.translated(name)).filter { $0.active && $0.enabled })
+                if list.count == 1 { return (3, .plans([Plan(Action(.press, times: times), list[0])])) }
+            }
+        }
+        if c.system { return (4, .plans([strike])) }
+        /// The menu item with one of the names, trying the most fitting name first.
+        func item(_ fits: (Element) -> Bool = { _ in true }) -> Element? {
+            for n in c.names.map(key) {
+                let list = world.menu.named(n) + world.menu.translated(n)
+                if let e = list.first(where: { $0.role != "AXMenuBarItem" && fits($0) }) { return e }
+            }
+            return nil
+        }
+        func same(_ e: Element) -> Bool { !c.chord.key.isEmpty && e.chord == c.chord }
+        if let e = item(same) ?? (c.fixed ? world.menu.elements.first(where: same) : nil) ?? item() {
+            let press = Plan(Action(.press, times: times), e)
+            return (4, e.enabled ? .plans([press]) : .blocked("「\(e.label)」现在不可用"))
+        }
+        // The standard shortcuts also work in many apps that do not list them.
+        guard c.fixed, !c.chord.key.isEmpty else { return (9, .blocked("这个应用没有「\(c.names[0])」")) }
+        return (4, .plans([strike]))
+    }
+    private var fields: [Element] {
+        world.snapshot.elements.filter {
+            $0.kind == .field && $0.place == .window && $0.path.isEmpty && !$0.secure
+        }
+    }
+    private func type(_ text: String, _ field: String, _ submit: Bool, loose: Bool) -> [Found] {
+        let action = Action(.type, text: text, submit: submit)
+        if field.isEmpty {
+            guard !loose else { return [] }
+            if let f = world.snapshot.get(world.snapshot.focus) {
+                return [(1, f.secure ? .blocked("密码请自己输入") : .plans([Plan(action, f)]))]
+            }
+            let list = fields.filter(\.enabled)
+            return [(1, list.isEmpty ? .blocked("先点一下要输入的地方") : .plans(list.map { Plan(action, $0) }))]
+        }
+        var out = [Found]()
+        let pool = Finder(World(limited(to: fields), names: world.names), last: last)
+        for a in Reader.points(field) + [.point(nil, named(field), times: 1)] {
+            guard case .point(let v, let w, _) = a, v == nil || v == .press, w.kind == nil || w.kind == .field
+            else { continue }
+            for f in pool.point(nil, w, 1, loose: loose) {
+                if case .plans(let list) = f.result {
+                    let targets = list.compactMap(\.target).filter { $0.place == .window }
+                    if !targets.isEmpty { out.append((f.cost + 1, .plans(targets.map { Plan(action, $0) }))) }
+                }
+            }
+        }
+        return out
+    }
+    private func limited(to list: [Element]) -> Snapshot {
+        var s = world.snapshot
+        s.elements = list
+        return s
+    }
+    private func named(_ name: String) -> Want {
+        var w = Want()
+        w.name = name
+        return w
+    }
+    private func search(_ text: String) -> [Found] {
+        let action = Action(.type, text: text, submit: true)
+        let words = ["搜索", "搜寻", "查找", "检索", "search", "find", "address", "地址", "网址"]
+        let list = fields.filter { f in
+            guard f.enabled else { return false }
+            if f.role == "AXSearchField" { return true }
+            let all = (f.names + f.names.flatMap(world.names.others)).map(key)
+            return all.contains { n in words.contains(where: n.contains) }
+        }
+        func inToolbar(_ e: Element) -> Bool { up(e, "AXToolbar") }
+        // The field of the page itself comes before the one of the browser.
+        let best =
+            list.filter { $0.id == world.snapshot.focus }.first.map { [$0] }
+            ?? (list.contains { !inToolbar($0) } ? list.filter { !inToolbar($0) } : list)
+        return [(3, best.isEmpty ? .blocked("这里没有看到搜索框") : .plans(best.map { Plan(action, $0) }))]
+    }
+    private func scroll(_ s: Scroll, _ sides: [Side], _ times: Int) -> [Found] {
+        let areas = world.snapshot.elements.filter {
+            $0.kind == .area && $0.role != "AXWindow" && $0.path.isEmpty && $0.rect.height > 60
+                && $0.rect.width > 60
+        }
+        let action = Action(.scroll, scroll: s, times: times)
+        func size(_ e: Element) -> Double { e.rect.width * e.rect.height }
+        // Nested areas, such as a web page in its scroll view, are one thing to the person.
+        let outer = areas.filter { a in
+            !areas.contains { $0.id != a.id && $0.rect.contains(a.rect) && size($0) > size(a) }
+        }
+        if !sides.isEmpty {
+            guard let e = outer.count == 1 ? outer[0] : extreme(outer, sides) else {
+                return [(4, .blocked("分不清是哪个区域"))]
+            }
+            return [(4, .plans([Plan(action, e)]))]
+        }
+        let focus = world.snapshot.get(world.snapshot.focus)
+        let target =
+            focus.flatMap { f in outer.first { $0.rect.contains(f.center) && size($0) > 40_000 } }
+            ?? outer.max { size($0) < size($1) }
+        // Without a known scroll area the middle of the window is the best place to try.
+        return [(4, .plans([Plan(action, target)]))]
+    }
+    private func drag(_ from: String, _ to: String, loose: Bool) -> [Found] {
+        func find(_ phrase: String, _ elements: [Element]) -> (Int, [Element])? {
+            // Places in other windows only count for dragging, so here they are like any other.
+            var s = limited(
+                to: elements.map { e in
+                    var e = e
+                    e.path = []
+                    return e
+                })
+            s.focus = nil
+            let pool = Finder(World(s, names: world.names), last: last)
+            var best: (Int, [Element])?
+            for a in Reader.points(key(phrase)) + [.point(nil, named(key(phrase)), times: 1)] {
+                guard case .point(let v, let w, _) = a, v == nil || v == .press else { continue }
+                for f in pool.point(.hover, w, 1, loose: loose) {
+                    guard case .plans(let list) = f.result, f.cost < best?.0 ?? 1000 else { continue }
+                    best = (f.cost, list.compactMap(\.target))
+                }
+            }
+            return best
+        }
+        let here = world.snapshot.elements.filter { $0.place == .window && $0.path.isEmpty }
+        let source = from.isEmpty ? (0, here.filter { $0.state == "selected" }) : find(from, here)
+        guard let source, source.1.count == 1, let s = source.1.first else {
+            return from.isEmpty && !loose ? [(1, .blocked("先选中要拖的东西，或者说出它的名字"))] : []
+        }
+        guard let end = find(to, world.snapshot.elements.filter { $0.id != s.id && $0.place == .window })
+        else { return [] }
+        let ends = end.1.compactMap { world.snapshot.get($0.id) }
+        return [(1 + max(source.0, end.0), .plans(ends.map { Plan(Action(.drag), s, to: $0) }))]
+    }
+
+    // MARK: Words nobody could place
+
+    func miss(_ phrase: String) -> Miss { miss(phrase, Reader.read(phrase)) }
+    private func miss(_ phrase: String, _ asks: [Ask]) -> Miss {
+        let k = key(phrase)
+        var name = k
+        var start = 0
+        var verb = false
+        // What stands before the name goes, what follows it may well be part of it.
+        for case .point(let v, let w, _) in asks where !w.name.isEmpty {
+            guard let r = k.range(of: w.name) else { continue }
+            let at = k.distance(from: k.startIndex, to: r.lowerBound)
+            if w.name.count > 1 || k.count < 3, at > start || (at == start && w.name.count > name.count) {
+                (name, start) = (w.name, at)
+            }
+            verb = verb || v != nil
+        }
+        return Miss(phrase: phrase, name: name, request: verb || phrase.count <= 6)
+    }
+}

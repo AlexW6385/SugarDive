@@ -3,112 +3,155 @@ import Testing
 
 @testable import Core
 
-private func button(
-    _ id: Int, _ label: String, _ x: Double, _ y: Double, _ verbs: [Op] = [.press, .click],
-    enabled: Bool = true
-) -> Element {
-    Element(id, "AXButton", label, CGRect(x: x, y: y, width: 80, height: 30), verbs, enabled: enabled)
+private func button(_ id: Int, _ label: String, _ x: Double, _ y: Double, enabled: Bool = true) -> Element {
+    Element(id, "AXButton", [label], box(x, y), enabled: enabled)
 }
-private func act(_ q: String, _ elements: [Element], focus: Int? = nil) -> Action {
-    Local.decide(q, Snapshot(1, elements, focus: focus))
+private func q(_ s: String, _ e: [Element], partial: Bool = false) -> String {
+    ask(s, world(e, partial: partial, menus: false))
 }
 
 @Test func longestLabelWins() {
     let es = [button(1, "收藏", 10, 10), button(2, "收藏夹", 200, 10)]
-    #expect(act("点收藏夹", es) == Action(.press, 2))
-    #expect(act("点收藏", es) == Action(.press, 1))
-    #expect(act("open settings", [button(1, "Set", 10, 10), button(2, "Settings", 200, 10)]) == Action(.press, 2))
-    #expect(act("点 star", [button(1, "a", 10, 10), button(2, "Star", 200, 10)]) == Action(.press, 2))
+    #expect(q("点收藏夹", es) == "press 2")
+    #expect(q("点收藏", es) == "press 1")
+    #expect(q("open settings", [button(1, "Set", 10, 10), button(2, "Settings", 200, 10)]) == "press 2")
+    #expect(q("点 star", [button(1, "a", 10, 10), button(2, "Star", 200, 10)]) == "press 2")
+    #expect(q("点击剑", [button(1, "击剑", 10, 10)]) == "press 1")
 }
 @Test func labelWordsAreNotCommands() {
     // Direction, negation and verb words inside a label describe the target, not the action.
-    #expect(act("点下载", [button(1, "下载", 10, 10), button(2, "下载", 10, 300)]).op == .ask)
-    #expect(act("点一下收藏", [button(1, "收藏", 10, 10), button(2, "收藏", 10, 300)]).op == .ask)
-    #expect(act("点类别", [button(1, "类别", 10, 10)]) == Action(.press, 1))
-    #expect(act("点取消", [button(1, "取消", 10, 10)]) == Action(.press, 1))
-    #expect(act("点菜单", [button(1, "菜单", 10, 10)]) == Action(.press, 1))
-}
-@Test func negationStillBlocks() {
-    let es = [button(1, "收藏", 10, 10), button(2, "取消", 500, 10)]
-    for q in ["取消", "别点取消", "不要点收藏", "点收藏算了", "点右边的收藏，取消", "等下点收藏", "停止"] {
-        #expect(act(q, es).op == .ask, "\(q)")
+    for (say, label) in [
+        ("点下载", "下载"), ("点类别", "类别"), ("点取消", "取消"), ("点菜单", "菜单"), ("点右边栏", "右边栏"), ("点不保存", "不保存"),
+        ("点第二页", "第二页"), ("点打开方式", "打开方式"), ("输入法设置", "输入法设置"), ("点搜索结果", "搜索结果"), ("点最后修改时间", "最后修改时间"),
+    ] {
+        #expect(q(say, [button(1, label, 10, 10), button(2, "其他", 10, 90)]) == "press 1", "\(say)")
     }
+    let twins = [button(1, "下载", 10, 10), button(2, "下载", 10, 300)]
+    #expect(q("点下载", twins) == "choose press 1 | press 2")
 }
 @Test func directionNeedsSeparation() {
     let stacked = [button(1, "收藏", 10, 10), button(2, "收藏", 11, 300)]
-    #expect(act("点右边的收藏", stacked).op == .ask)
-    #expect(act("点下面的收藏", stacked) == Action(.press, 2))
+    #expect(q("点右边的收藏", stacked).hasPrefix("choose"))
+    #expect(q("点下面的收藏", stacked) == "press 2")
     let row = [button(1, "收藏", 10, 10), button(2, "收藏", 300, 11)]
-    #expect(act("点右侧的收藏", row) == Action(.press, 2))
-    #expect(act("点左上角的收藏", row) == Action(.press, 1))
-    #expect(act("点上面的收藏", row).op == .ask)
+    #expect(q("点右侧的收藏", row) == "press 2")
+    #expect(q("点左上角的收藏", row) == "press 1")
+    #expect(q("点上面的收藏", row).hasPrefix("choose"))
     // Neither candidate is both further right and further up.
-    #expect(act("点右上角的收藏", [button(1, "收藏", 10, 10), button(2, "收藏", 300, 300)]).op == .ask)
+    #expect(q("点右上角的收藏", [button(1, "收藏", 10, 10), button(2, "收藏", 300, 300)]).hasPrefix("choose"))
+    // A part of the window that was not read could hold the real one.
+    #expect(q("点右侧的收藏", row, partial: true).hasPrefix("choose"))
 }
 @Test func disabledTargetIsNotReplaced() {
     let es = [button(1, "收藏", 10, 10), button(2, "收藏", 300, 10, enabled: false)]
-    #expect(act("点右边的收藏", es).op == .ask)
-    #expect(act("点左边的收藏", es) == Action(.press, 1))
+    #expect(q("点右边的收藏", es) == "blocked 「收藏」现在不可用")
+    #expect(q("点左边的收藏", es) == "press 1")
+    #expect(ask("点保存", world([button(1, "保存", 10, 10, enabled: false)])) == "blocked 「保存」现在不可用")
 }
 @Test func nestedDuplicateCollapses() {
-    let text = Element(2, "AXStaticText", "收藏", CGRect(x: 20, y: 15, width: 40, height: 18), [.click], parent: 1)
-    #expect(act("点收藏", [button(1, "收藏", 10, 10), text]) == Action(.press, 1))
+    let text = Element(2, "AXStaticText", ["收藏"], box(20, 15, 40, 18), active: false, parent: 1)
+    #expect(q("点收藏", [button(1, "收藏", 10, 10), text]) == "press 1")
 }
 @Test func ordinals() {
     let column = [button(3, "播放", 10, 200), button(1, "播放", 10, 10), button(2, "播放", 10, 100)]
-    #expect(act("点第二个播放", column) == Action(.press, 2))
-    #expect(act("点第3个播放", column) == Action(.press, 3))
-    #expect(act("点第五个播放", column).op == .ask)
-    #expect(act("点第二个播放", column + [button(4, "播放", 500, 60)]).op == .ask)
-    var partial = Snapshot(1, column)
-    partial.partial = true
-    #expect(Local.decide("点第二个播放", partial).op == .ask)
+    #expect(q("点第二个播放", column) == "press 2")
+    #expect(q("点第3个播放", column) == "press 3")
+    #expect(q("点第五个播放", column).hasPrefix("choose"))
+    #expect(q("点第二个播放", column + [button(4, "播放", 500, 60)]).hasPrefix("choose"))
+    #expect(q("点第二个播放", column, partial: true).hasPrefix("choose"))
+    // A grid is counted like text.
+    let grid = [
+        button(1, "播放", 10, 10), button(2, "播放", 200, 10), button(3, "播放", 10, 100),
+        button(4, "播放", 200, 100),
+    ]
+    #expect(q("点第三个播放", grid) == "press 3")
+    #expect(
+        q("点右边第二个播放", [button(1, "播放", 10, 10), button(2, "播放", 200, 10), button(3, "播放", 400, 10)])
+            == "press 2")
+    #expect(q("点左边第一个播放", [button(1, "播放", 10, 10), button(2, "播放", 200, 10)]) == "press 1")
 }
-@Test func dictationIsLiteral() {
-    let field = Element(1, "AXTextField", "备注", CGRect(x: 10, y: 10, width: 200, height: 30), [.typeText])
-    #expect(act(" 输入 别忘了取消订阅", [field], focus: 1) == Action(.typeText, 1, text: "别忘了取消订阅"))
-    #expect(act("输入：Hello", [field], focus: 1) == Action(.typeText, 1, text: "Hello"))
-    #expect(act("输入hello", [field]).op == .ask)
+@Test func similarSoundsAreGuesses() {
+    let es = [button(1, "隐私与安全性", 10, 10), button(2, "蓝牙", 10, 90), button(3, "音乐", 10, 160)]
+    #expect(q("点兰牙", es) == "press 2 ?")
+    #expect(q("点隐私", es) == "press 1 ?")
+    #expect(q("点隐私和安全性", es) == "press 1 ?")
+    #expect(q("点音", es) == "unknown 音")
+    #expect(q("点红牙", es) == "unknown 红牙")
 }
-@Test func clarificationKeepsTheVerb() {
-    let filler = (10..<60).map { button($0, "项\($0)", 10, Double($0) * 10) }
-    let twins = [button(1, "收藏", 10, 700), button(2, "收藏", 300, 700)]
-    let d = Local.resolve("点收藏", Snapshot(1, filler + twins))
-    #expect(d.action.op == .ask && d.options == [Action(.press, 1), Action(.press, 2)])
-    let panes = [1, 2].map {
-        Element($0, "AXScrollArea", "", CGRect(x: $0 * 300, y: 0, width: 200, height: 400), [.scroll, .click])
-    }
-    let scroll = Local.resolve("下翻半页", Snapshot(1, panes))
-    #expect(scroll.options == [Action(.scroll, 1, amount: -200), Action(.scroll, 2, amount: -200)])
+@Test func offAndOn() {
+    let on = [Element(1, "AXCheckBox", ["蓝牙"], box(10, 10), state: "1"), button(2, "网络", 10, 90)]
+    #expect(q("关闭蓝牙", on) == "press 1")
+    #expect(q("打开蓝牙", on) == "blocked 「蓝牙」已经是打开的")
+    #expect(q("关闭网络", on) == "blocked 「网络」不能这样关闭")
 }
-@Test func everySeedKeepsTheOutcome() throws {
-    for seed in 0..<300 {
-        for i in 0..<60 {
-            let scene = Scene(i, seed: seed)
-            let a = Local.decide(scene.goal, scene.snapshot)
-            try a.validate(scene.snapshot)
-            #expect((a.op == .ask) == (40..<50).contains(i), "seed \(seed) scene \(i)")
-        }
-    }
+@Test func textIsTypedAsSaid() {
+    let field = Element(1, "AXTextField", ["备注"], box(10, 10, 200))
+    let w = world([field, Element(2, "AXSecureTextField", ["密码"], box(10, 90, 200))], focus: 1, menus: false)
+    #expect(ask(" 输入 别忘了取消订阅", w) == "type 1 别忘了取消订阅")
+    #expect(ask("输入：Hello, World!", w) == "type 1 Hello, World!")
+    #expect(ask("输入点右边的收藏然后停止", w) == "type 1 点右边的收藏然后停止")
+    #expect(ask("在密码里输入abc", w).hasPrefix("unknown"))
+    #expect(
+        ask("输入abc", world([Element(2, "AXSecureTextField", ["密码"], box(10, 90, 200))], focus: 2))
+            == "blocked 密码请自己输入")
+    #expect(ask("输入abc", world([button(1, "好", 10, 10)])) == "blocked 先点一下要输入的地方")
 }
-@Test func spokenHomophones() {
-    for (heard, meant) in [
-        ("脸右边的收藏", "点右边的收藏"), ("连左边的收藏", "点左边的收藏"), ("一到右上角", "移到右上角"), ("下翻半夜", "下翻半页"),
-        ("连接", "连接"), ("点脸书", "点脸书"), ("电影", "电影"), ("输入 脸上有笑", "输入 脸上有笑"), ("点半夜", "点半夜"),
-    ] {
-        #expect(Spoken.normalize(heard) == meant)
-    }
+@Test func chineseForEnglishControls() {
+    let keys = [button(1, "Add", 10, 10), button(2, "Equals", 100, 10), button(3, "7", 200, 10)]
+    #expect(q("点加", keys) == "press 1")
+    #expect(q("点等于", keys) == "press 2")
+    #expect(q("点7", keys) == "press 3")
+    #expect(q("按7", keys) == "press 3")
+    // An exact name beats a translated one, and a window beats the menu.
+    #expect(ask("点返回", world([button(1, "Back", 10, 10), button(2, "返回", 200, 10)])) == "press 2")
+    #expect(ask("点保存", world([button(1, "Save", 10, 10)])) == "press 1")
 }
-@Test func chineseNamesForEnglishControls() {
-    let keys = [button(1, "Add", 10, 10), button(2, "Equals", 100, 10), button(3, "Add to Memory", 200, 10)]
-    #expect(act("点加号", keys) == Action(.press, 1))
-    #expect(act("点等于号", keys) == Action(.press, 2))
-    #expect(act("点 add to memory", keys) == Action(.press, 3))
-    let dialog = [button(1, "Cancel", 10, 10), button(2, "Save", 100, 10)]
-    #expect(act("点取消", dialog) == Action(.press, 1))
-    #expect(act("点保存", dialog) == Action(.press, 2))
-    for q in ["取消", "别点取消", "不要保存", "点保存，取消"] { #expect(act(q, dialog).op == .ask, "\(q)") }
-    // Two controls that share a spoken name are a choice for the person.
-    #expect(act("点返回", [button(1, "Back", 10, 10), button(2, "Go Back", 200, 10)]).op == .ask)
-    #expect(act("打开", [button(1, "Open", 10, 10)]) == Action(.press, 1))
+@Test func commandsFollowTheMenuOfTheApp() {
+    // 复制 is Duplicate in the system dictionary, but people mean ⌘C.
+    #expect(ask("复制", world()) == "press Copy")
+    // ⌘R means something else here, so 刷新 must not press it.
+    let mail = [
+        Element(
+            10_000, "AXMenuItem", ["Reply"], place: .menu, chord: Chord("r", .command),
+            path: ["Message", "Reply"]),
+        Element(
+            10_001, "AXMenuItem", ["Save"], enabled: false, place: .menu, chord: Chord("s", .command),
+            path: ["File", "Save"]),
+    ]
+    let w = World(Snapshot(1, []), menu: Index(mail, names), names: names)
+    #expect(ask("刷新", w) == "blocked 这个应用没有「刷新」")
+    #expect(ask("保存", w) == "blocked 「Save」现在不可用")
+    // Without a readable menu the standard shortcut remains.
+    #expect(ask("粘贴", world(menus: false)) == "key ⌘V")
+}
+@Test func normalizedNames() {
+    #expect(key("Wi‑Fi…") == "wifi")
+    #expect(key("  Save As… ") == "save as")
+    #expect(key("文件 (3)") == "文件3")
+    #expect(key("ＡＢＣ　点") == "abc点")
+    #expect(key("+") == "+")
+    #expect(Sound.distance("移到", "一到") == 0)
+    #expect(Sound.distance("点", "脸") == 0.25)
+    #expect(Sound.distance("收藏", "分享") > 1.3)
+    #expect(Sound.distance("第2个", "第二个") == 0)
+    #expect(numeral("二十一个")?.value == 21)
+    #expect(numeral("十二")?.value == 12)
+}
+@Test func aStretchedCheckboxIsClickedOnItsBox() {
+    // Measured on macOS 26: a 200 pt wide checkbox responds up to about 50 pt from its left edge.
+    let wide = Element(1, "AXCheckBox", ["蓝牙"], box(20, 100, 200, 30))
+    #expect(wide.aim == CGPoint(x: 35, y: 115) && wide.center.x == 120)
+    #expect(button(2, "分享", 20, 100).aim == button(2, "分享", 20, 100).center)
+}
+@Test func partsOfAPhraseAreJoined() {
+    #expect(Transcript.join([["点"], ["右边的收藏", "右边的收场"]]) == ["点右边的收藏", "点右边的收场"])
+    #expect(Transcript.join([["点", "脸"], ["sign in"]]) == ["点sign in", "脸sign in"])
+    #expect(Transcript.join([["hello"], ["world"]]) == ["hello world"])
+    #expect(Transcript.join([]) == [])
+}
+@Test func similarWordingIsAGuess() {
+    let cart = [button(1, "添加到购物车", 10, 10), button(2, "删除", 10, 90), button(3, "保存", 10, 160)]
+    #expect(q("点加入购物车", cart) == "press 1 ?")
+    #expect(q("点删除账户", cart) == "unknown 删除账户")
+    #expect(q("点保存为模板", cart) == "unknown 保存为模板")
 }

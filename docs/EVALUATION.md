@@ -1,119 +1,54 @@
-# SugarDive 实验记录
+# Measurements
 
-2026-12-22，本机 Apple M2，8 GiB，macOS 27.2.1 (26B131)，Swift 6.2.3，SDK 26.2。无独立 Xcode。构建、启动和回放命令见 [README](../README.md)。当前交付为本地实验版。默认采用文字或系统本地识别、P0、D0、X2、单步、逐次确认。内存紧张时停用模型和视觉，使用 AX 或手选目标。保持预览，暂没有通过生产验收的模型。
+2026-12-23. A MacBook Air with M2 and 8 GB, macOS 27.2.1, and the macOS 26 test machine of GitHub. `Scripts/check` repeats everything here except the last two tables. Its target in most checks is Lab.app, which writes what happened to it into a status line, so a click counts only when the right thing received it.
 
-## 口径与结论
+## On the Mac
 
-- 本机初始 swap 已用 10299 MiB，压力在正常和黄色间波动。未关闭用户程序。下文 swap 是系统采样增量，不能全归因于模型。引擎内存取 Ollama 的 MLX pipeline peak，不能加上共享内存再算一次。
-- 9f81f6b 离线回放在种子 42 与留出布局 9167 下，每组均为 45 个正确动作、10 次正确消歧、5 次预期拦截、0 次错误提交。种子改变编号和位置，指令模板和词表共用。种子 42 的成功动作决策 p50/p95 为 0.053/0.164 ms，9167 为 0.038/0.118 ms。只测内存中的规则计算，未包含真实采集、ASR、确认、事件提交或结果核验。
-- 三轮对照对同一 60 题按相同种子重排，每种规则配置均为 135 个正确动作、30 次正确消歧、15 次预期拦截。CLI 用静态环境和模拟确认，X1 把可按下的按钮改成坐标点击提案。成功按动作参数匹配判断。不能从此证明真实窗口操作正确率、召回率或语音体验达标。
-- 本地模型试验使用 Ollama 0.40.13、MLX 0.32.4-31-g065ec46、xgrammar 0.2.7、qwen3.5:0.8b，MXFP8 safetensors，权重 1,244,131,636 字节，摘要见 [配置样例](../Fixtures/providers.json)。等候上限 12 秒，批测前预热 3 次。达到内存停止条件时保留已完成的样本。强制停止时尚未返回的请求没有写入结果，不能按成功计。下面错误均为模拟目标偏差，未接触真实应用。
-- D1 早期版本的枚举只有无附加参数的操作，未表示正文、滚动量、拖动终点。D2 早期提示缺少高度和选中信息。补全后增加了 20 条候选覆盖校验。尚未重新跑模型，旧数据不能作为最终模型精度或 D1、D2 优劣的结论。当前不建议在此负载下继续加载更大权重。
-- 尚无用户说完到提交、提交到核验、全局急停或人工确认时间的有效实机分布。实机 p50 ≤1 秒、p95 ≤2 秒、急停 p95 ≤100 ms 和基础正确率 ≥95% 均未验收。离线回放连续 15 分钟通过，见下节。没有测应用本身的长时间运行、整天待机和浏览器开关对照。
+| Check | Result |
+|---|---|
+| Test window: click, type, menus, double and right click, drag, scroll, drawn text, two steps | 31 of 31, twice in a row |
+| Calculator: 点7, 点3, 点5, 点加, 点4, 点等于 | 739 |
+| System Settings and Font Book: say each unique name, find the same control | 22 of 22, 35 of 35 |
+| 30 sentences, read by a voice of macOS | 30 understood, 25 of them word for word |
+| 21 sentences as one conversation, from sound to action | 21 handled correctly |
 
-## 实机记录
+On the test machine the same checks pass, and so do TextEdit with a pinyin input method active (20 steps) and a test page in Chrome, Firefox and Safari (12 of 12 each).
 
-1066562，2026-12-22 晚，固定签名，`Scripts/device-check 5`。只操作自建的 Lab 窗口，合成内容，无人使用电脑。
+## Time
 
-|检查|通过轮数|定位，首次 / 后续中位数|提交到核验中位数|
-|---|---|---|---|
-|AX 按压，左右各一|5/5|28 / 10 ms|378 ms|
-|坐标点击，左右各一|5/5|24 / 10 ms|358 ms|
-|滚动半页|5/5|33 ms|286 ms|
-|跨窗口拖放|5/5|36 ms|653 ms|
-|屏幕文字定位，三种采集方式|5/5|644 / 373 ms|只定位，不点击|
-
-- 提交到核验里含 250 ms 固定等待。这些数字不含说话、识别端点和人工确认，不能当作「说完到提交」的延迟。
-- **真实采集**：700×370 窗口，每档 3 秒。上限 5、10、15、30 fps 分别收到 15、30、45、89 个完整帧，每档 CPU 0.23–0.29 秒。消费者每 500 ms 取一次，只取最新帧，没有补历史队列。
-- **设备端语音**：同 10 条合成语音，原始识别 5/10。加指令词表后 8/10，再修正指令词同音字后 10/10。修正规则是看着这 10 条的错误写的，因此 10/10 只说明规则生效，不是泛化正确率。预热 253 ms，之后每条约 40–150 ms。刚重新授权后的一次运行里，前两条各超时 8 秒，第三条报错，之后恢复正常。
-- **离线回放**：dcf104c 对应的工作区，每 30 秒一次，连续 905 秒全部通过。
-
-### 真实系统应用
-
-bea7f2b，单次运行，英文系统界面。系统设置和字体册只读不点，日志只记数量。
-
-|应用|控件|可按压 / 有名称 / 名称唯一|按唯一名称定位正确|读取耗时|
-|---|---|---|---|---|
-|系统设置|32|27 / 23 / 22|22/22|141 ms|
-|字体册|102|36 / 30 / 29|29/29|229 ms|
-
-- **计算器**：依次说「点7」「点3」「点5」「点加号」「点4」「点等于」，显示屏得到 `735+4` 和 `739`。6 次按压全部生效，定位 28–53 ms。
-- **默认读取不够用**：300 个节点、100 ms 的首轮读取在这两个应用里都被截断，分别只拿到 8 个和 1 个控件，应用会自动改用 900 个节点重读。
-- **普通按钮无法核验**：计算器 6 次都生效，但按钮自身没有状态，结果一律是「无法确认」。界面现在会区分「窗口有响应」和「没有响应」。多步模式仍在此停止，所以「点 A 然后点 B」在普通按钮上走不到第二步。
-- **字体册首次读取被拒**：上一次运行出现过一次，第二次正常，原因未确定。
-- **中文说法对英文标签**：原来完全匹配不上。现在常用控件有对照表，见 Sources/Core/Glossary.swift。表外的英文按钮仍要说英文原名或用编号。
-
-### 实机暴露的问题
-
-|现象|原因|处理|
+| From | To | Median |
 |---|---|---|
-|重新打包后全部授权失效|临时签名每次都变|固定的本机签名，已验证重新打包后授权仍在|
-|拖放成功却报失败|核验要求界面版本不变，而动作成功必然改变它|核验只要求同一窗口|
-|按压偶发「被遮挡」|很可能是命中了尚未撤掉的自身高亮框，没有直接证据|命中自身时短暂重试，之后未再出现|
-|坐标点击没有反应|复选框框体 120 点，内容只有 52 点，中心点是空白|复选框和单选框改点左侧框体，CI 有对照测试|
-|屏幕文字漏掉一个目标|未能确定。同时改了采集分辨率、置信度下限和识别级别|改后未再出现。最小字高的假设已被 CI 否定|
-|右侧目标连续被拒|另一个程序的浮窗盖在上面|拒绝是正确行为。Lab 窗口改放左侧|
+| last sound | target highlighted | 0.25 s |
+| last sound | action finished, when nothing has to be asked | 0.31 s |
+| last sound | text to type shown | 0.95 s |
+| typed phrase | target found | 40 ms |
+| | the same, text the app draws itself | 1.6 to 1.9 s |
 
-## 目标定位修正
+Of the 0.25 s, 0.16 s is the pause that shows that the phrase is over, and about 0.06 s is recognition. It uses 46 MB of memory.
 
-原规则在整句里找方向词和否定词，没有排除标签本身，也不检查两个候选是否真的分开。合成集的标签和布局恰好避开了这些情况，所以 45/45 正确没有暴露问题。
+## Phrases
 
-|指令与场景|原结果|现结果|
+About 300 phrases are part of the tests. As an outside measure, the Chinese phrases of Apple's Voice Control were run once. 241 of them, for 96 commands, make sense here. 213 are understood. The other 28 are rare wordings, such as 将声音调至最低, or need a modifier key held during a click.
+
+Three more voices of macOS speak Chinese very unclearly. Only 12 to 16 of their 30 sentences are understood directly. For the rest, comparing by sound finds the right command in 25 of 44 cases and asks about it. It takes 2 of 101 everyday sentences for a command.
+
+## Not verified
+
+- A person speaking into the microphone. It delivers sound as expected, but all sentences so far came from files.
+- Holding the right Option key, and the name 「小糖」.
+- Chinese names through the offline translation. It is not installed on either machine.
+- Volume, screenshot, screen lock and Mission Control by voice.
+- Changing the microphone while listening, and running for days.
+- The newer speech engine of macOS 26. Its Chinese model would have to be downloaded first.
+
+## Found on the way
+
+| What happened | Why | Now |
 |---|---|---|
-|「点下载」「点一下收藏」，上下各一个同名按钮|误选下面那个|询问|
-|「点右边的收藏」，两个上下排列，横向差 1 像素|任选其一|询问|
-|「点右上角的收藏」，一个在左上，一个在右下|误选其一|询问|
-|「点右边的收藏」，右边的已禁用|改点左边|询问|
-|「点收藏夹」，同时有「收藏」和「收藏夹」|询问|收藏夹|
-|「点取消」「点类别」「点菜单」|询问|点对应按钮|
-|需要澄清时的候选列表|窗口里前 18 个控件，选中后一律点击|只列匹配目标，保留原动作|
-
-新增用例在 Tests/CoreTests/GroundingTests.swift。另对 300 个种子各跑 60 个场景，询问与执行的划分与真值一致。这仍是合成数据，不代表真实窗口的正确率。
-
-## 按设计编号核对
-
-|编号|状态与实测|边界与复测条件|
-|---|---|---|
-|P0|合成输入通过，180 题，决策 p50/p95 0.042/0.109 ms。Lab 实机 5 轮全过|真实应用的遍历、控件召回和令牌量待测|
-|P1|已接 AXObserver、短时缓存、目标重验|未实际注入漏通知、列表重排或销毁重建|
-|P2|Vision 合成整图命中 3/3，耗时 116515.8、227.6、141.8 ms|首次请求期间采样到 ANE 编译，严重超时。未测真实屏幕|
-|P3|已接 SCStream 和最新帧槽，Lab 文字定位 5 轮全过|连续会话、耗电和缓冲峰值待测|
-|P4|合成局部图命中 3/3，172.3、158.3、124.2 ms。Lab 文字定位 5 轮全过|在整图之后运行，含缓存影响。真实 dirtyRects、丢帧、遮挡待测|
-|P5|受阻，合成图请求期间压力升高，约 10 秒时 swap 增加 1034 MiB，基准被停止|没有有效落点结果。只允许合成图实验|
-|P6|已实现合成裁剪和候选方位提示，未跑到第二次请求|先完成 P5 的本机内存预检及图像探针|
-|P7|已接 AX、不足时 OCR、手选回退|无实时图片模型升级，未测分层收益|
-|P8|应用内编号消歧模拟通过。实机可用三级网格|网格命中依赖辅助功能和前台身份，未测真实点击|
-|S0|文字基线 180 题，决策 0.030/0.087 ms|仅为共享规则对照|
-|S1|设备端识别可用，合成语音原始 5/10，加词表 8/10，加同音修正 10/10|规则照同一批样本写成。真人语音与流式端点待测|
-|S2|双语 Zipformer 端点试验 30 次，另用管道经过 Silero VAD 测一条|合成声音，实际语速、噪声和设备变化待测|
-|S3|可切换 final、partial 预取、稳定低风险滚动。250/350/600 ms 合成语音结果见下|未测三种调度策略的真实误提交率|
-|S4|有按住说话、持续、转写匹配唤醒及 Silero/能量检测|未做独立低功耗关键词模型，外放、旁人、远场和接管待测|
-|D0|180 题，决策 0.044/0.109 ms|规则词汇和场景有限，未知请求需手动选择|
-|D1|旧版 2048 上下文、最多 64 token，49 条已完成。正确 7、错误 31、过度澄清 7、拦截 4。正确样本 p50/p95 340.4/433.3 ms|黄色压力持续约 19 秒，MLX 峰值 3.58 GiB，swap 增约 2350 MiB，手动终止基准并卸载自启实例|
-|D2|旧版 1024 上下文、最多 48 token，32 条已完成。正确 4、错误 4、无效 23、拦截 1。正确样本 p50/p95 348.6/455.7 ms|MLX 峰值 2.74 GiB，swap 增 755 MiB，监测脚本终止。另有 180 题 JSON 编解码回放，不计模型成绩|
-|X0|假执行器 180 题，决策 0.029/0.126 ms。原生 AXPress 在 Lab 5 轮全过|真实应用待测|
-|X1|假执行器 180 题，决策 0.030/0.094 ms|拖动 25 个打断点及正常释放通过。Lab 坐标点击和跨窗口拖放 5 轮全过|
-|X2|假执行器 180 题，决策 0.032/0.108 ms|无法确认结果时停止，不重复点击|
-|X3|有 6 步上限、等待、通知或固定时间核验、窗口变化停止|跨窗口拖放在 Lab 通过，计算器单步连续按键通过，陌生应用的多步演示未做。当前限制同一前台窗口|
-|U1|缺本机可用的实时音画服务|[MiniCPM-o 双工示例](https://github.com/OpenBMB/MiniCPM-o-Demo/blob/main/docs/en/api/duplex.md)描述分块音视频输入。需验证 Metal、8 GiB 内存、取消、授权和动作输出后再测|
-|E1|真实探测 A/B 无服务，C 未验证，D 的 0.8B JSON 首次 5938 ms、随后的枚举 376 ms，均选对一题|客户端取消测试通过，未证明服务端停算。流式首 token、错误响应、强制超时与独立上下文上限探针未完成|
-|E2|仅完成 0.8B 部分样本|1.7B、2B、4B、9B 未通过当前资源条件，不填分数|
-|E3|只加载一种 MXFP8 权重|无同架构精度对照，不能推断 4-bit 结果|
-|E4|观察到服务端前缀缓存命中及 grammar 初始化|未验证强制缓存开关、MTP、推测解码和长文本对照|
-|E5|单元测试 A→D→A 后只允许最新票据提交|未做双后端实机切换或自动管理外部进程|
-
-## 语音与视觉复现
-
-执行 `Scripts/speech-bench` 用 Tingting 生成 10 个 16 kHz 单声道样本，静默合成到 .build。运行 sherpa-onnx 2.0.4 与 X-ASR 160 ms 中英 int8 Zipformer，单线程，取首个端点，忽略标点。250、350、600 ms 下逐句匹配分别为 1/10、1/10、7/10。三个设置都识别了「停止」。350 ms 把两个「收藏」截为「收」，600 ms 把「下翻半页」识成「下翻半夜」，遗漏 Star，且把「移到」识成「一道」。600 ms 档首端点相对音频文件末尾约 387–1600 ms，非真实人声结束时间。它只作为保守初值。Silero 管道单独测试的 350 ms 样例把「藏」拆成第二段。
-
-执行 `Scripts/swift run SugarDiveBench compare --matrix frames` 可跑虚拟 60 秒帧时序，前 20 秒静止，后 40 秒连续变化。每个请求固定占用 500 ms。5、10、15、30 fps 下按变化触发分别覆盖 119、319、519、1119 份待处理输入。5 Hz 固定调度在 60 秒里开始 120 次模拟消费。此处是队列模型，未测 SCStream 真实帧率、分辨率、局部动画、CPU 或实际推理吞吐。未实现视觉 token 复用，现有服务未提供可核验的位置与失效接口。没有多帧能力证明。
-
-## 引擎与用户补充的千问 4
-
-- A 的 [TensorFold 2B 配方](https://github.com/ashhart/TensorFold/blob/main/docs/recipes/qwen3.5-2b-native.md)要求 Zig 和 Xcode Metal 工具链。目前只有 CLT，无 zig、tensorfold、8090 服务或对应权重。B 的 [SenseNova 配方](https://github.com/ashhart/TensorFold/blob/4781e2836f6fe6b01ac423480585fc4cad151317/docs/recipes/sensenova-loop-9b.md)也缺该引擎。C 的 EXL3 变体未获得本机后端兼容证明。llama.cpp 8080 与 MLX 8000 最初均无服务。实验用 11439 的 Ollama 实例已经结束。
-- [Qwen4-35B-A3B 的发布说明](https://huggingface.co/blog/qwen4)列出 oMLX 把 PLE 查找表放在 SSD 上的路径。MoE 专家的按需加载需要引擎另外支持。[Sushi 实验配方](https://github.com/jason-huanghao/qwen4-35b-16gb-mac)确实按路由从 SSD 读取未缓存专家，要求至少 16 GB RAM、70 GB 可用磁盘，模型下载约 57 GiB。本机磁盘预检通过，8 GiB RAM 未通过。未发现已验证适用于这台 8 GiB Mac 的同型号配方，未下载该权重、调整 GPU 上限或尝试跑分。这个结论只适用于所查方案。
-- 后续若有明确支持 8 GiB 的后端，先验证能同时流式读取专家和 PLE，再用 1 路、短上下文、无视觉、500 MiB 级别 swap 保护测试单题。模型激活参数量不能直接推算常驻内存。
-
-## 尚未验收的系统边界
-
-实机检查申请过辅助功能、录屏、输入监听、麦克风和语音识别权限，事件只发往 Lab 窗口，未在个人应用发送事件。真实桌面仍需在隔离窗口逐项验证遮挡、焦点、控件重建、权限撤销、按键释放、停止时延与事件落点。打开的面板提示全局接管不可用。语音与截图只在本机处理，外部兼容服务的离线性需由其部署配置保证。应用头部预览超时会撤销任务，但系统底层的同步 Vision 调用可能稍后才释放。没有做长期稳定性与安全认证。原始回放与本机资源记录保留在 Runs，不提交权重、音频、屏幕或个人数据。
+| 点删除账户 pressed 删除 | unknown words were skipped | every word has to be explained |
+| Short words were missed by the real microphone only | a tap on the input delivers sound every 100 ms | an audio sink, every 11 ms |
+| A double click right after a click did nothing | lists of macOS 27 count clicks themselves | the double click waits for its turn |
+| Return cancelled instead of confirming | it went to the front app | Return and Escape belong to SugarDive while it asks |
+| Web pages looked empty | browsers describe them only when asked | asked when a window turns out empty |
+| Latin letters became pinyin | an input method was active | switched off while typing |
+| Permissions were lost with each build | the signature changed | a fixed local one |

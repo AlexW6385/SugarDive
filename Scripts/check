@@ -1,0 +1,77 @@
+#!/bin/bash
+# On-screen checks. They operate the test window, Calculator and a test page, and compare what the app
+# reports with what was asked for. Keep hands off the mouse and keyboard meanwhile.
+# Usage: Scripts/check [lab|calculator|microphone|speech|voice|read <bundle id>|text|web]
+# Without a name it runs everything that is safe on a personal Mac and keeps a log in Runs.
+# text and web start their own copies of TextEdit and the browsers, so they only run on a test machine.
+set -u
+cd "$(dirname "$0")/.."
+app="$PWD/SugarDive.app"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+run() {
+  local pid guard status
+  # Started from a terminal the app would use the permissions of the terminal. A test machine has none of
+  # its own and gives them to the shell.
+  if [[ -n ${CI:-} ]]; then "$app/Contents/MacOS/SugarDive" "$@" & pid=$!
+  else : > "$work/out"; open -n -W --stdout "$work/out" "$app" --args "$@" & pid=$!; fi
+  ( sleep 180; kill -9 $pid; pkill -f 'SugarDive --check' ) 2> /dev/null & guard=$!
+  wait $pid; status=$?
+  pkill -P $guard; kill $guard 2> /dev/null; wait $guard 2> /dev/null
+  [[ -n ${CI:-} ]] && return $status
+  cat "$work/out"; grep -q "^PASSED" "$work/out"
+}
+# Sentences read by a voice of macOS, one file each.
+say_all() {
+  local folder=$1 i=0; shift
+  mkdir -p "$work/$folder"
+  for s in "$@"; do i=$((i + 1)); say -v Tingting -o "$work/$folder/$(printf %02d $i) $s.wav" --data-format=LEI16@16000 "$s"; done
+}
+case ${1:-all} in
+  lab) run --check ;;
+  calculator) run --check-calculator ;;
+  microphone) run --check-microphone ;;
+  read) run --check-read "$2" ;;
+  speech)
+    say_all commands 点右边的收藏 点左边的收藏 点分享 点收藏 点第二个播放 下翻半页 往下滚 回到顶部 搜索天气 点下载 停止 取消 确定 第二个 左边的 双击分享 \
+      右键点击分享 点搜索框 输入你好 打开评论 打开蓝牙 全选 按回车 "点 Star" "点 Sign in" 另一个 滚到最下面 不是左边的 点最后一个播放 再来一次
+    run --check-speech "$work/commands"
+    ;;
+  voice)
+    say_all talk 点分享 确定 点右边的收藏 确定 点收藏 左边的 往下翻半页 滚到底部 回到顶部 打开蓝牙 好的 搜索天气 确定 在备注里输入你好 确定 点分享 不点右边的收藏 算了 \
+      往下滚一点 点保存为模板 确定
+    run --check-voice "$work/talk"
+    ;;
+  text) [[ -n ${CI:-} ]] && run --check-text ;;
+  web)
+    [[ -n ${CI:-} ]] || exit 1
+    page="$work/check.html"
+    "$app/Contents/MacOS/SugarDive" --check-page | grep -v '^PASSED' > "$page"
+    status=0
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --no-first-run --no-default-browser-check \
+      --user-data-dir="$work/chrome" "file://$page" > /dev/null 2>&1 &
+    sleep 10; run --check-web com.google.Chrome || status=1; pkill -f 'Google Chrome'
+    mkdir -p "$work/firefox"
+    printf 'user_pref("%s",%s);\n' browser.aboutwelcome.enabled false datareporting.policy.dataSubmissionEnabled false \
+      termsofuse.bypassNotification true > "$work/firefox/user.js"
+    /Applications/Firefox.app/Contents/MacOS/firefox -no-remote -profile "$work/firefox" "file://$page" > /dev/null 2>&1 &
+    sleep 12; run --check-web org.mozilla.firefox || status=1; pkill -f firefox
+    open -a Safari "$page"; sleep 6; run --check-web com.apple.Safari || status=1; pkill Safari
+    exit $status
+    ;;
+  all)
+    mkdir -p Runs
+    log="Runs/check-$(date +%s).log"
+    { sw_vers -productVersion; git describe --always --dirty; } > "$log"
+    run --request | tee -a "$log"
+    for name in lab calculator microphone speech voice "read com.apple.systempreferences" "read com.apple.FontBook"; do
+      echo "== $name" | tee -a "$log"
+      # shellcheck disable=SC2086
+      Scripts/check $name | tee -a "$log"
+    done
+    grep -E '^(PASSED|FAILED)' "$log" | sort | uniq -c
+    echo "Saved $log"
+    ! grep -q '^FAILED' "$log"
+    ;;
+  *) sed -n '2,6p' "$0"; exit 2 ;;
+esac

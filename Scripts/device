@@ -1,8 +1,0 @@
-#!/bin/bash
-set -eu
-cd "$(dirname "$0")/.."
-mkdir -p Runs
-file=$(mktemp /tmp/sugardive.XXXXXXXX)
-trap 'rm -f "$file"' EXIT
-open -n -W --stdout "$file" "$PWD/SugarDive.app" --args "--$1"
-tee "Runs/device-$1-$(date +%s).log" < "$file"

@@ -2,18 +2,16 @@
 import PackageDescription
 
 var targets: [Target] = [
-    .target(name: "Core"), .target(name: "Inference", dependencies: ["Core"]),
-    .testTarget(name: "CoreTests", dependencies: ["Core", "Inference"]),
+    .target(name: "Core"),
+    .testTarget(name: "CoreTests", dependencies: ["Core"]),
 ]
-// Core and Inference stay portable so the logic tests also run without macOS.
+// Core stays portable, so everything about understanding and flow is also tested without a Mac.
 #if os(macOS)
     targets += [
         .target(name: "Mac", dependencies: ["Core"]), .target(name: "Audio", dependencies: ["Core"]),
-        .executableTarget(
-            name: "SugarDive", dependencies: ["Core", "Inference", "Mac", "Audio"], path: "Sources/App"),
-        .executableTarget(name: "SugarDiveBench", dependencies: ["Core", "Inference"]),
-        .executableTarget(name: "Lab", dependencies: ["Core"]),
-        .testTarget(name: "MacTests", dependencies: ["Core", "Mac"]),
+        .executableTarget(name: "SugarDive", dependencies: ["Core", "Mac", "Audio"], path: "Sources/App"),
+        .executableTarget(name: "Lab"),
+        .testTarget(name: "MacTests", dependencies: ["Core", "Mac", "Audio"]),
     ]
 #endif
 
