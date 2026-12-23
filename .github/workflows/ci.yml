@@ -19,6 +19,7 @@ jobs:
         run: |
           set -o pipefail
           swift test 2>&1 | tee test.log
+          grep -E 'Executed 1 test, with 0 failures' test.log
           # An early exit can look like success, so require the final summary.
           grep -E 'Test run with [0-9]+ tests.* passed' test.log
       - name: Package with a fixed signature
