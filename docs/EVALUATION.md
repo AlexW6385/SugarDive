@@ -1,59 +1,50 @@
 # Measurements
 
-2026-12-23, on a MacBook Air with M2 and 8 GB, macOS 27.2.1. `Scripts/check` repeats everything here except the older voices and the phrases of Voice Control. Its target in most checks is Lab.app, which writes what happened to it into a status line, so a click counts only when the right thing received it.
+2026-12-23, on a MacBook Air with M2 and 8 GB, macOS 27.2.1, with the usual apps open.
 
-| Check | Result |
-|---|---|
-| Panel: each control with the mouse, the text field, holding the right Option key | 11 of 11 |
-| Test window: click, type, menus, double and right click, drag, scroll, drawn text, two steps, Return | 32 of 32 |
-| Calculator: 点7, 点3, 点5, 点加, 点4, 点等于 | 739 |
-| Opening and switching between Calculator, Chrome, Safari and the test window, the mute key | all, mostly in 0.17 s |
-| TextEdit: windows, typing Chinese and English, undo, also with the iFlytek and the WeType input method on, which still work afterwards | all |
-| A test page in Chrome and in Safari, then closing its tab | 13 of 13 each |
-| System Settings and Font Book: say each unique name, find the same control | 22 of 22, 36 of 36 |
-| 24 sentences as one conversation, from recorded sound to action | 24 |
-| The same, thirty times softer | 22 |
-| 打开计算器, 打开 Chrome, 切回去 and so on, from recorded sound | 5 of 6, one 切换到 Chrome went to Calculator |
+## Which model
 
-## The model
+Every model got the same 65 requests, which nobody had looked at while the instructions were written, on 17 screens that are written down. A grammar kept the answers in form, except for Neutrino-2, whose server has none.
+
+| Model | Right | Median | Memory besides the weights |
+|---|---|---|---|
+| Qwen3 1.7B, 1.4 GB | 33 of 65 | 0.18 s | 1.0 GB |
+| Qwen3.5 2B, 1.3 GB | 29 of 65 | 0.26 s | 0.4 GB |
+| **Qwen3.5 4B, 2.6 GB** | **57 of 65** | 0.47 s | 0.8 GB |
+| Neutrino-2, 4.8 GB | did not get to the first one | | 5.1 GB with the weights |
+
+- **Neutrino-2** starts, and answers 你好 after 46 s, the second time after 9 s. Then macOS reported critical memory pressure and the test was stopped.
+- **SenseNova-Loop 9B** was not run. In 4 bits its weights are 5.8 GB, and the GPU of this Mac may use 5.3 GB. Versions in 2 bits exist, also as EXL3, but the servers for them need changes that were not tried on a Mac.
+- **The model that comes with macOS** is not available on this Mac.
+- TensorFold and Ollama were tried as servers as well. TensorFold only ran the 2B, no better than Ollama did. llama.cpp was as good as Ollama for the 4B and allows a grammar, which makes answers shorter.
+
+## Rules and model together
 
 `Scripts/check requests` puts spoken requests to everything between the words and the action, on 17 screens that are written down. 116 of them were known while the instructions for the model were written. The other 65 were not, so they say more.
 
 | Qwen3.5 4B, 4 bits, llama.cpp | Right |
 |---|---|
 | new requests | 61 of 65 |
-| known requests | 101 of 116 |
-| of these, a title that is only roughly remembered | 15 of 15 |
+| known requests | 100 of 116 |
+| in both, a title that is only roughly remembered | 15 of 15 |
 
-34 of the 181 are plain commands and take about 6 ms. The others take 0.43 s at the median and 1.0 s at the 95th percentile, once the screen has been read. Reading a new page takes 1 to 5 s, longer while a video plays. The server uses 0.8 GB besides the 2.6 GB of weights, which stay on disk until they are needed.
+34 of the 181 are plain commands and take about 6 ms. The others take 0.4 to 0.5 s at the median and 1.0 to 1.3 s at the 95th percentile, once the screen has been read. Reading a new page takes 1 to 5 s, longer while a video plays. The server uses 0.8 GB besides the 2.6 GB of weights, which stay on disk until they are needed.
+
+## On the screen
+
+| `Scripts/check` | What it does | Result |
+|---|---|---|
+| `lab` | clicks, text, menus, drag and scroll in a test window, compared with what the window reports | 30 of 30 |
+| `voice` | sentences recorded with a voice of macOS, from the sound to the action in the same window | 11 of 11, 0.45 s from the last sound to the finished action at the median |
+| `story` | a real site that was never seen while the instructions were written: 打开 op.gg 网站, 搜索 the name of a player, 往下滑, 打开第一局的详情看看, 点一下 one of the opponents, 回到 the first tab | 6 of 6 |
+
+The steps of the story take 0.7 to 1.7 s from the words to the finished action. The last one takes 4 s, because the page changed and the model had to read it again.
 
 ## Through the room
 
-`Scripts/check listen` speaks with a voice of macOS through the loudspeaker into the microphone, at half the volume. The mouse clicks the button of the panel, and everything else is as for a person: sentences for the test window, opening, switching and quitting apps, holding the key, and the name 「小糖」.
+An earlier version, which also listened for a name and for a key held down, was tried through the loudspeaker into the microphone at half the volume. It got 38 of 42 sentences right. At a desk where somebody was typing, noise opened a request 4 times in two minutes, and 19 times with the first rule. `Scripts/check listen` does the same with the present version, which has not been measured this way.
 
-| Version | Right |
-|---|---|
-| the first one that was tried this way | 35 of 41 |
-| after the changes for noise and lost syllables | 36 of 42 |
-| after those for the names of apps, twice | 38 of 42 |
-| the present one | 12 of 12, then somebody needed the Mac |
-
-What went wrong at last was a very soft sentence without any words, 回去 for 切回去, and pro for Chrome. The present version asks about the second, and takes pro for Chrome when no other open app comes close.
-
-At a desk where somebody was typing, noise opened a request 19 times in two minutes with the old rule. The same sound does so 4 times with the new one.
-
-## Time
-
-| From | To | Median |
-|---|---|---|
-| last sound | target highlighted | 0.25 s |
-| last sound | action finished, when nothing has to be asked | 0.32 s |
-| last sound | text to type shown | 0.95 s |
-| typed phrase | target found | 40 ms |
-| | the same, text the app draws itself | 1.6 to 1.9 s |
-| right Option key pressed | microphone open | 0.12 s |
-
-Of the 0.25 s, 0.16 s is the pause that shows that the phrase is over, and about 0.06 s is recognition. Listening while nobody speaks takes 2 to 4 % of one core. It uses 46 MB of memory, also after 13 minutes without a break.
+Listening while nobody speaks takes 2 to 4 % of one core.
 
 ## Phrases
 
@@ -63,10 +54,8 @@ The older voices of macOS speak Chinese very unclearly. The recognizer writes �
 
 ## Not verified
 
-- A person speaking. All sentences so far were read by voices of macOS.
-- Chinese names through the offline translation. The button for it opens the question of the system, but nothing was downloaded.
+- A person speaking, with the present version.
 - Keys for volume, music and brightness, except mute. Screenshot, screen lock and Mission Control by voice.
-- Escape on macOS 27. It is also the emergency stop of the program that ran the checks. Return works.
 - Running for days.
 
 ## Found on the way
@@ -78,14 +67,15 @@ The older voices of macOS speak Chinese very unclearly. The recognizer writes �
 | It heard nothing and did not say why | errors without words were ignored | the panel names the reason |
 | The first row of the panel could not be clicked | an invisible title bar lay on top | a panel without one |
 | Safari was offered twice | it is listed in two folders | each app once |
-| The translation could not be downloaded | the button never appeared | it does |
 | 点删除账户 pressed 删除 | unknown words were skipped | every word has to be explained |
 | Short words were missed by the real microphone only | a tap on the input delivers sound every 100 ms | an audio sink, every 11 ms |
 | A double click right after a click did nothing | lists of macOS 27 count clicks themselves | the double click waits for its turn |
 | A chair or the keyboard said yes | the recognizer returns 嗯 for noise, and 嗯 meant 确定 | noise opens a request less often, and 嗯 means nothing |
 | 切换到 Chrome became 切换到所有 | the final transcript is worse than the last guess before it | both count |
 | 关闭标签页 did nothing in Chrome with one tab | it was taken for that tab, which cannot be closed as a control | it is always the command |
-| Return cancelled instead of confirming | it went to the front app | Return and Escape belong to SugarDive while it asks |
 | Web pages looked empty | browsers describe them only when asked | asked when a window turns out empty |
 | Latin letters became pinyin | an input method was active | switched off while typing |
 | Permissions were lost with each build | the signature changed | a fixed local one |
+| A page could not be used while the browser asked about notifications | the small question was taken for the whole window | both are read |
+| A tab or a link was "covered" | another app had laid a clear window over the screen, or the tab bar answered with an empty group | neither covers anything |
+| 第一局的详情 was not on the list | a page with hundreds of links left no room for its buttons | buttons have their own share |

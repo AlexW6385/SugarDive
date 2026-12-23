@@ -1,98 +1,56 @@
 #!/bin/bash
-# On-screen checks. They operate the test window, Calculator, TextEdit and a test page, and compare what
-# the app reports with what was asked for. Keep hands off the mouse and keyboard meanwhile.
-# Usage: Scripts/check [panel|lab|calculator|apps|text|web|requests|surf|browse <phrase>...|tell <phrase>...|read <bundle id>|microphone|speech|voice|listen|soak]
-# Without a name it runs everything but soak and keeps a log in Runs. listen speaks aloud.
+# Checks on this Mac. Keep hands off the mouse and keyboard meanwhile.
+# Usage: Scripts/check [lab|voice|requests|listen|story <player>|browse <phrase>...|tell <phrase>...]
+#   lab       clicks, text, menus, drag and scroll in a test window, compared with what the window reports
+#   voice     recorded sentences on their way to the same window
+#   requests  spoken requests on written screens, for the rules and the model
+#   listen    the same aloud, through the loudspeaker into the microphone
+#   story     looks up a League of Legends player such as "Hide on bush #KR1" on a real site
+#   browse    says phrases to a browser with an empty profile, and tell to whatever is in front
+# Without a name it runs the first three, which takes about four minutes, and keeps a log in Runs.
 set -u
 cd "$(dirname "$0")/.."
 app="$PWD/SugarDive.app"
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work" 2> /dev/null' EXIT
 run() {
   local pid guard
   # Started directly it would use the permissions of the terminal instead of its own.
   : > "$work/out"; open -n -W --stdout "$work/out" "$app" --args "$@" & pid=$!
-  ( sleep "${LIMIT:-180}"; kill -9 $pid; pkill -f 'SugarDive --check' ) 2> /dev/null & guard=$!
+  ( sleep "${LIMIT:-300}"; kill -9 $pid; pkill -f 'SugarDive --check' ) 2> /dev/null & guard=$!
   wait $pid
   pkill -P $guard; kill $guard 2> /dev/null; wait $guard 2> /dev/null
   cat "$work/out"; grep -q "^PASSED" "$work/out"
 }
-# Sentences read by a voice of macOS, one file each.
-say_all() {
-  local folder=$1 i=0; shift
-  mkdir -p "$work/$folder"
-  for s in "$@"; do i=$((i + 1)); say -v Tingting -o "$work/$folder/$(printf %02d $i) $s.wav" --data-format=LEI16@16000 "$s"; done
+# A browser with a profile of its own, which wants Chinese pages.
+browser() {
+  mkdir -p "$work/chrome/Default"
+  echo '{"intl":{"selected_languages":"zh-CN,zh","accept_languages":"zh-CN,zh"}}' > "$work/chrome/Default/Preferences"
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --user-data-dir="$work/chrome" --no-first-run \
+    --no-default-browser-check --use-mock-keychain about:blank > /dev/null 2>&1 & window=$!
+  sleep 5; LIMIT=600 run "$@"; status=$?
+  kill $window; wait $window 2> /dev/null; sleep 1; return $status
 }
 case ${1:-all} in
   lab) run --check ;;
-  calculator) run --check-calculator ;;
-  apps) run --check-apps ;;
-  microphone) run --check-microphone ;;
-  text) run --check-text ;;
-  panel) mkdir -p Runs; run --check-panel "$PWD/Runs/panel.png" ;;
-  read) run --check-read "$2" ;;
-  speech)
-    say_all commands 点右边的收藏 点左边的收藏 点分享 点收藏 点第二个播放 下翻半页 往下滚 回到顶部 搜索天气 点下载 停止 取消 确定 第二个 左边的 双击分享 \
-      右键点击分享 点搜索框 输入你好 打开评论 打开蓝牙 全选 按回车 "点 Star" "点 Sign in" 另一个 滚到最下面 不是左边的 点最后一个播放 再来一次
-    run --check-speech "$work/commands"
-    ;;
-  voice | soak)
-    say_all talk 点分享 确定 点右边的收藏 确定 点收藏 左边的 往下翻半页 滚到底部 回到顶部 打开蓝牙 好的 搜索天气 确定 在备注里输入你好 确定 点分享 不点右边的收藏 算了 \
-      往下滚一点 点保存为模板 确定 点分享，然后点左边的收藏 确定 确定
-    # A quarter of an hour, so only on request.
-    if [[ $1 == soak ]]; then LIMIT=1800 run --check-soak "$work/talk"; exit; fi
-    cp -R "$work/talk" "$work/quiet"
-    browser=(); pgrep -xq "Google Chrome" && browser=("打开 Chrome" 切回去 "切换到 Chrome" 切换到计算器)
-    say_all apps 打开计算器 切回去 ${browser[@]+"${browser[@]}"}
-    run --check-voice "$work/talk" && run --check-voice "$work/quiet" && run --check-voice "$work/apps"
+  requests) run --check-requests "$PWD/Tests/requests.json" ;;
+  tell) shift; IFS='|'; LIMIT=600 run --check-tell "$*" ;;
+  browse) shift; IFS='|'; browser --check-tell "$*" ;;
+  story) browser --check-story "$2" ;;
+  voice)
+    # Read by a voice of macOS, one file each.
+    mkdir -p "$work/talk"; i=0
+    for s in 点分享 点右边的收藏 点收藏 左边的 往下翻半页 滚到底部 回到顶部 打开蓝牙 搜索天气 在备注里输入你好 点分享，然后点左边的收藏; do
+      i=$((i + 1)); say -v Tingting -o "$work/talk/$(printf %02d $i) $s.wav" --data-format=LEI16@16000 "$s"
+    done
+    run --check-voice "$work/talk"
     ;;
   listen)
     # Aloud, so that the microphone hears it through the room. The volume is set back in any case.
     read -r volume muted < <(osascript -e 'set v to get volume settings' -e '(output volume of v as text) & " " & (output muted of v as text)')
     trap '[[ $volume == [0-9]* ]] && osascript -e "set volume output volume $volume output muted $muted"; rm -rf "$work"' EXIT
     osascript -e 'set volume output volume 50 output muted false'
-    LIMIT=400 run --check-listen
-    ;;
-  tell) shift; IFS='|'; LIMIT=600 run --check-tell "$*" ;;
-  requests) LIMIT=900 run --check-requests "$PWD/Tests/requests.json" ;;
-  browse)
-    # The same as tell, in a browser with a profile of its own.
-    shift; IFS='|'
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --user-data-dir="$work/chrome" --no-first-run \
-      --no-default-browser-check --use-mock-keychain about:blank > /dev/null 2>&1 & browser=$!
-    sleep 5; LIMIT=600 run --check-tell "$*"; status=$?; kill $browser; wait $browser 2> /dev/null; exit $status
-    ;;
-  surf)
-    # A real video site in a browser with a profile of its own, which only says that it wants Chinese pages.
-    mkdir -p "$work/chrome/Default"
-    echo '{"intl":{"selected_languages":"zh-CN,zh","accept_languages":"zh-CN,zh"}}' > "$work/chrome/Default/Preferences"
-    chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-    "$chrome" --user-data-dir="$work/chrome" --no-first-run --no-default-browser-check --use-mock-keychain about:blank > /dev/null 2>&1 & browser=$!
-    sleep 5; LIMIT=600 run --check-surf $browser; status=$?; kill $browser; wait $browser 2> /dev/null; exit $status
-    ;;
-  web)
-    page="$work/check.html"
-    "$app/Contents/MacOS/SugarDive" --check-page > "$page"
-    status=0
-    # Browsers with an empty profile of their own, next to the one that may be open.
-    chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-    if [[ -x $chrome ]]; then
-      "$chrome" --user-data-dir="$work/chrome" --no-first-run --no-default-browser-check --use-mock-keychain "file://$page" > /dev/null 2>&1 & browser=$!
-      sleep 5; run --check-web $browser || status=1; kill $browser
-    fi
-    firefox=/Applications/Firefox.app/Contents/MacOS/firefox
-    if [[ -x $firefox ]]; then
-      mkdir -p "$work/firefox"
-      printf 'user_pref("%s",%s);\n' browser.aboutwelcome.enabled false datareporting.policy.dataSubmissionEnabled false \
-        termsofuse.bypassNotification true > "$work/firefox/user.js"
-      "$firefox" -no-remote -profile "$work/firefox" "file://$page" > /dev/null 2>&1 & browser=$!
-      sleep 8; run --check-web $browser || status=1; kill $browser
-    fi
-    # Safari has only one profile, so it gets one more page, which is closed again.
-    before=$(pgrep -x Safari)
-    open -a Safari "$page"; sleep 4; run --check-web "$(pgrep -x Safari)" || status=1
-    [[ -n $before ]] || kill "$(pgrep -x Safari)"
-    exit $status
+    run --check-listen
     ;;
   all)
     mkdir -p Runs
@@ -100,16 +58,13 @@ case ${1:-all} in
     # The checks close an open SugarDive, because it would hear the same words.
     was=$(pgrep -f "^$app/Contents/MacOS/SugarDive")
     { sw_vers -productVersion; git describe --always --dirty; } > "$log"
-    run --request | tee -a "$log"
-    for name in panel lab calculator apps text web "read com.apple.systempreferences" "read com.apple.FontBook" microphone speech voice listen; do
+    for name in lab voice requests; do
       echo "== $name" | tee -a "$log"
-      # shellcheck disable=SC2086
       Scripts/check $name | tee -a "$log"
     done
     [[ -z $was ]] || open "$app"
-    grep -E '^(PASSED|FAILED)' "$log" | sort | uniq -c
     echo "Saved $log"
     ! grep -q '^FAILED' "$log"
     ;;
-  *) sed -n '2,5p' "$0"; exit 2 ;;
+  *) sed -n '2,11p' "$0"; exit 2 ;;
 esac

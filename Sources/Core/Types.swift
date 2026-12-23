@@ -107,6 +107,8 @@ public struct Snapshot: Sendable {
     public var secret = false
     /// What the window is called.
     public var title = ""
+    /// The page is not complete yet.
+    public var loading = false
     /// The window has the screen to itself.
     public var full = false
     public var bounds: CGRect, time: Double

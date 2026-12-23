@@ -26,7 +26,7 @@ private func check(_ table: String, _ w: World, _ topic: String) {
         press 1 <- 点返回 / 点返回按钮 / 返回 / 点 back / click the back button
         press 2 <- 点前进
         press 16 <- 点蓝牙 / 打开蓝牙 / 开启蓝牙 / 把蓝牙打开 / 蓝牙打开
-        blocked 「蓝牙」已经是关闭的 <- 关闭蓝牙 / 把蓝牙关掉
+        say 「蓝牙」已经是关闭的 <- 关闭蓝牙 / 把蓝牙关掉
         """, world(), "clicking")
 }
 @Test func positions() {

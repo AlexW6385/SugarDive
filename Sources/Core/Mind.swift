@@ -40,8 +40,12 @@ public struct Scene: Equatable, Sendable {
         var items = [Element]()
         for e in known.filter(\.active) + known.filter({ !$0.active })
         where !items.contains(where: { Scene.same($0, e) }) { items.append(e) }
-        // Things to press come before things to read.
-        let press = items.filter(\.active).prefix(limit)
+        // Things to press come before things to read. A page can have hundreds of links, which are found by
+        // their name anyway, so they leave room for the buttons.
+        let active = items.filter(\.active)
+        let links = active.filter { $0.kind == .link }
+        let rest = active.filter { $0.kind != .link }.prefix(limit - min(links.count, limit / 3))
+        let press = rest + links.prefix(limit - rest.count)
         let read = items.filter { !$0.active }.prefix(max(0, limit * 2 / 3 - press.count))
         let keep = Set((press + read).map(\.id))
         items = known.filter { keep.contains($0.id) || $0.id == s.focus }
@@ -54,7 +58,11 @@ public struct Scene: Equatable, Sendable {
         var used = Set<String>()
         let names = items.map { e in
             var name = short(e)
-            if twins[name] != nil { name += "（\(Scene.place(e, s.bounds))）" }
+            if let same = twins[name] {
+                // 第二局的详情 is easy to find in a list that counts.
+                let i = same.firstIndex { $0.id == e.id } ?? 0
+                name += same.count > 2 ? "（第\(i + 1)个）" : "（\(Scene.place(e, s.bounds))）"
+            }
             var n = 2
             while !used.insert(name).inserted {
                 name = "\(short(e))（\(n)）"

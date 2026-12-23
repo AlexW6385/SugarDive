@@ -94,8 +94,12 @@ public actor Desktop {
         }
         let app = AXUIElementCreateApplication(pid)
         watch(app, pid)
-        let w = try await focused(app, pid, wait: fresh ? 0.6 : 0.1)
-        guard let w, let bounds = frame(w).map(visible), !bounds.isEmpty else {
+        let front = try await focused(app, pid, wait: fresh ? 0.6 : 0.1)
+        // A question such as "wants to show notifications" lies on the page like a note. The page below it can
+        // still be used.
+        let page = front.flatMap { below($0, app) }
+        let note = page == nil ? nil : front
+        guard let w = page ?? front, let bounds = frame(w).map(visible), !bounds.isEmpty else {
             // An app without a window still has menus and can be left.
             window = nil
             serial += 1
@@ -107,7 +111,7 @@ public actor Desktop {
         {
             return cache.0
         }
-        var s = read(app, w, pid, bounds)
+        var s = read(app, w, pid, bounds, note)
         if hollow(s) {
             if opened[pid] == nil {
                 // Browsers build this description only when somebody asks for it, which takes a few seconds.
@@ -119,12 +123,25 @@ public actor Desktop {
                 guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
                     throw Problem.stale
                 }
-                s = read(app, w, pid, bounds)
+                s = read(app, w, pid, bounds, note)
             }
         }
         if wide { s.elements += others(app, w, pid) }
         cache = wide ? nil : (s, version)
         return s
+    }
+    /// The window that a small one lies on, unless that one has to be answered first.
+    private func below(_ note: AXUIElement, _ app: AXUIElement) -> AXUIElement? {
+        guard value(note, "AXModal") as? Bool != true, let r = frame(note), !r.isEmpty else { return nil }
+        let all =
+            [element(app, "AXMainWindow")].compactMap { $0 }
+            + (value(app, "AXWindows") as? [AXUIElement] ?? [])
+        return all.first { w in
+            guard !CFEqual(w, note), value(w, "AXMinimized") as? Bool != true, let b = frame(w) else {
+                return false
+            }
+            return b.insetBy(dx: -20, dy: -20).contains(r) && b.width * b.height > 4 * r.width * r.height
+        }
     }
     /// Brings a running app to the front with its window, without the help of the system.
     func raise(_ pid: pid_t) {
@@ -185,7 +202,9 @@ public actor Desktop {
         "AXScrollArea", "AXWebArea", "AXToolbar", "AXRow", "AXCell", "AXSheet", "AXTable", "AXOutline",
         "AXList",
     ]
-    private func read(_ app: AXUIElement, _ w: AXUIElement, _ pid: pid_t, _ bounds: CGRect) -> Snapshot {
+    private func read(
+        _ app: AXUIElement, _ w: AXUIElement, _ pid: pid_t, _ bounds: CGRect, _ note: AXUIElement? = nil
+    ) -> Snapshot {
         if window == nil || !CFEqual(window!, w) { windowID += 1 }
         window = w
         serial += 1
@@ -201,7 +220,9 @@ public actor Desktop {
         var items = [Element]()
         var places = [Int: Int]()
         var focused: Int?
+        var loading = false
         var queue = [(w, 0)]
+        if let note { queue.insert((note, 0), at: 0) }
         // An open menu lies on top of everything, so its items come first.
         if let menu = openMenu(focus) { queue.insert((menu, 0), at: 0) }
         var i = 0
@@ -209,6 +230,7 @@ public actor Desktop {
             let (e, parent) = queue[i]
             i += 1
             guard var f = Facts(e) else { continue }
+            if f.role == "AXWebArea", value(e, "AXLoaded") as? Bool == false { loading = true }
             let isWindow = CFEqual(e, w)
             // Nothing inside a container that is scrolled away can be seen.
             if let r = f.rect, !r.isEmpty, !isWindow, !f.role.hasPrefix("AXMenu"), !r.intersects(bounds) {
@@ -265,6 +287,7 @@ public actor Desktop {
             bounds: bounds, time: start)
         s.title = String((value(w, "AXTitle") as? String ?? "").prefix(60))
         s.full = value(w, "AXFullScreen") as? Bool == true
+        s.loading = loading
         return s
     }
     private func children(_ e: AXUIElement, _ role: String) -> [AXUIElement] {
@@ -396,15 +419,53 @@ public actor Desktop {
 
     // MARK: Checking a plan against the screen
 
-    private func hit(_ p: CGPoint) -> AXUIElement? {
+    private func hit(_ p: CGPoint, in app: AXUIElement = AXUIElementCreateSystemWide()) -> AXUIElement? {
         var e: AXUIElement?
-        return AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &e)
-            == .success ? e : nil
+        return AXUIElementCopyElementAtPosition(app, Float(p.x), Float(p.y), &e) == .success ? e : nil
+    }
+    /// What a click there reaches. Some apps lay a clear window over the whole screen, to draw a glow or a
+    /// pointer, and let every click through. If they did not, nothing could be clicked at all.
+    private func hit(_ p: CGPoint, for pid: pid_t) -> AXUIElement? {
+        let first = hit(p)
+        guard let top = first, ![pid, getpid()].contains(process(top)) else { return first }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+        let above = (list ?? []).lazy.filter { w in
+            guard w[kCGWindowOwnerPID as String] as? pid_t == process(top),
+                let b = w[kCGWindowBounds as String] as? [String: Any],
+                let r = CGRect(dictionaryRepresentation: b as CFDictionary)
+            else { return false }
+            return r.contains(p)
+        }
+        guard let w = above.first, let layer = w[kCGWindowLayer as String] as? Int, layer > 0,
+            let b = w[kCGWindowBounds as String] as? [String: Any],
+            let r = CGRect(dictionaryRepresentation: b as CFDictionary)
+        else { return top }
+        var display = CGDirectDisplayID()
+        var n: UInt32 = 0
+        guard CGGetDisplaysWithPoint(p, 1, &display, &n) == .success, n > 0 else { return top }
+        let screen = CGDisplayBounds(display)
+        let part = r.intersection(screen)
+        guard part.width * part.height > 0.9 * screen.width * screen.height else { return top }
+        return hit(p, in: AXUIElementCreateApplication(pid)) ?? top
     }
     /// The point belongs to the target when one of them lies inside the other. Apps differ in how deep they
     /// answer, some only name the window. A sheet or a popover on top would name itself.
     private func related(_ top: AXUIElement, _ e: AXUIElement) -> Bool {
         contains(e, top) || contains(top, e)
+    }
+    /// Part of the frame of a window that says and does nothing itself.
+    private func mute(_ e: AXUIElement) -> Bool {
+        guard let f = Facts(e), ["AXGroup", "AXUnknown"].contains(f.role), f.names.isEmpty,
+            !actions(e).contains("AXPress")
+        else { return false }
+        var next = element(e, "AXParent")
+        while let p = next {
+            let role = value(p, "AXRole") as? String
+            if ["AXWebArea", "AXSheet", "AXPopover", "AXMenu"].contains(role) { return false }
+            if role == "AXWindow" { return true }
+            next = element(p, "AXParent")
+        }
+        return false
     }
     public func review(_ t: Ticket) throws -> Plan {
         let plan = t.plan
@@ -426,7 +487,8 @@ public actor Desktop {
         for e in [plan.target, plan.to].compactMap({ $0 }) {
             if e.role == "pointer" { continue }
             if e.role == "grid" || e.role == "OCR" {
-                guard let top = hit(e.center), process(top) == t.snapshot.pid || process(top) == getpid()
+                guard let top = hit(e.center, for: t.snapshot.pid),
+                    process(top) == t.snapshot.pid || process(top) == getpid()
                 else { throw Problem.denied }
                 continue
             }
@@ -437,17 +499,21 @@ public actor Desktop {
                 f.names.isEmpty || e.names.isEmpty || !Set(f.names).isDisjoint(with: e.names)
             else { throw Problem.stale }
             guard f.enabled else { throw Problem.unavailable }
-            guard var top = hit(e.aim) else { throw Problem.denied }
+            guard var top = hit(e.aim, for: t.snapshot.pid) else { throw Problem.denied }
             if !related(top, ref), process(top) == t.snapshot.pid {
                 // Players hide their controls until the pointer comes.
                 mouse(.mouseMoved, e.aim)
                 usleep(300_000)
-                top = hit(e.aim) ?? top
+                top = hit(e.aim, for: t.snapshot.pid) ?? top
             }
             let owner = process(top)
             trace +=
-                " top=\(value(top, "AXRole") as? String ?? "?") sameApp=\(owner == t.snapshot.pid) own=\(owner == getpid())"
-            if related(top, ref) { continue }
+                " top=\(value(top, "AXRole") as? String ?? "?") \(frame(top).map { "\($0)" } ?? "") app=\(NSRunningApplication(processIdentifier: owner)?.localizedName ?? "?") sameApp=\(owner == t.snapshot.pid) own=\(owner == getpid())"
+            // Scrolling happens wherever the pointer is, so any part of the same window will do.
+            if related(top, ref) || (plan.action.op == .scroll && owner == t.snapshot.pid) { continue }
+            // Tab bars answer with an empty group next to the tab. The app itself is asked to press the tab, so
+            // it does not matter that the pointer would not reach it.
+            if owner == t.snapshot.pid, plan.action.op == .press, e.active, mute(top) { continue }
             // Something of the same app on top, such as a sheet, blocks the target. Another app floating
             // above, or our own panel, only matters when the mouse has to go there.
             guard owner != t.snapshot.pid, plan.action.op == .press && e.active || owner == getpid() else {
@@ -578,8 +644,8 @@ public actor Desktop {
         case .open, .quit, .hide, .web: throw Problem.invalid
         }
     }
-    /// Types into the address field, which ⌘L reaches in every browser.
-    func look(up text: String, in pid: pid_t, _ stop: () throws -> Void) throws {
+    /// Types into the address field, which ⌘L reaches in every browser. `apart` opens a new tab for it.
+    func look(up text: String, in pid: pid_t, apart: Bool, _ stop: () throws -> Void) throws {
         func check() throws {
             try stop()
             guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { throw Problem.denied }
@@ -588,6 +654,11 @@ public actor Desktop {
             }
         }
         try check()
+        if apart {
+            try strike(Chord("t", .command))
+            usleep(300_000)
+            try check()
+        }
         try strike(Chord("l", .command))
         usleep(120_000)
         try type(text, check, alone: false)

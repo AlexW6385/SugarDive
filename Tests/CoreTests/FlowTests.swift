@@ -61,20 +61,18 @@ extension Flow {
     #expect(d.done == ["scroll 0 1 50", "hover 8", "focus 4", "open Safari", "rightClick 11"])
     #expect(f.phase == .idle && f.ticket == nil)
 }
-@MainActor @Test func clicksWaitForAnAnswer() async {
-    let (f, d) = make()
-    await f.tell("点分享")
-    #expect(f.ticket?.plan.words == "点击「分享」" && d.done.isEmpty)
-    await f.tell("确定")
-    #expect(d.done == ["press 8"])
-    await f.tell("点评论")
+@MainActor @Test func everythingRunsAtOnceButWhatCannotBeUndone() async {
+    let (f, d) = make(page + [Element(99, "AXButton", ["删除"], box(500, 700))])
+    for q in ["点分享", "在搜索框输入猫"] { await f.tell(q) }
+    #expect(d.done == ["press 8", "type 4 猫"])
+    await f.tell("点删除")
+    #expect(f.message == "要点击「删除」吗？说「确定」就做" && d.done.count == 2)
     await f.tell("算了")
-    #expect(f.ticket == nil && d.done == ["press 8"])
     await f.tell("确定")
-    #expect(d.done == ["press 8"])
-    f.direct = true
-    await f.tell("点评论")
-    #expect(d.done == ["press 8", "press 9"])
+    #expect(d.done.count == 2)
+    await f.tell("点删除")
+    await f.tell("好的")
+    #expect(d.done.last == "press 99")
 }
 @MainActor @Test func followUpsKeepTheRequest() async {
     for (first, then, want) in [
@@ -98,11 +96,8 @@ extension Flow {
     ] {
         let (f, d) = make()
         await f.tell(first)
-        #expect(f.ticket != nil && d.done.isEmpty, "\(first)")
         await f.tell(then)
-        #expect(f.ticket.map { short($0.plan) } == want, "\(first) → \(then): \(f.message)")
-        await f.tell("好")
-        #expect(d.done == [want])
+        #expect(d.done.count == 2 && d.done.last == want, "\(first) → \(then): \(f.message)")
     }
 }
 @MainActor @Test func correctionsWithinOnePhrase() async {
@@ -110,9 +105,9 @@ extension Flow {
         ("点右边的收藏，不，左边的", "press 6"), ("点右边不左边的收藏", "press 6"), ("点右边的收藏不对左边的", "press 6"),
         ("点分享不对点评论", "press 9"), ("点分享，不是，点评论", "press 9"),
     ] {
-        let (f, _) = make()
+        let (f, d) = make()
         await f.tell(q)
-        #expect(f.ticket.map { short($0.plan) } == want, "\(q): \(f.message)")
+        #expect(d.done == [want], "\(q): \(f.message)")
     }
     for q in ["不要点收藏", "别点分享", "点分享算了", "打开评论，算了", "取消", "点分享取消", "等下点分享"] {
         let (f, d) = make()
@@ -122,14 +117,10 @@ extension Flow {
 }
 @MainActor @Test func stepsRunInOrder() async {
     let (f, d) = make()
-    f.direct = true
     await f.tell("点分享然后点评论，再点右边的收藏")
     #expect(d.done == ["press 8", "press 9", "press 7"])
     let (g, e) = make()
     await g.tell("点搜索框然后输入猫然后回车")
-    #expect(e.done == ["focus 4"])
-    #expect(g.ticket.map { short($0.plan) } == "type 4 猫 ↩")
-    await g.tell("确定")
     #expect(e.done == ["focus 4", "type 4 猫 ↩"])
     // Text that sounds like steps is still text.
     let (h, i) = make()
@@ -137,15 +128,15 @@ extension Flow {
     #expect(i.done == ["type 4 先吃饭然后睡觉"])
 }
 @MainActor @Test func stepsNeedNoWordBetweenThem() async {
-    for (q, did, asks): (String, [String], String?) in [
-        ("打开 Chrome 搜索天气", ["open Google Chrome", "type 4 天气 ↩"], nil),
-        ("点搜索框输入猫", ["focus 4", "type 4 猫"], nil),
-        ("打开 Chrome 新建标签页搜索天气", ["open Google Chrome", "press New Tab", "type 4 天气 ↩"], nil),
-        ("打开微信点分享", ["open 微信"], "press 8"),
+    for (q, did) in [
+        ("打开 Chrome 搜索天气", ["open Google Chrome", "type 4 天气 ↩"]),
+        ("点搜索框输入猫", ["focus 4", "type 4 猫"]),
+        ("打开 Chrome 新建标签页搜索天气", ["open Google Chrome", "press New Tab", "type 4 天气 ↩"]),
+        ("打开微信点分享", ["open 微信", "press 8"]),
     ] {
         let (f, d) = make()
         await f.tell(q)
-        #expect(d.done == did && f.ticket.map { short($0.plan) } == asks, "\(q): \(d.done) \(f.message)")
+        #expect(d.done == did, "\(q): \(d.done) \(f.message)")
     }
     // The beginning must make sense by itself, and so must the rest.
     for q in ["点删除账户", "打开搜索设置", "点击按钮", "点击链接", "点第二个按钮"] {
@@ -155,22 +146,19 @@ extension Flow {
     }
 }
 @MainActor @Test func aStepAfterAPauseWaitsForTheFirst() async {
-    let (f, d) = make()
-    await f.tell("点分享")
+    let (f, d) = make(page + [Element(99, "AXButton", ["删除"], box(500, 700))])
+    await f.tell("点删除")
     // The pause after a comma ends the phrase. What follows must not replace the open question.
     await f.tell("然后点评论")
-    #expect(f.ticket.map { short($0.plan) } == "press 8" && f.message == "点击「分享」，然后点评论")
-    await f.tell("再点右边的收藏")
-    #expect(f.message == "点击「分享」，然后点评论，然后点右边的收藏")
-    for _ in 0..<3 { await f.tell("确定") }
-    #expect(d.done == ["press 8", "press 9", "press 7"])
+    #expect(f.message == "要点击「删除」吗？然后点评论。说「确定」就做")
+    await f.tell("确定")
+    #expect(d.done == ["press 99", "press 9"])
     // Without an open question it is a request like any other.
-    await f.tell("然后点评论")
-    #expect(f.ticket.map { short($0.plan) } == "press 9")
+    await f.tell("然后点分享")
+    #expect(d.done.last == "press 8")
 }
 @MainActor @Test func aStepWithoutAnyResponseStopsTheRest() async {
     let (f, d) = make()
-    f.direct = true
     d.echo = .silent
     await f.tell("点分享然后点评论")
     #expect(d.done == ["press 8"] && f.message.contains("没看到窗口有反应"))
@@ -229,7 +217,6 @@ extension Flow {
 }
 @MainActor @Test func laterStepsWaitForTheirTarget() async {
     let (f, d) = make()
-    f.direct = true
     d.onPerform = { d in
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 400_000_000)
@@ -239,40 +226,23 @@ extension Flow {
     await f.tell("点分享然后点完成")
     #expect(d.done == ["press 8", "press 99"])
 }
-@MainActor @Test func graveStepsNeedAHand() async {
+@MainActor @Test func whatIsGraveIsNotFoundInsideOtherWords() async {
     let (f, d) = make([
-        Element(1, "AXButton", ["Delete"], box(10, 10)), Element(2, "AXButton", ["Undelete"], box(10, 90)),
+        Element(1, "AXButton", ["Undelete"], box(10, 90)),
+        Element(2, "AXLink", ["为什么有的人会删除自己所有的朋友圈和照片"], box(10, 200, 400)),
     ])
-    f.direct = true
-    await f.tell("点删除")
-    #expect(f.ticket != nil && d.done.isEmpty)
-    await f.tell("确定")
-    #expect(d.done.isEmpty)
-    f.confirm()
-    await f.job?.value
-    #expect(d.done == ["press 1"])
     await f.tell("点 undelete")
+    await f.tell("点为什么有的人会删除自己所有的朋友圈和照片")
     #expect(d.done == ["press 1", "press 2"])
 }
-@MainActor @Test func guessesAreAsked() async {
+@MainActor @Test func theClosestNameIsTaken() async {
     let (f, d) = make([
         Element(1, "AXButton", ["注销账户"], box(10, 10)), Element(2, "AXButton", ["蓝牙"], box(10, 90)),
     ])
-    f.direct = true
     await f.tell("点那个南牙")
-    #expect(f.ticket?.plan.sure == false && f.message == "是点击「蓝牙」吗？" && d.done.isEmpty)
-    // After a no the same guess is not made again.
-    await f.tell("不对")
-    await f.tell("点那个南牙")
-    #expect(f.ticket == nil && f.message.hasPrefix("没找到「南牙」"))
+    #expect(d.done == ["press 2 ?"])
     await f.tell("点注销账号")
-    #expect(f.message == "是点击「注销账户」吗？这一步不好撤回，请用鼠标或回车确认")
-    f.confirm()
-    await f.job?.value
-    #expect(d.done == ["press 1 ?"])
-    await f.tell("点那个南牙")
-    await f.tell("对")
-    #expect(d.done == ["press 1 ?", "press 2 ?"])
+    #expect(f.message.hasPrefix("要点击「注销账户」吗") && d.done.count == 1)
 }
 @MainActor @Test func oldAnswersNeverRun() async {
     let (f, d) = make()
@@ -282,22 +252,16 @@ extension Flow {
     f.submit("点左边的收藏")
     await first?.value
     await f.job?.value
-    #expect(f.ticket.map { short($0.plan) } == "press 6")
-    f.confirm()
-    f.confirm()
-    await f.job?.value
     #expect(d.done == ["press 6"])
 }
 @MainActor @Test func aTargetThatMovedIsFoundAgain() async {
-    let (f, d) = make()
-    await f.tell("点分享")
-    var moved = page
-    moved[7].rect.origin.y += 40
-    d.world = world(moved)
+    let (f, d) = make(page + [Element(99, "AXButton", ["删除"], box(500, 700))])
+    await f.tell("点删除")
+    d.world = world(page + [Element(99, "AXButton", ["删除"], box(500, 740))])
     await f.tell("确定")
-    #expect(d.done.isEmpty && f.ticket?.plan.target?.rect.minY == 340)
+    #expect(d.done.isEmpty && f.ticket?.plan.target?.rect.minY == 740)
     await f.tell("确定")
-    #expect(d.done == ["press 8"])
+    #expect(d.done == ["press 99"])
 }
 @MainActor @Test func problemsDoNotEndListening() async {
     let (f, d) = make()
@@ -308,9 +272,11 @@ extension Flow {
     await f.tell("下翻半页")
     f.frontChanged()
     f.touched()
-    await f.tell("点分享")
+    await f.tell("点收藏")
     f.touched()
-    await f.tell("点分享")
+    #expect(f.choices.isEmpty)
+    // The first stop ends what is going on, the next one ends listening.
+    await f.tell("点收藏")
     await f.tell("停止")
     #expect(slept == 0 && f.phase == .idle)
     await f.tell("停止")
@@ -337,33 +303,31 @@ extension Flow {
         f.submit(q, spoken: true)
         f.tick(now() + 5)
         await f.job?.value
-        #expect(f.phase == (q == "点分享" ? .preview : .asking), "\(q): \(f.message)")
+        #expect(f.phase == (q == "点分享" ? .idle : .asking), "\(q): \(f.message)")
         await f.tell("取消")
     }
 }
 @MainActor @Test func aQuestionStaysOpenWhilePeopleTalk() async {
-    let (f, d) = make()
-    await f.tell("点分享")
+    let (f, d) = make(page + [Element(99, "AXButton", ["删除"], box(500, 700))])
+    await f.tell("点删除")
     for q in ["今天晚上吃什么", "哈哈哈", "然后呢", "我觉得这个不错"] {
         await f.tell(q)
-        #expect(f.ticket.map { short($0.plan) } == "press 8" && f.message == "点击「分享」", "\(q): \(f.message)")
+        #expect(f.ticket.map { short($0.plan) } == "press 99", "\(q): \(f.message)")
     }
     await f.tell("确定")
-    #expect(d.done == ["press 8"])
+    #expect(d.done == ["press 99"])
     await f.tell("点收藏")
     await f.tell("今天天气真好")
     #expect(f.choices.count == 2)
     await f.tell("左边的")
-    #expect(d.done == ["press 8", "press 6"])
+    #expect(d.done == ["press 99", "press 6"])
     // Another request replaces the question, also when its name is not here.
-    await f.tell("点分享")
-    await f.tell("点删除账户")
-    #expect(f.ticket == nil && f.message.contains("删除账户"))
-    await f.tell("确定")
-    #expect(f.message == "现在没有要确认的")
+    await f.tell("点删除")
+    await f.tell("点不存在账户")
+    #expect(f.ticket == nil && f.message.contains("不存在账户"))
 }
 @MainActor @Test func aNoiseIsNoAnswer() async {
-    let (f, d) = make()
+    let (f, d) = make(page + [Element(99, "AXButton", ["删除"], box(500, 700))])
     f.warm()
     for _ in 0..<5 { await Task.yield() }
     var ended = false
@@ -374,10 +338,10 @@ extension Flow {
     #expect(!ended && f.heard.isEmpty && f.message.isEmpty)
     // It also comes right before what somebody says, and must not cut that off.
     f.hearing(["嗯"], at: 104)
-    f.hearing(["嗯点分享"], at: 104.4)
+    f.hearing(["嗯点删除"], at: 104.4)
     f.finish()
     await f.job?.value
-    #expect(f.ticket.map { short($0.plan) } == "press 8")
+    #expect(f.ticket.map { short($0.plan) } == "press 99")
     f.hearing(["嗯嗯"], settled: true, at: now())
     f.tick(now() + 2)
     #expect(f.ticket != nil && d.done.isEmpty)
@@ -387,7 +351,7 @@ extension Flow {
     #expect(f.ticket != nil && d.done.isEmpty)
     f.faint = { false }
     await f.tell("好的")
-    #expect(d.done == ["press 8"])
+    #expect(d.done == ["press 99"])
 }
 @MainActor @Test func repeating() async {
     let (f, d) = make()
@@ -446,12 +410,12 @@ extension Flow {
     #expect(ended - 100 < 0.23)
 }
 @MainActor @Test func theScreenChoosesBetweenTranscripts() async {
-    let (f, _) = make()
+    let (f, d) = make()
     f.warm()
     for _ in 0..<5 { await Task.yield() }
     f.finish(["点分想", "点芬香", "点分享"])
     await f.job?.value
-    #expect(f.ticket.map { short($0.plan) } == "press 8")
+    #expect(d.done == ["press 8"])
 }
 @MainActor @Test func conversationNearbyIsIgnored() async {
     let (f, d) = make()
@@ -462,11 +426,11 @@ extension Flow {
     #expect(!f.message.hasPrefix("没听懂"))
 }
 @MainActor @Test func confirmingTwiceRunsOnce() async {
-    let (f, d) = make()
-    await f.tell("点分享")
+    let (f, d) = make([Element(99, "AXButton", ["删除"], box(500, 700))])
+    await f.tell("点删除")
     f.confirm()
     f.confirm()
     f.submit("确定", spoken: true)
     await f.job?.value
-    #expect(d.done == ["press 8"] && f.message == "点击「分享」 ✓")
+    #expect(d.done == ["press 99"] && f.message == "点击「删除」 ✓")
 }

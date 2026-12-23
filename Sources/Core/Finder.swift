@@ -159,6 +159,8 @@ public struct Finder: Sendable {
     private enum Result {
         case plans([Plan])
         case blocked(String)
+        /// Nothing is left to do.
+        case done(String)
     }
     /// Lower is better. From 10 on the match is a guess that the person has to confirm.
     private typealias Found = (cost: Int, result: Result)
@@ -205,6 +207,7 @@ public struct Finder: Sendable {
             switch f.result {
             case .plans(let list): for p in list where !plans.contains(p) { plans.append(p) }
             case .blocked(let why): reason = why
+            case .done(let why): return .say(why)
             }
         }
         if best >= Finder.guess { plans = plans.map { Plan($0.action, $0.target, to: $0.to, sure: false) } }
@@ -446,9 +449,13 @@ public struct Finder: Sendable {
         var out = [(Int, [Element])]()
         func add(_ base: Int, _ list: [Element]) {
             var groups = [Int: [Element]]()
-            for e in list {
-                guard var cost = price(verb, e, w, loose) else { continue }
+            for named in list {
+                guard var cost = price(verb, named, w, loose) else { continue }
+                let e = holder(named)
                 if let kind = w.kind, !kind.covers(e.kind, e) { cost += 4 }
+                if groups[base + cost]?.contains(where: { $0.id == e.id && $0.place == e.place }) == true {
+                    continue
+                }
                 groups[base + cost, default: []].append(e)
             }
             out += groups.map { ($0.key, $0.value) }
@@ -463,6 +470,17 @@ public struct Finder: Sendable {
             }
         }
         return out
+    }
+    /// The link or button that a piece of text belongs to.
+    private func holder(_ e: Element) -> Element {
+        guard !e.active, e.place == .window else { return e }
+        var next = world.snapshot.get(e.parent)
+        for _ in 0..<4 {
+            guard let p = next else { return e }
+            if p.active { return [.link, .button].contains(p.kind) && p.rect.contains(e.center) ? p : e }
+            next = world.snapshot.get(p.parent)
+        }
+        return e
     }
     /// How natural it is to use this verb on this element. Nil when it makes no sense.
     private func price(_ verb: Verb?, _ e: Element, _ w: Want, _ loose: Bool) -> Int? {
@@ -546,8 +564,8 @@ public struct Finder: Sendable {
         // One click selects a file or a message, two open it.
         if verb == .open, !e.active, e.kind == .image || inRow(e) { return go(.doubleClick) }
         switch verb {
-        case .open where toggle && e.state == "1": return .blocked("\(name)已经是打开的")
-        case .close where toggle: return e.state == "0" ? .blocked("\(name)已经是关闭的") : go(.press)
+        case .open where toggle && e.state == "1": return .done("\(name)已经是打开的")
+        case .close where toggle: return e.state == "0" ? .done("\(name)已经是关闭的") : go(.press)
         case .close, .quit, .hide: return .blocked("\(name)不能这样关闭")
         case .double: return go(.doubleClick)
         case .right: return go(.rightClick)
@@ -782,7 +800,13 @@ public struct Finder: Sendable {
         }
         func inToolbar(_ e: Element) -> Bool { up(e, "AXToolbar") }
         // The field of the page itself comes before the one of the browser.
-        let own = list.filter { !inToolbar($0) && !addressed($0) }
+        func ours(_ f: Element) -> Bool { f.enabled && !inToolbar(f) && !addressed(f) }
+        var own = list.filter(ours)
+        // Many pages do not name their field. When it is the only one, it is clear what it is for.
+        if own.isEmpty, list.contains(where: addressed) {
+            let all = fields.filter(ours)
+            if all.count == 1 { own = all }
+        }
         let best =
             list.filter { $0.id == world.snapshot.focus }.first.map { [$0] } ?? (own.isEmpty ? list : own)
         return [(3, .plans(best.isEmpty ? [Plan(Action(.web, text: text))] : best.map { Plan(action, $0) }))]

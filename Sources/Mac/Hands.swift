@@ -5,10 +5,7 @@ import CoreAudio
 
 /// The Mac as the flow sees it: one place that joins the window, the menus, the apps and the names.
 @MainActor public final class Hands: Desk {
-    public let desktop = Desktop(), library = Library(), translator = Translator()
-    /// Lets the front app have the keyboard back before anything is typed.
-    public var release: () -> Void = {}
-    public var readsScreen = true
+    public let desktop = Desktop(), library = Library()
     /// Set by checks. Other apps can then come to the front, but they are neither read nor touched.
     public var only: pid_t?
     /// Why text on screen could not be read, for the check log.
@@ -129,11 +126,7 @@ import CoreAudio
         var s = Snapshot(0, [], pid: pid, window: 0)
         s.secret = secret
         if !secret { s = try await desktop.look(pid, fresh: fresh, wide: wide) }
-        var names = await dictionary(app)
-        await translator.learn(s, names)
-        // Asked again because something was not found, so a translation in progress is worth waiting for.
-        if fresh { await translator.settle(1) }
-        names.learned = await translator.learned
+        let names = await dictionary(app)
         let menu = secret ? Index([]) : await menu(app)
         let (index, urls) = await apps()
         func item(_ a: NSRunningApplication?) -> Element? {
@@ -188,7 +181,6 @@ import CoreAudio
             }
             for _ in 0..<a.times { Media.press(Media.keys[a.chord!.key]!) }
         case .key, .type:
-            release()
             // An active Chinese input method would swallow Latin letters and turn them into pinyin.
             let source = a.text.map { $0.contains(where: \.isASCII) } == true ? Keyboard.plain() : nil
             if source != nil { try await Task.sleep(nanoseconds: 60_000_000) }
@@ -202,8 +194,6 @@ import CoreAudio
                 Keyboard.select(source)
             }
         default:
-            // A menu item may be reached through its shortcut, which needs the keyboard as well.
-            if t.plan.target?.place == .menu { release() }
             try await desktop.perform(t, lock)
         }
     }
@@ -234,12 +224,13 @@ import CoreAudio
             }
             try await Task.sleep(nanoseconds: 300_000_000)
         }
-        release()
+        let away = front?.processIdentifier != t.snapshot.pid
         guard let pid = front?.processIdentifier else { throw Problem.unavailable }
         let source = Keyboard.plain()
         defer { if let source { Keyboard.select(source) } }
         try await Task.sleep(nanoseconds: 60_000_000)
-        try await desktop.look(up: text, in: pid) { try lock.check(t.epoch) }
+        // Coming from another app, the page that is open there stays.
+        try await desktop.look(up: text, in: pid, apart: away) { try lock.check(t.epoch) }
         try? await Task.sleep(nanoseconds: 120_000_000)
     }
     /// Some apps run from a different place than the one they are listed at.
@@ -291,7 +282,7 @@ import CoreAudio
         }
     }
     public func readText(_ w: World) async throws -> World? {
-        guard readsScreen, w.snapshot.window != 0 else { return nil }
+        guard w.snapshot.window != 0 else { return nil }
         var items = [Element]()
         do { items = try await TextReader.window(w.snapshot.pid, w.snapshot.bounds) } catch {
             reading = "failed: \(error.localizedDescription)"

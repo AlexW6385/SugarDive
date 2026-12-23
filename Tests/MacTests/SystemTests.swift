@@ -82,9 +82,7 @@ private func sound(_ level: Float, _ n: AVAudioFrameCount = 320) -> AVAudioPCMBu
     #expect((play(0.0005, ms: 1000) + play(0.0026, ms: 200)).isEmpty)
     #expect(play(0.0026, ms: 300) == [.onset])
     _ = gate.close()
-    // With a key held down a short word is enough.
-    gate.eager = true
-    #expect((play(0.0005, ms: 200) + play(0.0026, ms: 60)) == [.onset])
+    #expect((play(0.0005, ms: 200) + play(0.0026, ms: 300)) == [.onset])
     gate.open(SFSpeechAudioBufferRecognitionRequest())
     // The end of the word is heard although the room is louder than silence.
     #expect(play(0.2, ms: 200).allSatisfy { $0 == .loud })

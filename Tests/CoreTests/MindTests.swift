@@ -79,7 +79,6 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 }
 @MainActor @Test func aNameOnScreenIsFoundAnyway() async {
     let (f, d, _) = make(["帮我把它分享出去": "click ?分享"])
-    f.direct = true
     await f.tell("帮我把它分享出去")
     #expect(d.done == ["press 8"])
 }
@@ -102,7 +101,6 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
             ).resolve("退出全屏")) == "press Enter Full Screen")
     for (full, step) in [(true, "press AXFullScreenButton"), (false, "key ⎋")] {
         let (f, d, _) = make([:], page + [Element(77, "AXFullScreenButton", [], box(2, 2))])
-        f.direct = true
         d.world.snapshot.full = full
         await f.tell("退出全屏")
         #expect(d.done == [step])
@@ -113,6 +111,21 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     let s = Scene(world(texts + page), limit: 30)
     #expect(s.targets.count == 20)
     #expect(s.targets.contains { $0.element.id == 8 })
+}
+@Test func buttonsHaveRoomBesideManyLinks() {
+    let links = (0..<200).map { Element(100 + $0, "AXLink", ["第 \($0) 篇文章的标题"], box(10, 10 + Double($0))) }
+    let s = Scene(world(links + [Element(1, "AXButton", ["Show more"], box(400, 10))]), limit: 30)
+    #expect(s.targets.count == 30 && s.targets.contains { $0.element.id == 1 })
+}
+@Test func textStandsForTheLinkAroundIt() {
+    let w = world([
+        Element(1, "AXLink", ["Yone Alice"], box(10, 10, 100)),
+        Element(2, "AXStaticText", ["Alice"], box(40, 12, 60, 20), active: false, parent: 1),
+    ])
+    #expect(short(Finder(w).resolve("点一下Alice")) == "press 1")
+    // One with just this name comes first.
+    let exact = world(w.snapshot.elements + [Element(3, "AXLink", ["Alice"], box(300, 10))])
+    #expect(short(Finder(exact).resolve("点一下Alice")) == "press 3")
 }
 @Test func passwordsAreNeverListed() {
     let s = Scene(world([Element(1, "AXSecureTextField", ["密码"], box(0, 0))]))
@@ -131,9 +144,6 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
         "切到那个写代码的": "open Visual Studio Code",
     ])
     await f.tell("这个不错存起来")
-    // A button is pressed after a yes, as always.
-    #expect(f.phase == .preview && f.message == "点击「收藏」")
-    await f.tell("确定")
     #expect(d.done == ["press 6"])
     for q in ["那新开一个标签页呗", "看看下面还有啥", "切到那个写代码的"] { await f.tell(q) }
     #expect(d.done.dropFirst() == ["key ⌘T", "scroll 0 1 85", "open Visual Studio Code"])
@@ -150,14 +160,12 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
         #expect(d.done.isEmpty && f.phase == .idle, "\(bad)")
     }
 }
-@MainActor @Test func gravePressesStillNeedAHand() async {
+@MainActor @Test func graveStepsOfTheModelAreAskedAbout() async {
     let list = [Element(1, "AXButton", ["Send"], box(10, 10))]
     let (f, d, _) = make(["发出去吧": "click Send"], list)
     await f.tell("发出去吧")
+    #expect(d.done.isEmpty && f.message.contains("说「确定」"))
     await f.tell("确定")
-    #expect(d.done.isEmpty && f.message.contains("用鼠标或回车"))
-    f.confirm()
-    await f.job?.value
     #expect(d.done == ["press 1"])
 }
 @MainActor @Test func theRestComesAfterTheFirstStep() async {
@@ -166,19 +174,17 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
         "有没有新消息": "key cmd+r",
     ])
     await f.tell("到浏览器里瞅瞅有没有新消息")
-    #expect(d.done == ["open Safari"])
+    #expect(d.done == ["open Safari", "key ⌘R"])
     #expect(m.asked == ["到浏览器里瞅瞅有没有新消息", "有没有新消息"])
-    #expect(f.message == "按 ⌘R")
 }
 @MainActor @Test func talkingToSomebodyElseChangesNothing() async {
-    let (f, d, _) = make(["妈你先吃吧": "none"])
-    await f.tell("点分享")
-    #expect(f.phase == .preview)
+    let (f, d, _) = make(["妈你先吃吧": "none"], page + [Element(99, "AXButton", ["删除"], box(500, 700))])
+    await f.tell("点删除")
     await f.tell("妈你先吃吧")
     try? await Task.sleep(nanoseconds: 50_000_000)
     #expect(f.phase == .preview && d.done.isEmpty)
     await f.tell("确定")
-    #expect(d.done == ["press 8"])
+    #expect(d.done == ["press 99"])
 }
 @MainActor @Test func answersAreShownAndNothingIsDone() async {
     let (f, d, _) = make([
@@ -193,14 +199,13 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     let digits = (0...9).map { Element(100 + $0, "AXButton", ["\($0)"], box(Double($0) * 90, 10)) }
     let (f, d, _) = make(["算一下35加76": "calc 35+76"], digits)
     await f.tell("算一下35加76")
-    await f.tell("确定")
     #expect(d.done == ["type 0 35+76 ↩"])
 }
 @MainActor @Test func withoutTheModelThePlainWaysGoOn() async {
     let (f, d, m) = make([:])
     m.answers = [:]
     await f.tell("点分想")
-    #expect(f.message == "是点击「分享」吗？" && d.done.isEmpty)
+    #expect(d.done == ["press 8 ?"])
 }
 /// The model starts while the person is still speaking, and its answer is used when the words stay the same.
 @MainActor @Test func thinkingStartsBeforeThePhraseEnds() async {
@@ -233,6 +238,9 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     #expect(short(finder.resolve("搜一下周杰伦")) == "type 2 周杰伦 ↩")
     #expect(short(finder.resolve("输入周杰伦")) == "type 2 周杰伦")
     #expect(short(Finder(world([bar])).resolve("搜一下周杰伦")) == "type 1 周杰伦 ↩")
+    // The only field of a page is the one to search in, even without a name.
+    let plain = Element(3, "AXTextField", [], box(100, 80, 400))
+    #expect(short(Finder(world([bar, plain])).resolve("搜一下周杰伦")) == "type 3 周杰伦 ↩")
 }
 @Test func onlySlidersSlideAndLoneLettersAreNoKeys() {
     let g = Scene(
@@ -252,6 +260,18 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
         #expect(Sum.of(q)?.value == a, "\(q)")
     }
     for q in ["", "a+b", "1/0", "3+", "os.exit"] { #expect(Sum.of(q) == nil, "\(q)") }
+}
+@MainActor @Test func stoppingWithNothingToStopIsAboutTheScreen() async {
+    let (f, d, _) = make(["停一下": "key pause", "瞅瞅有没有新的": "open Safari\nthen 瞅瞅有没有新的"])
+    var slept = 0
+    f.sleep = { slept += 1 }
+    await f.tell("停一下")
+    #expect(slept == 0 && d.done == ["key 暂停"])
+    // The same words again, because they are now said to another app.
+    await f.tell("瞅瞅有没有新的")
+    #expect(d.done.prefix(2) == ["key 暂停", "open Safari"])
+    await f.tell("停止")
+    #expect(slept == 1)
 }
 @Test func shortcutsAsPeopleWriteThem() {
     #expect(Chord(written: "cmd+t") == Chord("t", .command))

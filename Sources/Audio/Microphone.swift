@@ -20,8 +20,6 @@ public final class Microphone {
     public var hint: (String) -> Void = { _ in }
     /// What happens in here, step by step. Only set to find a problem.
     public var note: ((String) -> Void)? { didSet { gate.tracing = note != nil } }
-    /// While a key is held somebody wants to speak, so the softest sound is enough to begin.
-    public var eager = false { didSet { gate.eager = eager } }
     /// The loudest moment of the words that were heard last. Zero when unknown.
     public private(set) var strength: Float = 0
     /// Names on screen and command words. They bias the on-device recognizer and are not stored.
@@ -293,7 +291,7 @@ public final class Microphone {
         for p in old.values where !p.done { p.task.cancel() }
     }
     /// Asks for the final transcript of what was said so far.
-    public func finish() {
+    private func finish() {
         let (request, top) = gate.close()
         guard let request else { return }
         tops[serial] = top
@@ -323,7 +321,6 @@ final class VoiceGate: @unchecked Sendable {
     /// What arrived so far, for checks.
     struct Count { var buffers = 0, steps = 0, loud = 0, power: Float = 0 }
     var count = Count()
-    var eager = false
     var background: Float { lock.withLock { floor } }
     /// The part that ended last was loud for long enough and without gaps, as speech is. Typing is not.
     var voiced: Bool { lock.withLock { spoken } }
@@ -461,7 +458,6 @@ final class VoiceGate: @unchecked Sendable {
     private func begins(_ power: Float, _ bar: Float) -> Bool {
         let loud = power > bar
         window = (window << 1 | (loud ? 1 : 0)) & 0x1FF_FFFF
-        if eager { return window & 7 == 7 }
         if loud {
             evidence += min(15, 10 * log10(power / bar))
             run += 1

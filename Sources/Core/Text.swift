@@ -147,18 +147,15 @@ func numeral(_ text: Substring) -> (value: Int, rest: Substring)? {
 
 /// Other names for the same thing, taken from the translations that apps and the system ship with.
 public struct Names: Sendable {
-    /// From the front app itself, from macOS, and from machine translation, in this order of trust.
-    public var own: [String: [String]], shared: [String: [String]], learned: [String: [String]]
-    public init(
-        own: [String: [String]] = [:], shared: [String: [String]] = [:], learned: [String: [String]] = [:]
-    ) {
+    /// From the front app itself and from macOS, in this order of trust.
+    public var own: [String: [String]], shared: [String: [String]]
+    public init(own: [String: [String]] = [:], shared: [String: [String]] = [:]) {
         self.own = own
         self.shared = shared
-        self.learned = learned
     }
     public func others(_ name: String) -> [String] {
         let k = key(name)
-        return own[k] ?? shared[k] ?? learned[k] ?? []
+        return own[k] ?? shared[k] ?? []
     }
 }
 
@@ -192,17 +189,6 @@ public enum Transcript {
             !best.hasPrefix(guess), !Reader.bare(guess), Sound.of(guess).count + 2 >= Sound.of(best).count
         else { return versions }
         return versions + [guess]
-    }
-    /// What was said after the name. It sounds the same in many spellings, such as 小唐 and 晓棠 for 小糖.
-    public static func after(_ name: String, in text: String) -> String? {
-        let chars = Array(text)
-        let want = Sound.of(name)
-        guard chars.count >= name.count else { return nil }
-        for i in (0...chars.count - name.count).reversed()
-        where chars[i].han && Sound.of(String(chars[i..<i + name.count])) == want {
-            return String(chars[(i + name.count)...])
-        }
-        return nil
     }
     /// What the recognizer should expect: the words of commands, the apps, those that run first, the names on
     /// screen and both together, since a name after its verb is heard better than either alone. After a pause in

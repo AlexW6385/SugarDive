@@ -127,7 +127,6 @@ extension Check {
             let desk = Paper(list.world(r.on, names))
             let flow = Flow(desk)
             flow.mind = s.engine
-            flow.direct = true
             // The screen is read before somebody speaks.
             flow.warm()
             for _ in 0..<400 {

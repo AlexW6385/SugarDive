@@ -35,8 +35,6 @@ public enum Echo: Equatable, Sendable {
     public var phase: Phase { gate.phase }
     /// Seconds since the current question was asked.
     public var age: Double { now() - since }
-    /// Runs clicks and typing without confirmation when every word matched exactly.
-    public var direct = false
     public var changed: () -> Void = {}
     /// The phrase is complete. The microphone should start a new one.
     public var phraseEnded: () -> Void = {}
@@ -56,8 +54,6 @@ public enum Echo: Equatable, Sendable {
     private var gate = Gate()
     private var rest: String?, stepNumber = 0, queued: String?, retries = 0
     private var asked: Ask?, last: Plan?, lastPhrase = "", grid: (CGRect, Int)?
-    /// Guesses the person said no to, which are not made again until something worked.
-    private var refused = Set<String>()
     private var world: World?, looking: Task<Void, Never>?, running: UUID?
     private var since = 0.0, lastVoice = 0.0, lastText = 0.0, complete = false, settled = false,
         others = [String]()
@@ -191,7 +187,10 @@ public enum Echo: Equatable, Sendable {
         ahead = nil
         var scene = early?.scene ?? Scene(w)
         let answer: String
-        if let early {
+        if (try? Step(text)) != nil {
+            // What was left to do was already written down as a step.
+            answer = text
+        } else if let early {
             answer = try await early.answer.value
         } else {
             answer = try await mind.think(scene, text)
@@ -204,7 +203,11 @@ public enum Echo: Equatable, Sendable {
             scene.targets.append((what, e))
         }
         let more = step.rest?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return (Finder(w, last: last?.target).take(step, scene), more.isEmpty || more == text ? nil : more)
+        let outcome = Finder(w, last: last?.target).take(step, scene)
+        // The same words again only make sense somewhere else.
+        var moved = false
+        if case .act(let p) = outcome, p.action.op == .open, p.target?.id != w.front?.id { moved = true }
+        return (outcome, more.isEmpty || (more == text && !moved) ? nil : more)
     }
     /// Something that the list does not name, but that is there under another name or as text in the picture.
     private func locate(_ what: String, _ w: World) async throws -> Element? {
@@ -274,11 +277,13 @@ public enum Echo: Equatable, Sendable {
         switch Reply.of(text) {
         case .confirm where ticket != nil:
             // From somewhere else in the room, or from a video.
-            if spoken, faint() { changed() } else { confirm(spoken: spoken) }
+            if spoken, faint() { changed() } else { confirm() }
             return
         case .stop, .cancel:
             // The first stop ends what is going on, a second one ends listening.
             if gate.phase == .idle, Reply.of(text) == .stop {
+                // 停一下 is then about a video or a clock.
+                if mind != nil, !Reply.final(text) { break }
                 sleep()
                 say("已停止")
             } else {
@@ -291,7 +296,6 @@ public enum Echo: Equatable, Sendable {
             return
         case .wrong:
             let had = ticket != nil || !choices.isEmpty
-            if let p = ticket?.plan, !p.sure { refused.insert(p.words) }
             cancel(had ? "那是哪一个？说位置或名字" : "请再说一次")
             return
         case .again(let n) where !lastPhrase.isEmpty:
@@ -349,7 +353,7 @@ public enum Echo: Equatable, Sendable {
             return
         }
         if !choices.isEmpty, let world, let p = Finder(world, last: last?.target).pick(text, from: choices) {
-            run(p, world, chosen: true)
+            run(p, world)
             return
         }
         begin(text, spoken: spoken, versions: versions)
@@ -382,6 +386,19 @@ public enum Echo: Equatable, Sendable {
                 try check(epoch)
                 var phrase = text
                 var (outcome, ask) = answer(text, w, guesses: mind == nil)
+                // A page that still comes in may lack what was asked for, such as its search field.
+                let start = now()
+                var grew = start
+                while w.snapshot.loading && !clear(outcome) && now() - start < 6
+                    || searching(outcome) && now() - start < 6 && (w.snapshot.loading || now() - grew < 1)
+                {
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                    let more = try await desk.look(fresh: true, wide: wide)
+                    try check(epoch)
+                    if more.snapshot.elements.count > w.snapshot.elements.count { grew = now() }
+                    w = more
+                    (outcome, ask) = answer(text, w, guesses: mind == nil)
+                }
                 if w.snapshot.secret {
                     guard case .act(let p) = outcome, p.target?.place == .app else {
                         cancel("有密码框在等输入，现在只能打开和切换应用")
@@ -446,6 +463,11 @@ public enum Echo: Equatable, Sendable {
             } catch {}
         }
     }
+    /// Without a search field in sight the words go to a search engine.
+    private func searching(_ o: Outcome) -> Bool {
+        if case .act(let p) = o { return p.action.op == .web && Plan.address(p.action.text!) == nil }
+        return false
+    }
     /// Nothing is left to interpret: every word is explained, or it says why it cannot be done.
     private func clear(_ o: Outcome) -> Bool {
         switch o {
@@ -469,6 +491,11 @@ public enum Echo: Equatable, Sendable {
             world = w
             guard let outcome else { return .unknown(Miss(phrase: text, name: text, verb: false)) }
             if case .blocked = outcome, !again { continue }
+            // An app that has just come up may not show its search field yet.
+            if searching(outcome), !again {
+                try await Task.sleep(nanoseconds: 700_000_000)
+                continue
+            }
             if let more { rest = rest.map { "\(more)，然后\($0)" } ?? more }
             lastPhrase = text
             if case .act(let p) = outcome, let e = p.target, e.place == .window, !e.label.isEmpty {
@@ -519,7 +546,6 @@ public enum Echo: Equatable, Sendable {
         phrases += versions.dropFirst().prefix(5).filter { v in Words.openers.contains(where: v.hasPrefix) }
         for phrase in phrases {
             let (o, a) = answer(phrase, w)
-            if case .act(let p) = o, refused.contains(p.words) { continue }
             switch o {
             case .act, .choose: return (phrase, o.doubted, a)
             default: continue
@@ -539,15 +565,8 @@ public enum Echo: Equatable, Sendable {
         case .choose(let list): return !list.allSatisfy(\.sure)
         }
     }
-    private func answer(_ text: String, _ w: World, guesses: Bool = true) -> (Outcome, Ask?) {
-        let (o, a) = understand(text, w, guesses)
-        if case .act(let p) = o, !p.sure, refused.contains(p.words) {
-            return (.unknown(Finder(w).miss(text)), nil)
-        }
-        return (o, a)
-    }
     /// A phrase on its own, or as a follow-up to the last one.
-    private func understand(_ text: String, _ w: World, _ guesses: Bool) -> (Outcome, Ask?) {
+    private func answer(_ text: String, _ w: World, guesses: Bool = true) -> (Outcome, Ask?) {
         let finder = Finder(w, last: last?.target)
         // 左边的 alone is about what was just asked for, not about the leftmost thing on screen.
         if asked != nil, Finder.elliptic(text) {
@@ -591,7 +610,7 @@ public enum Echo: Equatable, Sendable {
                     ? "现在没有要确认的" : "没找到「\(miss.name)」。说「显示编号」可以按编号选")
         }
     }
-    private func run(_ p: Plan, _ w: World, chosen: Bool = false) {
+    private func run(_ p: Plan, _ w: World) {
         do {
             if gate.phase != .planning { reset(.planning) }
             var s = w.snapshot
@@ -601,26 +620,17 @@ public enum Echo: Equatable, Sendable {
             planned = since
             ticket = t
             choices = []
-            let free = p.risk == .none ? p.sure : p.risk == .normal && ((direct && p.sure) || chosen)
-            if free { execute(t) } else { ask(p) }
+            if p.grave { ask(p) } else { execute(t) }
         } catch { cancel("这个做不了") }
     }
     private func ask(_ p: Plan) {
-        var question = p.sure ? p.words : "是\(p.words)吗？"
-        if p.risk == .grave { question += "\(p.sure ? "。" : "")这一步不好撤回，请用鼠标或回车确认" }
-        if let rest { question += "，然后\(rest)" }
-        say(question)
+        say("要\(p.words)吗？\(rest.map { "然后\($0)。" } ?? "")说「确定」就做")
     }
 
     // MARK: Confirmation and action
 
-    public func confirm(spoken: Bool = false) {
+    public func confirm() {
         guard let t = ticket, gate.phase == .preview else { return }
-        // Anyone in the room or a video can say yes, so a grave step needs a hand on the Mac.
-        if spoken, t.plan.risk == .grave {
-            say("这一步请用鼠标或回车确认")
-            return
-        }
         execute(t)
     }
     public func choose(_ i: Int) {
@@ -633,8 +643,7 @@ public enum Echo: Equatable, Sendable {
             divide(e.rect, level + 1)
             return
         }
-        // The number sits on the target, so naming it is the confirmation.
-        run(p, world, chosen: true)
+        run(p, world)
     }
     private func execute(_ t: Ticket) {
         // Saying 确定 twice must not run it twice, nor call the first one a failure.
@@ -654,7 +663,6 @@ public enum Echo: Equatable, Sendable {
                 try check(t.epoch)
                 gate.sent()
                 ticket = nil
-                refused = []
                 last = plan
                 world = nil
                 let opening = plan.action.op == .open

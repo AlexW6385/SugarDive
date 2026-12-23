@@ -1,52 +1,25 @@
 import Foundation
 
 extension Plan {
-    /// How much a mistake would cost. Decides who may confirm the plan, not whether it is understood.
-    public enum Risk: Sendable { case none, normal, grave }
-    public var risk: Risk {
+    /// Whether it cannot be taken back, so that the person has to agree first. Everything else runs at once.
+    public var grave: Bool {
         switch action.op {
-        case .scroll, .hover, .focus, .rightClick, .open, .hide, .web, .slide: return .none
-        case .key:
-            let harmless = [
-                "tab", "escape", "left", "right", "up", "down", "pageup", "pagedown", "home", "end",
-                "volumeup", "volumedown", "mute", "unmute", "play", "pause", "next", "previous", "brighter",
-                "darker",
-            ]
-            return harmless.contains(action.chord!.key) || Plan.views.contains(action.chord!)
-                ? .none : .normal
-        case .press where target?.role == "AXMenuBarItem": return .none
-        // Text that is typed can be taken back, text that is sent cannot.
-        case .type where !action.submit || action.harmless: return .none
-        case .press where target?.place == .menu && target?.chord.map(Plan.views.contains) == true:
-            return .none
-        default:
+        // ⌘⌫ and its relatives throw things away.
+        case .key: return action.chord!.key == "delete" && action.chord!.mods.contains(.command)
+        case .press, .doubleClick, .drag:
             // The title of an article or a video may contain any word.
             let words = [target, to].compactMap { $0 }.flatMap { $0.names }
                 .filter { target?.kind != .link || $0.count <= 16 }.map { " \(key($0)) " }
-            return Plan.grave.contains { g in words.contains { $0.contains(g.first!.han ? g : " \(g) ") } }
-                ? .grave : .normal
+            return Plan.final.contains { g in words.contains { $0.contains(g.first!.han ? g : " \(g) ") } }
+        default: return false
         }
     }
-    /// Something new, a copy, another view. Nothing is lost by them, so nobody has to agree first.
-    private static let views: Set<Chord> = {
-        let plain = "tnfaclgmh0=-,`[]".map { Chord(String($0), .command) }
-        return Set(plain).union([
-            Chord("3", [.command, .shift]), Chord("4", [.command, .shift]), Chord("5", [.command, .shift]),
-            Chord("t", [.command, .shift]), Chord("n", [.command, .shift]), Chord("f11"),
-            Chord("space", .command),
-            Chord("tab", .command), Chord("tab", .control), Chord("tab", [.control, .shift]),
-            Chord("f", [.command, .control]), Chord("up", .control), Chord("down", .control),
-            Chord("left", .control), Chord("right", .control),
-        ])
-    }()
-    /// Words for steps that are hard to take back. Missing one only means that a voice can confirm it.
-    private static let grave = [
-        "删除", "移除", "清空", "抹掉", "废纸篓", "发送", "提交", "发布", "购买", "支付", "付款", "转账", "下单", "结账", "订阅", "注销",
-        "退出登录", "卸载", "还原", "重置", "授权", "同意", "允许", "上传", "安装", "重新启动", "关机", "delete", "remove", "erase",
-        "trash", "send",
-        "submit", "publish", "post", "buy", "purchase", "pay", "checkout", "place order", "transfer",
-        "subscribe", "log out", "sign out", "uninstall", "reset", "restart", "shut down", "authorize",
-        "agree", "allow", "upload", "install", "format",
+    private static let final = [
+        "删除", "清空", "抹掉", "废纸篓", "发送", "发布", "购买", "支付", "付款", "转账", "下单", "结账", "注销", "退出登录", "卸载", "还原",
+        "重置", "重新启动", "关机", "delete", "erase", "trash", "send", "publish", "buy", "purchase", "pay",
+        "checkout",
+        "place order", "transfer", "log out", "sign out", "uninstall", "reset", "restart", "shut down",
+        "format",
     ]
     /// The page behind bilibili.com or https://github.com/x. Nil for words to look up.
     public static func address(_ text: String) -> URL? {
@@ -151,6 +124,8 @@ public enum Reply: Equatable, Sendable {
         ] { out[w] = r }
         return out
     }()
+    /// Ends listening when there is nothing else to stop.
+    static func final(_ text: String) -> Bool { ["停止", "stop"].contains(key(text)) }
     /// Answers that count even when only their sound was right.
     static let spoken = ["确定", "确认", "好的", "可以", "取消", "算了", "停止", "不对", "不是", "继续"]
     public static func of(_ text: String) -> Reply {

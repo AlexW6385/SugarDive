@@ -13,7 +13,7 @@ Plain commands go through rules, which take a few milliseconds. They accept a ph
 The controls of the window, as macOS lists them for accessibility, and the words of the person go in. One step comes out, such as `click Share`, `slide Volume → 30%` or `go wikipedia.org`. It is carried out, and the screen is read again before the next step.
 
 - **It cannot make anything up.** A grammar limits every answer to the actions above and to names that are on the list right now. What is missing from the list it can only describe, and then SugarDive says that it does not see it.
-- **What it says is checked like any other request**: the target is looked up again, and grave steps still need a hand on the Mac.
+- **What it says is checked like any other request**: the target is looked up again, and what cannot be taken back still needs a 「确定」.
 - **It knows no app or website.** The instructions are the list of actions and a made-up shop as an example ([Mind](Sources/Core/Mind.swift)).
 - **Reading comes before speaking.** The model reads the screen as soon as it changes, and starts to answer while the person pauses. Things that lead to the same place are listed once, and long names are cut in the answer, because every word costs time.
 
@@ -39,15 +39,14 @@ Each reading gets a cost, the lowest one wins, and equal ones become a numbered 
 
 1. The exact name in the window, then in the menus, then of an app.
 2. The same name in the other language. Localized apps ship a table with each text in every language, and so does macOS. That gives about 21,000 pairs without writing one of them.
-3. For web pages and other apps, the offline translation of macOS.
-4. The same or nearly the same sound, similar wording, or a longer name that contains the words. These are guesses, and a guess is always a question.
-5. Text that an app draws itself, read from a picture of the window. This is slow, so it comes last.
+3. The same or nearly the same sound, similar wording, or a longer name that contains the words. These are guesses, which count only when the model has no answer.
+4. Text that an app draws itself, read from a picture of the window. This is slow, so it comes last.
 
 Commands such as 保存 or 全屏 go to the button or menu item of the front app first, so they do what that app means by them. The standard shortcut is used when the app lists none.
 
 ## Mishearing
 
-Recognition is less sure than the screen. Names on screen and of apps are given to the recognizer in advance. Of the versions it returns, the first one that makes sense here is taken. The last guess it made while somebody was speaking counts as one more version, because it is sometimes right where the final ones are not. If none makes sense, the sounds are compared with every command and every name that could be meant right now. An exact match in sound counts, a close one is asked about.
+Recognition is less sure than the screen. Names on screen and of apps are given to the recognizer in advance. Of the versions it returns, the first one that makes sense here is taken. The last guess it made while somebody was speaking counts as one more version, because it is sometimes right where the final ones are not. If none makes sense, the sounds are compared with every command and every name that could be meant right now. The closest one counts.
 
 After 切换到 only an open app can be meant. If its name was not understood, the closest one is taken, or the open ones are shown to choose from.
 
@@ -56,8 +55,8 @@ A room is never silent. Speech has to be clearly louder than the room for a tent
 ## Safety
 
 - Every plan gets a ticket that works once. A new request, a correction or a stop voids all earlier ones, also in the middle of a drag.
-- Right before acting, the target is looked up again. It must be the same control in the same place, enabled and not covered. If it moved, it is found again and the question is repeated.
-- How a plan may be confirmed depends on what a mistake costs: nothing needed, a word, or a hand on the Mac. The words that mark the last group, such as delete, send and pay, are a short list in the code. A missing one only means that a voice can confirm that step.
+- Right before acting, the target is looked up again. It must be the same control in the same place, enabled and not covered. If it moved, it is found again.
+- What was understood is done at once. Only steps that cannot be taken back wait for a 「确定」. The words that mark them, such as delete, send and pay, are a short list in the code.
 - An action is never repeated on its own. When the window does not react, SugarDive says so, and the remaining steps are dropped.
 - Nothing that hangs makes it deaf. No step waits for an answer of the system, and one that takes ten seconds is given up. Whatever keeps it from hearing is said on the panel.
 
@@ -66,7 +65,6 @@ A room is never silent. Speech has to be clearly louder than the room for a tent
 - The window is read when an app comes to the front and when somebody starts to speak, not when the phrase is over.
 - A pause of 160 ms closes the recognition request, because a closed one answers much sooner. If the person goes on, the next part is added to the same phrase.
 - A complete phrase ends after 0.2 s of silence, an unfinished one after 0.8 s, and text to type after 0.9 s. A verb alone is never complete, because 打开 is most likely the beginning of 打开 Chrome.
-- A phrase that is certain and harmless runs without a question.
 
 Chromium, Firefox and Electron describe their pages only when asked. SugarDive asks when a window turns out to be empty, and takes that back when it quits.
 

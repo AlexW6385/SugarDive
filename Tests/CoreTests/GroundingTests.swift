@@ -81,7 +81,7 @@ private func q(_ s: String, _ e: [Element], partial: Bool = false) -> String {
 @Test func offAndOn() {
     let on = [Element(1, "AXCheckBox", ["蓝牙"], box(10, 10), state: "1"), button(2, "网络", 10, 90)]
     #expect(q("关闭蓝牙", on) == "press 1")
-    #expect(q("打开蓝牙", on) == "blocked 「蓝牙」已经是打开的")
+    #expect(q("打开蓝牙", on) == "say 「蓝牙」已经是打开的")
     #expect(q("关闭网络", on) == "blocked 「网络」不能这样关闭")
 }
 @Test func textIsTypedAsSaid() {
