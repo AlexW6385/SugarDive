@@ -50,8 +50,7 @@ private final class Latest: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 }
 public enum TextReader {
-    // Vision skips text below a share of the image height, by default 1/32. In a full window that
-    // drops ordinary labels, so the limit is set in points instead.
+    // The size limit is in points, so it does not depend on the window height or capture scale.
     public static func read(_ image: CGImage, in region: CGRect, minimumPoints: Double? = 8) throws -> [Element]
     {
         let request = VNRecognizeTextRequest()

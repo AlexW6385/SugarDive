@@ -52,7 +52,8 @@ import Speech
             do { try await live(session, command: command) } catch {
                 print(
                     "lab failed at", stage,
-                    (error as? Problem).map { String(describing: $0) } ?? String((error as NSError).code))
+                    (error as? Problem).map { String(describing: $0) } ?? String((error as NSError).code),
+                    "trace:", await session.desktop.trace)
                 exit(1)
             }
         default: break
@@ -166,6 +167,8 @@ import Speech
                 guard await desktop.allowPixels(s) else { throw Problem.denied }
                 stage = "ocr \(trial)"
                 let items = try await session.pixels.read(s, mode: ["P2", "P3", "P4"][trial])
+                // Only the Lab window is read here, and its content is synthetic.
+                print("ocr window=\(s.bounds) found=\(items.map { "\($0.label) \($0.rect.integral)" })")
                 print("ocr count=\(items.count) matching=\(items.filter{$0.label.contains("收藏")}.count)")
                 stage = "observe after ocr \(trial)"
                 let fresh = try await desktop.observe(limit: 900, onlyPID: pid)

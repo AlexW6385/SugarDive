@@ -94,6 +94,8 @@ public actor Desktop {
     private var observer: AXObserver?, observed: pid_t = 0, version = 0, cache: Snapshot?
     private var destinations = [Int: AXUIElement]()
     private var protected = false
+    // Why the last review refused a target. Holds roles and owners only, never names or text.
+    public private(set) var trace = "none"
     public init() {}
     public func clear() {
         if let observer {
@@ -292,6 +294,14 @@ public actor Desktop {
             let owner = destinations[id] ?? window!
             if let bounds = s.dropBounds[id] {
                 guard id == t.action.to, rect(owner) == bounds, !secure(owner) else { throw Problem.stale }
+            }
+            if let e = refs[id], let item = s.get(id) {
+                trace = "nothing hit"
+                let top = try hit(item.center)
+                var pid: pid_t = 0
+                AXUIElementGetPid(top, &pid)
+                trace =
+                    "hit \(attr(top, "AXRole") as? String ?? "?") sameProcess=\(pid == s.pid) inTarget=\(inside(top, e)) inWindow=\(inside(e, owner)) enabled=\(attr(e, "AXEnabled") as? Bool ?? true)"
             }
             guard let e = refs[id], let item = s.get(id), !secure(e), attr(e, "AXEnabled") as? Bool != false,
                 inside(try hit(item.center), e), inside(e, owner)
