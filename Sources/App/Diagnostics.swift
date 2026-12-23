@@ -123,7 +123,8 @@ import Speech
             var correct = 0
             for (i, gold) in texts.enumerated() {
                 let (text, ms) = await recognize(i, vocabulary, limit: 8)
-                let ok = text?.lowercased().filter { $0.isLetter || $0.isNumber } == gold
+                let ok =
+                    text.map(Spoken.normalize)?.lowercased().filter { $0.isLetter || $0.isNumber } == gold
                 if ok { correct += 1 }
                 print("speech \(name) case=\(i+1) ok=\(ok) ms=\(ms) heard=\(text ?? "nothing")")
                 fflush(stdout)

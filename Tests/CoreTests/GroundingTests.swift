@@ -91,3 +91,11 @@ private func act(_ q: String, _ elements: [Element], focus: Int? = nil) -> Actio
         }
     }
 }
+@Test func spokenHomophones() {
+    for (heard, meant) in [
+        ("脸右边的收藏", "点右边的收藏"), ("连左边的收藏", "点左边的收藏"), ("一到右上角", "移到右上角"), ("下翻半夜", "下翻半页"),
+        ("连接", "连接"), ("点脸书", "点脸书"), ("电影", "电影"), ("输入 脸上有笑", "输入 脸上有笑"), ("点半夜", "点半夜"),
+    ] {
+        #expect(Spoken.normalize(heard) == meant)
+    }
+}

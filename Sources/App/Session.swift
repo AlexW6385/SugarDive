@@ -139,7 +139,17 @@ import SwiftUI
         mic.vad = vad
         mic.pause = pause
         mic.emit = { [weak self] event in self?.voice(event) }
-        mic.start()
+        mic.labels = []
+        Task {
+            // Knowing the visible labels first makes them easier to recognize.
+            if !demo, AXIsProcessTrusted(), let s = try? await desktop.observe(cached: true) {
+                hint(s)
+            }
+            if listening && !mic.active { mic.start() }
+        }
+    }
+    func hint(_ s: Snapshot) {
+        mic.labels = Array(Set(s.elements.map(\.label).filter { (2...20).contains($0.count) }).sorted().prefix(60))
     }
     func voice(_ event: VoiceEvent) {
         switch event {
@@ -153,7 +163,8 @@ import SwiftUI
             }
             delay?.cancel()
             phase = "在听"
-        case .partial(let q), .final(let q):
+        case .partial(let raw), .final(let raw):
+            let q = Spoken.normalize(raw)
             if q == "停" || ["停止", "算了", "取消", "停下"].contains(where: q.contains) {
                 stop()
                 return
@@ -310,6 +321,7 @@ import SwiftUI
                     }
                 }
                 try check(epoch)
+                if listening && !demo { hint(s) }
                 if let original = sequenceWindow, !original.same(s) {
                     stop("多步操作已遇到新窗口，请重新指示")
                     return

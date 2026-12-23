@@ -15,6 +15,8 @@ public final class Microphone {
     public var emit: (VoiceEvent) -> Void = { _ in }
     public var active = false, offline = false, vad = true, pause = 350
     private var streaming: Streaming?
+    // Labels in the front window. They bias on-device recognition and are not stored.
+    public var labels = [String]()
     // Command words that a general language model tends to replace with homophones.
     public static let vocabulary = [
         "点右边的收藏", "点左边的收藏", "收藏", "下翻半页", "上翻半页", "左边的", "右边的", "右上角", "左上角", "移到", "拖到",
@@ -96,7 +98,7 @@ public final class Microphone {
         let r = SFSpeechAudioBufferRecognitionRequest()
         r.requiresOnDeviceRecognition = true
         r.shouldReportPartialResults = true
-        r.contextualStrings = Microphone.vocabulary
+        r.contextualStrings = Microphone.vocabulary + labels
         request = r
         let generation = serial
         observer = NotificationCenter.default.addObserver(

@@ -13,6 +13,20 @@ public struct Resolution {
         self.options = options
     }
 }
+public enum Spoken {
+    // Homophones that recognition returns for command words. Each is replaced only where the command
+    // word would stand, so labels and dictated text keep their spelling.
+    public static func normalize(_ text: String) -> String {
+        guard Local.dictation(text) == nil else { return text }
+        var q = text
+        for (pattern, word) in [
+            ("^[脸连电店典](?=[左右上下第])", "点"), ("^一[到道](?=[左右上下第])", "移到"), ("(?<=[上下]翻)半夜", "半页"),
+        ] {
+            q = q.replacingOccurrences(of: pattern, with: word, options: .regularExpression)
+        }
+        return q
+    }
+}
 public enum Local {
     private static let negations = ["不要", "等下", "算了", "取消", "别", "停止"]
     private static let verbs = ["点", "按", "选", "打开", "双击", "右键", "聚焦", "移到", "click", "press", "open"]

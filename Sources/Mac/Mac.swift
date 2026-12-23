@@ -373,10 +373,15 @@ public actor Desktop {
                 }, release: { mouse(.leftMouseUp, $0) })
         case .click, .rightClick, .doubleClick:
             let right = a.op == .rightClick
+            // Arrive first and hold briefly, as a hand does. Controls can miss an instant press.
+            mouse(.mouseMoved, p)
+            usleep(20_000)
             for i in 1...(a.op == .doubleClick ? 2 : 1) {
                 try check()
                 mouse(right ? .rightMouseDown : .leftMouseDown, p, right, Int64(i))
+                usleep(30_000)
                 mouse(right ? .rightMouseUp : .leftMouseUp, p, right, Int64(i))
+                usleep(20_000)
             }
         case .typeText, .key, .hotkey:
             let code: CGKeyCode =
@@ -397,10 +402,18 @@ public actor Desktop {
         default: throw Problem.invalid
         }
     }
-    public func verify(_ t: Ticket) throws -> Bool {
+    // Apps update at their own pace, so look a few times. This only observes and never repeats the action.
+    public func verify(_ t: Ticket) async throws -> Bool {
         guard let id = t.action.target, let old = refs[id], let before = t.snapshot.get(id) else {
             return false
         }
+        for attempt in 0..<4 {
+            if attempt > 0 { try await Task.sleep(nanoseconds: 150_000_000) }
+            if try changed(t, old, before) { return true }
+        }
+        return false
+    }
+    private func changed(_ t: Ticket, _ old: AXUIElement, _ before: Element) throws -> Bool {
         if t.action.op == .drag, let dest = t.action.to, let ref = refs[dest],
             let previous = t.snapshot.get(dest)
         {
