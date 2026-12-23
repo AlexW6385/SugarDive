@@ -48,6 +48,7 @@ import Speech
             if argument == "设置" { s.settings = true }
             try? await Task.sleep(nanoseconds: 6_000_000_000)
         case "check-language": await language()
+        case "check-panel": ok = await panel(s, argument)
         case "check-microphone":
             let got = await s.mic.probe(2)
             print("microphone \(got)")
@@ -66,6 +67,69 @@ import Speech
         exit(ok ? 0 : 1)
     }
 
+    /// Uses the panel with the mouse, as a hand would, while another app is in front. Saves a picture of it.
+    static func panel(_ s: Session, _ picture: String) async -> Bool {
+        guard let panel = NSApp.windows.first(where: { $0 is Panel }) else { return false }
+        panel.orderFrontRegardless()
+        try? await Task.sleep(nanoseconds: 700_000_000)
+        /// From the top left corner of the panel, or from its right edge when x is negative.
+        func mouse(_ kind: CGEventType, _ x: Double, _ y: Double) async {
+            let f = panel.frame
+            let top = CGDisplayBounds(CGMainDisplayID()).height - f.maxY
+            CGEvent(
+                mouseEventSource: nil, mouseType: kind,
+                mouseCursorPosition: CGPoint(x: (x < 0 ? f.maxX : f.minX) + x, y: top + y), mouseButton: .left
+            )?
+            .post(tap: .cghidEventTap)
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        func click(_ x: Double, _ y: Double) async {
+            for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] { await mouse(kind, x, y) }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
+        var good = true
+        func expect(_ what: String, _ ok: Bool) {
+            print("\(ok ? "ok  " : "FAIL") panel \(what) [\(s.flow.message)] size=\(panel.frame.size)")
+            good = good && ok
+        }
+        await click(-28, 31)
+        expect("settings open", s.settings)
+        await click(-28, 31)
+        expect("settings close", !s.settings)
+        await click(120, 78)
+        expect("text field", panel.isKeyWindow && panel.firstResponder is NSText)
+        await click(31, 31)
+        // A test machine has no speech recognition, but then the panel says so.
+        expect("microphone on", s.listening || s.flow.message.contains("权限"))
+        if let task = try? Process.run(
+            URL(fileURLWithPath: "/usr/sbin/screencapture"),
+            arguments: ["-x", "-l", "\(panel.windowNumber)", picture])
+        {
+            task.waitUntilExit()
+        }
+        if s.listening {
+            await click(31, 31)
+            expect("microphone off", !s.listening)
+        }
+        let start = panel.frame.origin
+        await mouse(.mouseMoved, 170, 7)
+        await mouse(.leftMouseDown, 170, 7)
+        let from = CGEvent(source: nil)?.location ?? .zero
+        for i in 1...6 {
+            CGEvent(
+                mouseEventSource: nil, mouseType: .leftMouseDragged,
+                mouseCursorPosition: CGPoint(x: from.x - Double(i) * 10, y: from.y + Double(i) * 10),
+                mouseButton: .left)?.post(tap: .cghidEventTap)
+            try? await Task.sleep(nanoseconds: 30_000_000)
+        }
+        CGEvent(
+            mouseEventSource: nil, mouseType: .leftMouseUp,
+            mouseCursorPosition: CGPoint(x: from.x - 60, y: from.y + 60), mouseButton: .left)?.post(
+                tap: .cghidEventTap)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        expect("moves", abs(panel.frame.origin.x - start.x + 60) < 12)
+        return good
+    }
     /// Chinese names for the buttons of English web pages.
     static func language() async {
         print("translation", await Translator.state())

@@ -41,6 +41,11 @@ jobs:
           codesign -d -r- SugarDive.app 2>/dev/null | diff first -
           grep -E 'certificate (leaf|root)' first
       # The runner grants accessibility and screen recording, so the real thing can be tested here.
+      - name: Use the panel
+        run: Scripts/check panel
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: panel, path: Runs/panel.png, retention-days: 7 }
       - name: Use the test window
         run: Scripts/check lab
       - name: Use Calculator and TextEdit

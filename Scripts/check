@@ -1,7 +1,7 @@
 #!/bin/bash
 # On-screen checks. They operate the test window, Calculator and a test page, and compare what the app
 # reports with what was asked for. Keep hands off the mouse and keyboard meanwhile.
-# Usage: Scripts/check [lab|calculator|microphone|speech|voice|read <bundle id>|text|web]
+# Usage: Scripts/check [lab|calculator|panel|microphone|speech|voice|read <bundle id>|text|web]
 # Without a name it runs everything that is safe on a personal Mac and keeps a log in Runs.
 # text and web start their own copies of TextEdit and the browsers, so they only run on a test machine.
 set -u
@@ -31,6 +31,7 @@ case ${1:-all} in
   lab) run --check ;;
   calculator) run --check-calculator ;;
   microphone) run --check-microphone ;;
+  panel) mkdir -p Runs; run --check-panel "$PWD/Runs/panel.png" ;;
   read) run --check-read "$2" ;;
   speech)
     say_all commands 点右边的收藏 点左边的收藏 点分享 点收藏 点第二个播放 下翻半页 往下滚 回到顶部 搜索天气 点下载 停止 取消 确定 第二个 左边的 双击分享 \
@@ -64,7 +65,7 @@ case ${1:-all} in
     log="Runs/check-$(date +%s).log"
     { sw_vers -productVersion; git describe --always --dirty; } > "$log"
     run --request | tee -a "$log"
-    for name in lab calculator microphone speech voice "read com.apple.systempreferences" "read com.apple.FontBook"; do
+    for name in panel lab calculator microphone speech voice "read com.apple.systempreferences" "read com.apple.FontBook"; do
       echo "== $name" | tee -a "$log"
       # shellcheck disable=SC2086
       Scripts/check $name | tee -a "$log"

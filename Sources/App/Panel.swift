@@ -25,17 +25,25 @@ struct Control: View {
                     .font(flow.heard.isEmpty ? .callout : .callout.weight(.semibold)).lineLimit(3).fixedSize(
                         horizontal: false, vertical: true
                     )
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading).allowsHitTesting(false)
                 Button {
                     s.settings.toggle()
                 } label: {
-                    Image(systemName: s.settings ? "xmark" : "slider.horizontal.3")
+                    Image(systemName: s.settings ? "xmark" : "slider.horizontal.3").frame(
+                        width: 28, height: 28
+                    )
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).foregroundStyle(.secondary).help("设置")
             }
             if s.settings { options } else { request }
         }.padding(14).frame(width: 340).fixedSize(horizontal: false, vertical: true).tint(.indigo)
+            .background(Handle()).background(Color(nsColor: .windowBackgroundColor))
+            .clipShape(Control.shape).overlay {
+                Control.shape.strokeBorder(.separator).allowsHitTesting(false)
+            }
     }
+    private static let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
     @ViewBuilder private var request: some View {
         TextField("例如：点右边的收藏", text: $s.typed).textFieldStyle(.plain).focused($typing).onSubmit { s.submit() }
             .padding(10)
@@ -91,6 +99,16 @@ struct Control: View {
             Button("退出 SugarDive") { NSApp.terminate(nil) }.font(.caption)
         }
     }
+}
+
+/// Whatever is not a control moves the panel.
+private struct Handle: NSViewRepresentable {
+    final class Grip: NSView {
+        override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    }
+    func makeNSView(context: Context) -> Grip { Grip() }
+    func updateNSView(_ view: Grip, context: Context) {}
 }
 
 /// The offline English to Chinese translation is part of macOS but has to be downloaded once.

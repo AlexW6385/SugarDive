@@ -4,12 +4,15 @@ import Mac
 import SwiftUI
 
 final class Panel: NSPanel { override var canBecomeKey: Bool { true } }
+/// The panel belongs to an app that is never active, so its first click has to count.
+final class Host: NSHostingView<Control> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
 
 @MainActor final class Delegate: NSObject, NSApplicationDelegate {
     let session = Session()
-    let panel = Panel(
-        contentRect: .zero, styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
-        backing: .buffered, defer: false)
+    /// Without a title bar, even an invisible one, which would take the clicks of the first row.
+    let panel = Panel(contentRect: .zero, styleMask: [.nonactivatingPanel], backing: .buffered, defer: false)
     private var item: NSStatusItem!, monitors = [Any](), global: Any?, timer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -21,16 +24,15 @@ final class Panel: NSPanel { override var canBecomeKey: Bool { true } }
         menu.addItem(withTitle: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         panel.title = "SugarDive"
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
         panel.level = .floating
         panel.hidesOnDeactivate = false
-        panel.isMovableByWindowBackground = true
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let host = NSHostingView(rootView: Control(s: session))
+        let host = Host(rootView: Control(s: session))
         host.sizingOptions = [.preferredContentSize, .minSize, .maxSize]
-        host.safeAreaRegions = []
         panel.contentView = host
         panel.setContentSize(host.fittingSize)
         if let frame = NSScreen.main?.visibleFrame {
