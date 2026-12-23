@@ -295,16 +295,17 @@ public actor Desktop {
             if let bounds = s.dropBounds[id] {
                 guard id == t.action.to, rect(owner) == bounds, !secure(owner) else { throw Problem.stale }
             }
+            let clicks = [Op.click, .rightClick, .doubleClick].contains(t.action.op)
             if let e = refs[id], let item = s.get(id) {
                 trace = "nothing hit"
-                let top = try hit(item.center)
+                let top = try hit(clicks ? item.aim : item.center)
                 var pid: pid_t = 0
                 AXUIElementGetPid(top, &pid)
                 trace =
                     "hit \(attr(top, "AXRole") as? String ?? "?") sameProcess=\(pid == s.pid) inTarget=\(inside(top, e)) inWindow=\(inside(e, owner)) enabled=\(attr(e, "AXEnabled") as? Bool ?? true)"
             }
             guard let e = refs[id], let item = s.get(id), !secure(e), attr(e, "AXEnabled") as? Bool != false,
-                inside(try hit(item.center), e), inside(e, owner)
+                inside(try hit(clicks ? item.aim : item.center), e), inside(e, owner)
             else { throw Problem.denied }
             if item.role == "OCR" || item.role == "grid" {
                 guard CFEqual(try hit(item.center), e) else { throw Problem.stale }
@@ -373,6 +374,7 @@ public actor Desktop {
                 }, release: { mouse(.leftMouseUp, $0) })
         case .click, .rightClick, .doubleClick:
             let right = a.op == .rightClick
+            let p = s.get(id)!.aim
             // Arrive first and hold briefly, as a hand does. Controls can miss an instant press.
             mouse(.mouseMoved, p)
             usleep(20_000)

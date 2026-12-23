@@ -1,8 +1,9 @@
 import AppKit
+import Core
 import Testing
 
 // A real click on a checkbox whose frame is wider than its content, as in the Lab window.
-@MainActor @Test func checkboxClickArea() {
+@MainActor @Test func stretchedCheckboxIsClickedOnItsBox() {
     NSApplication.shared.setActivationPolicy(.regular)
     NSApp.finishLaunching()
     let window = NSWindow(
@@ -24,15 +25,16 @@ import Testing
         }
         NSApp.postEvent(event(.leftMouseUp), atStart: false)
         let hit = window.contentView!.superview!.hitTest(point)
-        if hit !== button { print("clickarea hit", String(describing: hit)) }
+        #expect(hit === button)
         button.mouseDown(with: event(.leftMouseDown))
         return button.state == .on
     }
     let wide = NSButton(checkboxWithTitle: "收藏", target: nil, action: nil)
     wide.frame = NSRect(x: 20, y: 60, width: 120, height: 38)
-    let hits = [8.0, 30, 45, 60, 100].map { "\($0)=\(toggles(wide, at: $0))" }
-    let push = NSButton(title: "收藏", target: nil, action: nil)
-    push.setButtonType(.pushOnPushOff)
-    push.frame = NSRect(x: 20, y: 60, width: 120, height: 38)
-    print("clickarea fitting \(wide.fittingSize) \(hits) push60=\(toggles(push, at: 60))")
+    let element = Element(1, "AXCheckBox", "收藏", wide.frame, [.click])
+    #expect(!toggles(wide, at: element.center.x - wide.frame.minX))
+    #expect(toggles(wide, at: element.aim.x - wide.frame.minX))
+    wide.sizeToFit()
+    let fitted = Element(1, "AXCheckBox", "收藏", wide.frame, [.click])
+    #expect(toggles(wide, at: fitted.aim.x - wide.frame.minX))
 }

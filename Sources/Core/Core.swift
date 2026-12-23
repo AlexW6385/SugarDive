@@ -30,6 +30,12 @@ public struct Element: Codable, Equatable, Sendable {
         self.state = state
     }
     public var center: CGPoint { CGPoint(x: rect.midX, y: rect.midY) }
+    // Where to click. A checkbox or radio button only responds on its box and title, which sit at the
+    // leading edge, so the center of a stretched one is dead space.
+    public var aim: CGPoint {
+        guard ["AXCheckBox", "AXRadioButton"].contains(role) else { return center }
+        return CGPoint(x: rect.minX + min(rect.width, rect.height) / 2, y: rect.midY)
+    }
 }
 public struct Snapshot: Sendable {
     public var dropBounds: [Int: CGRect] = [:]
