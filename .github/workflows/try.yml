@@ -1,0 +1,26 @@
+# Temporary: runs a patch against main on a macOS machine without committing it.
+name: try
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        default: macos-26
+      patch:
+        default: ""
+      script:
+        default: ""
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: ${{ inputs.image }}
+    timeout-minutes: 15
+    env:
+      PATCH: ${{ inputs.patch }}
+      SCRIPT: ${{ inputs.script }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          if [[ -n $PATCH ]]; then echo "$PATCH" | base64 -d | gunzip | git apply --binary; fi
+          echo "$SCRIPT" | base64 -d > "$RUNNER_TEMP/run.sh"
+          bash "$RUNNER_TEMP/run.sh"
