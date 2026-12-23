@@ -185,10 +185,27 @@ public enum Transcript {
         }
         return out
     }
-    /// What the recognizer should expect: the words of commands, the names on screen, and both together,
-    /// since a name after its verb is heard better than either alone.
-    public static func expected(_ names: [String]) -> [String] {
+    /// What was said after the name. It sounds the same in many spellings, such as 小唐 and 晓棠 for 小糖.
+    public static func after(_ name: String, in text: String) -> String? {
+        let chars = Array(text)
+        let want = Sound.of(name)
+        guard chars.count >= name.count else { return nil }
+        for i in (0...chars.count - name.count).reversed()
+        where chars[i].han && Sound.of(String(chars[i..<i + name.count])) == want {
+            return String(chars[(i + name.count)...])
+        }
+        return nil
+    }
+    /// What the recognizer should expect: the words of commands, the apps, those that run first, the names on
+    /// screen and both together, since a name after its verb is heard better than either alone. After a pause in
+    /// 打开 … Chrome only the name is missing. More than a hundred do not help.
+    public static func expected(_ names: [String], apps: [String] = [], after phrase: String = "") -> [String]
+    {
         let short = names.filter { (1...14).contains($0.count) }
-        return Words.spoken + short.prefix(36).flatMap { ["点" + $0, $0] }
+        if Reader.bare(phrase) { return Array((apps.prefix(60) + short).prefix(100)) }
+        var all = Words.spoken
+        for app in apps.prefix(8) { all += ["切换到" + app, "打开" + app] }
+        for name in short { all += ["点" + name, name] }
+        return Array(all.prefix(100))
     }
 }

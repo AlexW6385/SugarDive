@@ -1,3 +1,6 @@
 #!/bin/bash
 root=$(cd "$(dirname "$0")/.." && pwd)
-exec /Library/Developer/CommandLineTools/usr/bin/swiftc -F /Library/Developer/CommandLineTools/Library/Developer/Frameworks -plugin-path /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing -Xlinker -rpath -Xlinker /Library/Developer/CommandLineTools/Library/Developer/Frameworks -I "$root/.build/manifest" -resource-dir "$root/.build/tools/usr/lib/swift" -vfsoverlay "$root/Scripts/overlay.json" "$@"
+# The Command Line Tools announce an addition of Testing for Foundation that they do not contain.
+extra=()
+for word in "$@"; do [[ $word == *Tests ]] && extra=(-Xfrontend -disable-cross-import-overlays); done
+exec /Library/Developer/CommandLineTools/usr/bin/swiftc -F /Library/Developer/CommandLineTools/Library/Developer/Frameworks -plugin-path /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing -Xlinker -rpath -Xlinker /Library/Developer/CommandLineTools/Library/Developer/Frameworks -I "$root/.build/manifest" -resource-dir "$root/.build/tools/usr/lib/swift" -vfsoverlay "$root/Scripts/overlay.json" "$@" ${extra[@]+"${extra[@]}"}

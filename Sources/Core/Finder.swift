@@ -26,6 +26,11 @@ public struct Index: Sendable {
                     for n in 1..<max(1, parts.count) {
                         others.insert(parts.dropFirst(n).joined(separator: " "))
                     }
+                    // vs code and vscode for Visual Studio Code.
+                    if parts.count > 2, k.allSatisfy(\.isASCII) {
+                        let short = String(parts.dropLast().compactMap(\.first))
+                        others.formUnion([short + parts.last!, short + " " + parts.last!])
+                    }
                 }
             }
             for k in others.subtracting(own) where !k.isEmpty { alias[k, default: []].append(i) }
@@ -58,7 +63,7 @@ public struct Index: Sendable {
     var spoken: [String] {
         Set(keys.joined()).union(alias.keys).filter {
             (1...12).contains($0.count) && $0.contains { $0.han || $0.isNumber }
-        }
+        }.sorted()
     }
     /// Longer names that contain the words, or names that are a character or two off.
     func resembling(_ name: String) -> [Element] {
@@ -116,9 +121,9 @@ public struct World: Sendable {
 
 /// Words that name nothing on this screen.
 public struct Miss: Sendable {
-    public let phrase: String, name: String
+    public let phrase: String, name: String, verb: Bool
     /// It has a verb, or is short enough to be a name.
-    public let request: Bool
+    public var request: Bool { verb || phrase.count <= 6 }
 }
 public enum Outcome: Sendable {
     case act(Plan)
@@ -175,6 +180,15 @@ public struct Finder: Sendable {
                 let more = evaluate(a, loose: loose)
                 if let cost = more.map(\.cost).min(), cost < source?.0 ?? 1000 { source = (cost, a) }
                 found += more
+            }
+            if !loose, found.isEmpty {
+                // 新建一个文件夹 is the item 新建文件夹.
+                let short = Finder.stripped(phrase)
+                for a in short == key(phrase) ? [] : Reader.read(short) {
+                    let more = evaluate(a, loose: false)
+                    if let cost = more.map(\.cost).min(), cost < source?.0 ?? 1000 { source = (cost, a) }
+                    found += more
+                }
             }
             if !found.isEmpty { break }
         }
@@ -273,7 +287,7 @@ public struct Finder: Sendable {
         return m.phrase
     }
     private func ear(_ short: [String]) -> Ear {
-        Ear(names: screen.spoken, elsewhere: Array(Set(world.menu.spoken + world.apps.spoken)), short: short)
+        Ear(names: screen.spoken, elsewhere: world.menu.spoken + world.apps.spoken, short: short)
     }
     /// Which of the offered plans the words mean, by position or by name.
     func pick(_ phrase: String, from plans: [Plan]) -> Plan? {
@@ -300,7 +314,7 @@ public struct Finder: Sendable {
         var k = key(phrase)
         for w in [
             "帮我", "麻烦", "请", "给我", "一下", "到?(此处|这里|这儿)$", "(这个|那个|该|此|所选的?|选中的|当前的?)(内容|操作|东西|文字)?",
-            "(?<![上下前后])一个", "把", "将", "现在", "吧", "the ", "this ", "please",
+            "(?<![上下前后])一个", "把", "将", "现在", "吧", "^再", "一点儿?$", "the ", "this ", "please",
         ] {
             k = k.replacingOccurrences(of: w, with: "", options: .regularExpression)
         }
@@ -339,6 +353,14 @@ public struct Finder: Sendable {
         if w.bare, !loose, let verb, let e = world.pointer, [.press, .double, .right].contains(verb) {
             // 双击 on its own happens where the pointer is.
             return out + [(5, plan(verb, e, times))]
+        }
+        // 点击按钮 is clear enough, but there are many. Better to say so than to look for something that sounds
+        // like 按钮.
+        if plain, !loose, w.name.isEmpty, let kind = w.kind, kind != .app, !w.this,
+            ![.close, .quit, .hide].contains(verb), unnamed(w) == nil
+        {
+            let some = world.snapshot.elements.contains { $0.path.isEmpty && kind.covers($0.kind, $0) }
+            out.append((9, .blocked(some ? "这里不止一个，说名字或位置，例如「右边的收藏」" : "这里没有看到这样的")))
         }
         for (cost, list) in locate(verb, w, loose: loose) {
             let bucket = w.name.isEmpty ? list : collapse(list)
@@ -382,6 +404,8 @@ public struct Finder: Sendable {
                 : unnamed(w).map { [(w.kind == nil && w.nth == nil && !w.this ? Finder.guess + 2 : 0, $0)] }
                     ?? []
         }
+        // A verb is only a name when something is really called like that. 点击 sounds much like 编辑.
+        if loose, Reader.bare(w.name) { return [] }
         var out = [(Int, [Element])]()
         func add(_ base: Int, _ list: [Element]) {
             var groups = [Int: [Element]]()
@@ -785,6 +809,6 @@ public struct Finder: Sendable {
             }
             verb = verb || v != nil
         }
-        return Miss(phrase: phrase, name: name, request: verb || phrase.count <= 6)
+        return Miss(phrase: phrase, name: name, verb: verb)
     }
 }

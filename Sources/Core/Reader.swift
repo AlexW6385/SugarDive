@@ -53,7 +53,8 @@ public enum Reader {
             case .polite: guard verb == nil else { return nil }
             case .this: m.this = true
             case .verb(let v):
-                guard let both = Reader.join(verb, v) else { return nil }
+                // The second 开 in 打开开发者工具 belongs to the name.
+                guard v != verb, let both = Reader.join(verb, v) else { return nil }
                 m.verb = both
             case .side(let s):
                 guard sides.isEmpty || (sides.count == 1 && s.count == 1 && sides != s) else { return nil }
@@ -77,6 +78,8 @@ public enum Reader {
         guard let b, a != b else { return .some(a) }
         if a == .press { return .some(b) }
         if b == .press { return .some(a) }
+        // 双击打开项目
+        if a == .double, b == .open { return .some(a) }
         return nil
     }
     private struct End: Hashable { var at: Int, mods: Mods }
@@ -232,12 +235,24 @@ public enum Reader {
 
     // MARK: Text
 
+    private static let typers = [
+        "输入", "键入", "打字", "填写", "填入", "填上", "写上", "写下", "写入", "填", "写", "type in", "type", "enter", "input",
+    ]
+    private static let searchers = [
+        "搜索一下", "搜索", "搜寻", "搜一下", "搜一搜", "搜", "查找一下", "查找", "查一下", "查询", "检索", "search for", "search",
+        "look up",
+    ]
+    /// Only a verb so far, so the name is probably still to come.
+    static func bare(_ phrase: String) -> Bool {
+        let k = key(phrase)
+        return typers.contains(k) || searchers.contains(k)
+            || points(k).contains { a in
+                if case .point(_?, let w, _) = a { return w.bare } else { return false }
+            }
+    }
     /// Text to type stays exactly as said, apart from one separator after the command word.
     static func typing(_ raw: String) -> [Ask] {
-        for verb in [
-            "输入", "键入", "打字", "填写", "填入", "填上", "写上", "写下", "写入", "填", "写", "type in", "type", "enter",
-            "input",
-        ] {
+        for verb in typers {
             let asks = objects(raw, verb).compactMap { field, rest -> Ask? in
                 var text = rest
                 var submit = false
@@ -260,10 +275,7 @@ public enum Reader {
         return []
     }
     static func search(_ raw: String) -> [Ask] {
-        for verb in [
-            "搜索一下", "搜索", "搜寻", "搜一下", "搜一搜", "搜", "查找一下", "查找", "查一下", "查询", "检索", "search for", "search",
-            "look up",
-        ] {
+        for verb in searchers {
             let asks = objects(raw, verb).map { Ask.search($0.text, field: $0.field) }
             if !asks.isEmpty { return asks }
         }
@@ -355,7 +367,7 @@ public enum Reader {
             (.again, "继续|再|接着|again|keep"), (.toward(0, -1), "up"), (.toward(0, 1), "down"),
             (.toward(-1, 0), "left"), (.toward(1, 0), "right"),
             (.filler, "页面|网页|屏幕|窗口|列表|内容|区域|面板|栏|预览|这个|的|到|至|回|回到|返回|返回到|去|去到|跳到"),
-            (.filler, "直接|把|将|在|里|一下|动|吧|了|啊|帮我|请|给我|the|to|go|all|way"),
+            (.filler, "直接|一直|把|将|在|里|一下|动|吧|了|啊|帮我|请|给我|the|to|go|all|way"),
         ] { out += words.components(separatedBy: "|").map { ($0, move) } }
         return out
     }()

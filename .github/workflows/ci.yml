@@ -12,7 +12,7 @@ permissions:
 jobs:
   macos:
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Test
@@ -43,15 +43,17 @@ jobs:
       # The runner grants accessibility and screen recording, so the real thing can be tested here.
       - name: Use the test window
         run: Scripts/check lab
-      - name: Use Calculator and TextEdit
-        run: Scripts/check calculator && Scripts/check text
+      - name: Use Calculator and TextEdit, open and switch apps
+        run: Scripts/check calculator && Scripts/check text && Scripts/check apps
       - name: Read other apps and the microphone
         run: Scripts/check read com.apple.FontBook && Scripts/check read com.apple.ActivityMonitor && Scripts/check microphone
       - name: Use web pages
         run: Scripts/check web
-      # Last, because turning on the microphone here leaves a permission dialog on the screen.
+      # The loudspeaker is connected to the microphone here, so a whole conversation can be spoken.
+      - name: Speak to it
+        run: Scripts/check listen
       - name: Use the panel
         run: Scripts/check panel
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: panel, path: Runs/panel.png, retention-days: 7 }
+        with: { name: panel, path: Runs/*.png, retention-days: 7 }

@@ -6,7 +6,8 @@ import Core
 public actor Library {
     private var shared: [String: [String]]?
     private var own = [URL: [String: [String]]]()
-    private var found: [(names: [String], url: URL)]?
+    public struct App: Sendable { public let id: String, names: [String], url: URL }
+    private var found: [App]?, dates = [Date?]()
     public init() {}
 
     // MARK: Translations
@@ -112,16 +113,24 @@ public actor Library {
 
     // MARK: Installed apps
 
-    public func apps() -> [(names: [String], url: URL)] {
-        if let found { return found }
+    public func apps() -> [App] {
         let fm = FileManager.default
-        var out = [(names: [String], url: URL)]()
+        let home = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
+        // The folders change when an app is installed or removed.
+        let new = ["/Applications", home.path].map {
+            (try? fm.attributesOfItem(atPath: $0))?[.modificationDate] as? Date
+        }
+        if let found, new == dates { return found }
+        dates = new
+        var out = [App]()
+        // Safari and others are listed in two places.
+        var seen = Set<String>()
         var folders = [
             "/Applications", "/System/Applications", "/System/Applications/Utilities",
             "/System/Cryptexes/App/System/Applications",
         ]
         .map { URL(fileURLWithPath: $0) }
-        folders.append(fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications"))
+        folders.append(home)
         folders.append(URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app"))
         var i = 0
         while i < folders.count, i < 60 {
@@ -132,7 +141,10 @@ public actor Library {
                 ? [folder] : (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
             for url in list {
                 if url.pathExtension == "app" {
-                    out.append((Library.names(url), url))
+                    let id = Bundle(url: url)?.bundleIdentifier ?? url.path
+                    if seen.insert(id).inserted {
+                        out.append(App(id: id, names: Library.names(url), url: url))
+                    }
                 } else if url.pathExtension.isEmpty, folder.path == "/Applications", url.hasDirectoryPath {
                     folders.append(url)
                 }

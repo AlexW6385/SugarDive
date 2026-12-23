@@ -7,6 +7,8 @@ import Testing
 @MainActor final class FakeDesk: Desk {
     var world: World, done = [String](), echo = Echo.changed, looks = 0
     var failReview: Problem?, onPerform: (FakeDesk) -> Void = { _ in }, slow = 0.0
+    /// The system never answers. How long an app takes to come up.
+    var hangs = false, starting = 0.0, stuck = [CheckedContinuation<Void, Never>]()
     init(_ w: World) { world = w }
     func look(fresh: Bool, wide: Bool) async throws -> World {
         looks += 1
@@ -26,10 +28,15 @@ import Testing
     }
     func perform(_ t: Ticket, _ lock: Interlock) async throws {
         try lock.check(t.epoch)
+        if hangs { await withCheckedContinuation { stuck.append($0) } }
+        try lock.check(t.epoch)
         done.append(short(t.plan))
         onPerform(self)
     }
-    func settle(_ t: Ticket) async -> Echo { echo }
+    func settle(_ t: Ticket) async -> Echo {
+        if starting > 0 { try? await Task.sleep(nanoseconds: UInt64(starting * 1e9)) }
+        return echo
+    }
     func readText(_ w: World) async throws -> World? { nil }
 }
 @MainActor private func make(_ elements: [Element] = page) -> (Flow, FakeDesk) {
@@ -129,12 +136,94 @@ extension Flow {
     await h.tell("在搜索框输入先吃饭然后睡觉")
     #expect(h.ticket.map { short($0.plan) } == "type 4 先吃饭然后睡觉")
 }
+@MainActor @Test func stepsNeedNoWordBetweenThem() async {
+    for (q, did, asks) in [
+        ("打开 Chrome 搜索天气", ["open Google Chrome"], "type 4 天气 ↩"), ("点搜索框输入猫", ["focus 4"], "type 4 猫"),
+        ("打开 Chrome 新建标签页搜索天气", ["open Google Chrome"], "press New Tab"), ("打开微信点分享", ["open 微信"], "press 8"),
+    ] {
+        let (f, d) = make()
+        await f.tell(q)
+        #expect(d.done == did && f.ticket.map { short($0.plan) } == asks, "\(q): \(d.done) \(f.message)")
+    }
+    // The beginning must make sense by itself, and so must the rest.
+    for q in ["点删除账户", "打开搜索设置", "点击按钮", "点击链接", "点第二个按钮"] {
+        let (f, d) = make()
+        await f.tell(q)
+        #expect(f.ticket == nil && d.done.isEmpty, "\(q): \(f.message)")
+    }
+}
+@MainActor @Test func aStepAfterAPauseWaitsForTheFirst() async {
+    let (f, d) = make()
+    await f.tell("点分享")
+    // The pause after a comma ends the phrase. What follows must not replace the open question.
+    await f.tell("然后点评论")
+    #expect(f.ticket.map { short($0.plan) } == "press 8" && f.message == "点击「分享」，然后点评论")
+    await f.tell("再点右边的收藏")
+    #expect(f.message == "点击「分享」，然后点评论，然后点右边的收藏")
+    for _ in 0..<3 { await f.tell("确定") }
+    #expect(d.done == ["press 8", "press 9", "press 7"])
+    // Without an open question it is a request like any other.
+    await f.tell("然后点评论")
+    #expect(f.ticket.map { short($0.plan) } == "press 9")
+}
 @MainActor @Test func aStepWithoutAnyResponseStopsTheRest() async {
     let (f, d) = make()
     f.direct = true
     d.echo = .silent
     await f.tell("点分享然后点评论")
     #expect(d.done == ["press 8"] && f.message.contains("没看到窗口有反应"))
+}
+@MainActor @Test func aHangingStepDoesNotMakeItDeaf() async throws {
+    let (f, d) = make()
+    d.hangs = true
+    f.submit("往下滚")
+    for _ in 0..<500 where f.phase != .executing { try await Task.sleep(nanoseconds: 2_000_000) }
+    f.submit("打开 Safari")
+    #expect(f.phase == .executing && d.done.isEmpty)
+    f.tick(now() + 9)
+    #expect(f.phase == .executing)
+    d.hangs = false
+    f.tick(now() + 11)
+    for _ in 0..<5 {
+        await f.job?.value
+        await Task.yield()
+    }
+    #expect(d.done == ["open Safari"] && f.phase == .idle)
+    // The answer comes after all. By then nobody wants it any more.
+    for c in d.stuck { c.resume() }
+    try await Task.sleep(nanoseconds: 20_000_000)
+    #expect(d.done == ["open Safari"])
+}
+@MainActor @Test func theNextPhraseWaitsForAnAppThatComesUp() async throws {
+    let (f, d) = make()
+    d.starting = 0.3
+    f.submit("打开 Safari")
+    for _ in 0..<500 where f.phase != .verifying { try await Task.sleep(nanoseconds: 2_000_000) }
+    #expect(f.message == "正在打开「Safari」…")
+    f.submit("往下滚")
+    #expect(d.done == ["open Safari"])
+    for _ in 0..<400 where d.done.count < 2 || f.phase != .idle {
+        try await Task.sleep(nanoseconds: 5_000_000)
+    }
+    #expect(d.done == ["open Safari", "scroll 0 1 85"])
+    // One that never appears is not waited for.
+    d.starting = 60
+    f.submit("打开微信")
+    for _ in 0..<500 where f.phase != .verifying { try await Task.sleep(nanoseconds: 2_000_000) }
+    f.submit("往上滚")
+    f.tick(now() + 4)
+    for _ in 0..<400 where d.done.count < 4 { try await Task.sleep(nanoseconds: 5_000_000) }
+    #expect(d.done.suffix(2) == ["open 微信", "scroll 0 -1 85"])
+}
+@MainActor @Test func aPasswordOnlyLeavesTheApps() async {
+    let (f, d) = make([])
+    d.world.snapshot.secret = true
+    await f.tell("点分享")
+    #expect(d.done.isEmpty && f.message.contains("密码"))
+    await f.tell("往下滚")
+    #expect(d.done.isEmpty && f.message.contains("密码"))
+    await f.tell("打开 Safari")
+    #expect(d.done == ["open Safari"])
 }
 @MainActor @Test func laterStepsWaitForTheirTarget() async {
     let (f, d) = make()
@@ -238,6 +327,39 @@ extension Flow {
     for n in ["5", "第五个", "五"] { await f.tell(n) }
     #expect(d.done.count == 2 && f.phase == .idle)
 }
+@MainActor @Test func theClockStartsWithEachRequest() async {
+    // The very first request, long after the start, while the window takes its time.
+    let (f, d) = make()
+    d.slow = 0.05
+    for q in ["显示编号", "网格", "点分享"] {
+        f.submit(q, spoken: true)
+        f.tick(now() + 5)
+        await f.job?.value
+        #expect(f.phase == (q == "点分享" ? .preview : .asking), "\(q): \(f.message)")
+        await f.tell("取消")
+    }
+}
+@MainActor @Test func aQuestionStaysOpenWhilePeopleTalk() async {
+    let (f, d) = make()
+    await f.tell("点分享")
+    for q in ["今天晚上吃什么", "哈哈哈", "然后呢", "我觉得这个不错"] {
+        await f.tell(q)
+        #expect(f.ticket.map { short($0.plan) } == "press 8" && f.message == "点击「分享」", "\(q): \(f.message)")
+    }
+    await f.tell("确定")
+    #expect(d.done == ["press 8"])
+    await f.tell("点收藏")
+    await f.tell("今天天气真好")
+    #expect(f.choices.count == 2)
+    await f.tell("左边的")
+    #expect(d.done == ["press 8", "press 6"])
+    // Another request replaces the question, also when its name is not here.
+    await f.tell("点分享")
+    await f.tell("点删除账户")
+    #expect(f.ticket == nil && f.message.contains("删除账户"))
+    await f.tell("确定")
+    #expect(f.message == "现在没有要确认的")
+}
 @MainActor @Test func repeating() async {
     let (f, d) = make()
     await f.tell("下翻半页")
@@ -270,7 +392,14 @@ extension Flow {
     #expect(await time(["点", "点分享"]) < 0.4)
     #expect(await time(["点", "点右边的"]) > 0.7)
     #expect(await time(["输入", "输入你好"]) > 0.8)
-    #expect(await time(["点", "点分享"], noise: true) < 0.8)
+    // The transcript lags behind the voice, so a word that is still being spoken must not be cut off.
+    #expect(await time(["点", "点分享"], noise: true) > 0.9)
+    #expect(await time(["点", "点分享"], noise: true) < 1.3)
+    // A verb alone needs a name, even where it is a command as well, as 打开 and 退出 are.
+    for verb in ["打开", "请打开", "退出", "关闭", "切换到", "搜索", "输入", "双击"] {
+        #expect(await time([verb]) > 0.7, "\(verb)")
+        #expect(await time([verb], noise: true) > 1.4, "\(verb)")
+    }
 }
 @MainActor @Test func aFinalTranscriptEndsThePhraseSooner() async {
     let (f, _) = make()

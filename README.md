@@ -23,7 +23,9 @@ open SugarDive.app
 | Input Monitoring | noticing that you took over, and the hold-to-talk key |
 | Screen Recording | reading text that an app draws itself |
 
-Speech needs the Chinese dictation language of macOS (System Settings › Keyboard › Dictation). To use Chinese names for the English buttons of web pages, download the offline translation in the settings of SugarDive (macOS 26 or later).
+Speech needs dictation to be on (System Settings › Keyboard › Dictation). The Chinese language pack is downloaded the first time you listen, or added there by hand before macOS 26. To use Chinese names for the English buttons of web pages, download the offline translation in the settings of SugarDive (macOS 26 or later).
+
+Click the microphone and speak. The ring around it moves with your voice, and the panel shows the words as they come. If it cannot hear or recognize anything, the panel says why. ⌥⇧S brings the panel up to type instead.
 
 ## Say
 
@@ -33,11 +35,11 @@ Speech needs the Chinese dictation language of macOS (System Settings › Keyboa
 | Go on from there | 左边的 · 第二个 · 另一个 · 不，左边的 · 再来一次 |
 | Scroll | 往下翻半页 · 往下滚一点 · 回到顶部 · 滚到最下面 |
 | Write | 输入你好 · 在备注里输入你好 · 搜索天气 |
-| Keys and commands | 复制 · 撤销 · 保存 · 按回车 · 按 command shift t · 声音大一点 · 截图 |
-| Apps and windows | 打开微信 · 切换到 Safari · 切回去 · 退出音乐 · 新建标签页 · 最大化窗口 |
+| Keys and commands | 复制 · 撤销 · 保存 · 按回车 · 按 command shift t · 声音大一点 · 暂停 · 截图 |
+| Apps and windows | 打开微信 · 打开浏览器 · 切换到 Safari · 切回去 · 退出音乐 · 新建标签页 · 最大化窗口 |
 | Menus | 点文件菜单里的导出图片 |
 | Drag | 把项目拖到目标文件夹 |
-| Several steps | 点分享然后点复制链接 |
+| Several steps | 点分享然后点复制链接 · 打开 Chrome 搜索天气 |
 | Things without a name | 显示编号 · 网格 |
 | Stop | 取消 · 停止 · 停止听 |
 
@@ -60,4 +62,4 @@ swift test       # Scripts/swift test when only the Command Line Tools are insta
 Scripts/check    # on the screen, about three minutes. Keep hands off the Mac meanwhile
 ```
 
-`Scripts/check` works in Lab.app and Calculator, and opens System Settings and Font Book to read them. Every push runs the same on a test machine, without speech but with TextEdit, Chrome, Firefox and Safari.
+`Scripts/check` works in Lab.app and Calculator, and opens System Settings and Font Book to read them. Every push runs the same on a test machine, and more: TextEdit, Chrome, Firefox and Safari, and a conversation through the microphone, which is connected to the loudspeaker there.

@@ -9,9 +9,11 @@ extension Plan {
         case .key:
             let harmless = [
                 "tab", "escape", "left", "right", "up", "down", "pageup", "pagedown", "home", "end",
-                "volumeup", "volumedown", "mute",
+                "volumeup", "volumedown", "mute", "unmute", "play", "pause", "next", "previous", "brighter",
+                "darker",
             ]
-            return harmless.contains(action.chord!.key) ? .none : .normal
+            return harmless.contains(action.chord!.key) || Plan.views.contains(action.chord!)
+                ? .none : .normal
         case .press where target?.role == "AXMenuBarItem": return .none
         default:
             let words = [target, to].compactMap { $0 }.flatMap { $0.names }.map { " \(key($0)) " }
@@ -19,6 +21,10 @@ extension Plan {
                 ? .grave : .normal
         }
     }
+    /// A picture of the screen, the desktop, Spotlight and the next window. Nothing is lost by them.
+    private static let views: Set<Chord> = [
+        Chord("3", [.command, .shift]), Chord("f11"), Chord("space", .command), Chord("`", .command),
+    ]
     /// Words for steps that are hard to take back. Missing one only means that a voice can confirm it.
     private static let grave = [
         "删除", "移除", "清空", "抹掉", "废纸篓", "发送", "提交", "发布", "购买", "支付", "付款", "转账", "下单", "结账", "订阅", "注销",
@@ -29,24 +35,7 @@ extension Plan {
     ]
     /// The plan in one line, as the person would say it.
     public var words: String {
-        func name(_ e: Element?) -> String {
-            guard let e else { return "" }
-            if !e.label.isEmpty { return "「\(e.label)」" }
-            switch e.role {
-            case "AXCloseButton": return "窗口的关闭按钮"
-            case "AXMinimizeButton": return "窗口的最小化按钮"
-            case "AXZoomButton": return "窗口的缩放按钮"
-            case "AXFullScreenButton": return "窗口的全屏按钮"
-            default: break
-            }
-            switch e.kind {
-            case .field: return "输入框"
-            case .row: return "这一行"
-            case .link: return "这个链接"
-            case .image: return "这张图"
-            default: return "这个控件"
-            }
-        }
+        func name(_ e: Element?) -> String { e.map { $0.label.isEmpty ? $0.called : "「\($0.label)」" } ?? "" }
         let times = action.times > 1 ? " \(action.times) 次" : ""
         switch action.op {
         case .press:
@@ -60,7 +49,15 @@ extension Plan {
         case .open: return "打开\(name(target))"
         case .quit: return "退出\(name(target))"
         case .hide: return "隐藏\(name(target))"
-        case .key: return "按 \(action.chord!.symbol)\(times)"
+        case .key:
+            let chord = action.chord!
+            // 截图 says more than ⇧⌘3. The plain keys keep their own names.
+            if !["delete", "escape"].contains(chord.key),
+                let c = Command.all.first(where: { $0.system && $0.chord == chord })
+            {
+                return c.names[0] + times
+            }
+            return "按 \(chord.symbol)\(times)"
         case .type:
             let into = target.map { $0.label.isEmpty ? "" : "到\(name($0))" } ?? ""
             return "输入「\(action.text!)」\(into)\(action.submit ? "并回车" : "")"
@@ -73,6 +70,27 @@ extension Plan {
             case ..<70: return "向\(way)滚半页\(times)"
             default: return "向\(way)滚一页\(times)"
             }
+        }
+    }
+}
+
+extension Element {
+    /// Its name, or what kind of thing it is.
+    public var called: String {
+        if !label.isEmpty { return label }
+        switch role {
+        case "AXCloseButton": return "窗口的关闭按钮"
+        case "AXMinimizeButton": return "窗口的最小化按钮"
+        case "AXZoomButton": return "窗口的缩放按钮"
+        case "AXFullScreenButton": return "窗口的全屏按钮"
+        default: break
+        }
+        switch kind {
+        case .field: return "输入框"
+        case .row: return "这一行"
+        case .link: return "这个链接"
+        case .image: return "这张图"
+        default: return "这个控件"
         }
     }
 }
@@ -168,9 +186,43 @@ public enum Reply: Equatable, Sendable {
         return ["算了", "取消", "不要了", "别点了", "不点了", "不用了", "never mind"].contains(where: k.hasSuffix)
             || ["不要", "别", "先别", "不用", "不想", "等下", "等一下", "等等", "dont", "do not"].contains(where: k.hasPrefix)
     }
+    private static let verbs =
+        "(?=点|按|选|双击|右键|右击|输入|打字|搜|查|打开|启动|切|关|退出|往|向|滚|翻|拖|把|回|复制|粘贴|全选|保存|撤销|删|新建)"
+    /// 然后点评论, said after a pause, goes on from what was asked before.
+    static func next(_ text: String) -> String? {
+        guard
+            let r = text.range(
+                of: "^[ ,，。]*((然后再|然后|接着再|接着|随后|之后再)[ ,，]*|再" + verbs + "|(and )?then )",
+                options: [.regularExpression, .caseInsensitive]), r.upperBound < text.endIndex
+        else { return nil }
+        let step = String(text[r.upperBound...])
+        return asks(step) ? step : nil
+    }
+    /// 然后呢 and 然后他说 ask for nothing, and 按钮 is a thing although it begins with 按.
+    private static func asks(_ step: String) -> Bool {
+        if Command.named[key(step)] != nil { return true }
+        var found = false
+        for a in Reader.read(step) {
+            guard case .point(let verb, let w, _) = a else { return true }
+            if verb == nil, w.name.isEmpty, w.kind != nil { return false }
+            found = found || verb != nil
+        }
+        return found
+    }
+    /// 打开 Chrome 搜索天气 has no word between its steps. Every place where one could end, the last first.
+    static func joints(_ text: String) -> [(first: String, rest: String)] {
+        text.indices.dropFirst().reversed().compactMap { i in
+            let first = text[..<i].trimmingCharacters(in: .whitespaces)
+            let rest = String(text[i...])
+            guard rest.range(of: "^" + verbs, options: .regularExpression) != nil,
+                !Reader.bare(first), !Finder.elliptic(first),
+                asks(rest) || joints(rest).contains(where: { asks($0.first) })
+            else { return nil }
+            return (first, rest)
+        }
+    }
     /// 先点搜索框再输入猫: the first step and everything after it.
     public static func steps(_ text: String) -> (first: String, rest: String?) {
-        let verbs = "(?=点|按|选|双击|右键|右击|输入|打字|搜|查|打开|启动|切|关|退出|往|向|滚|翻|拖|把|回|复制|粘贴|全选|保存|撤销|删|新建)"
         var earliest: Range<String.Index>?
         for mark in [
             "[ ,，。]*(然后再|然后|接着再|接着|随后|之后再)[ ,，]*", "[ ,，。]*再" + verbs, "[ ,，]+and then ", "[ ,，]+then ",

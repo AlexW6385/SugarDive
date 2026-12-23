@@ -1,9 +1,9 @@
 #!/bin/bash
 # On-screen checks. They operate the test window, Calculator and a test page, and compare what the app
 # reports with what was asked for. Keep hands off the mouse and keyboard meanwhile.
-# Usage: Scripts/check [lab|calculator|panel|microphone|speech|voice|read <bundle id>|text|web]
+# Usage: Scripts/check [lab|calculator|apps|panel|microphone|speech|voice|soak|read <bundle id>|text|web|listen]
 # Without a name it runs everything that is safe on a personal Mac and keeps a log in Runs.
-# text and web start their own copies of TextEdit and the browsers, so they only run on a test machine.
+# text, web and listen change settings or start their own browsers, so they only run on a test machine.
 set -u
 cd "$(dirname "$0")/.."
 app="$PWD/SugarDive.app"
@@ -15,7 +15,7 @@ run() {
   # its own and gives them to the shell.
   if [[ -n ${CI:-} ]]; then "$app/Contents/MacOS/SugarDive" "$@" & pid=$!
   else : > "$work/out"; open -n -W --stdout "$work/out" "$app" --args "$@" & pid=$!; fi
-  ( sleep 180; kill -9 $pid; pkill -f 'SugarDive --check' ) 2> /dev/null & guard=$!
+  ( sleep "${LIMIT:-180}"; kill -9 $pid; pkill -f 'SugarDive --check' ) 2> /dev/null & guard=$!
   wait $pid; status=$?
   pkill -P $guard; kill $guard 2> /dev/null; wait $guard 2> /dev/null
   [[ -n ${CI:-} ]] && return $status
@@ -30,6 +30,7 @@ say_all() {
 case ${1:-all} in
   lab) run --check ;;
   calculator) run --check-calculator ;;
+  apps) run --check-apps ;;
   microphone) run --check-microphone ;;
   panel) mkdir -p Runs; run --check-panel "$PWD/Runs/panel.png" ;;
   read) run --check-read "$2" ;;
@@ -38,13 +39,34 @@ case ${1:-all} in
       右键点击分享 点搜索框 输入你好 打开评论 打开蓝牙 全选 按回车 "点 Star" "点 Sign in" 另一个 滚到最下面 不是左边的 点最后一个播放 再来一次
     run --check-speech "$work/commands"
     ;;
-  voice)
+  voice | soak)
     say_all talk 点分享 确定 点右边的收藏 确定 点收藏 左边的 往下翻半页 滚到底部 回到顶部 打开蓝牙 好的 搜索天气 确定 在备注里输入你好 确定 点分享 不点右边的收藏 算了 \
-      往下滚一点 点保存为模板 确定
+      往下滚一点 点保存为模板 确定 点分享，然后点左边的收藏 确定 确定
+    # A quarter of an hour, so only on request.
+    if [[ $1 == soak ]]; then LIMIT=1800 run --check-soak "$work/talk"; exit; fi
     cp -R "$work/talk" "$work/quiet"
-    run --check-voice "$work/talk" && run --check-voice "$work/quiet"
+    browser=(); pgrep -xq "Google Chrome" && browser=("打开 Chrome" 切回去 "切换到 Chrome" 切换到计算器)
+    say_all apps 打开计算器 切回去 ${browser[@]+"${browser[@]}"}
+    run --check-voice "$work/talk" && run --check-voice "$work/quiet" && run --check-voice "$work/apps"
     ;;
   text) [[ -n ${CI:-} ]] && run --check-text ;;
+  listen)
+    [[ -n ${CI:-} ]] || exit 1
+    # A virtual cable carries what the loudspeaker plays to the microphone.
+    (brew install --cask blackhole-2ch; brew install switchaudio-osx) > /dev/null 2>&1
+    sudo killall coreaudiod; sleep 3
+    for end in output input; do SwitchAudioSource -t $end -s "BlackHole 2ch"; done
+    osascript -e 'set volume output volume 80 input volume 80'
+    # The machine comes without dictation and without permission to recognize speech, and nobody is there to click.
+    defaults write com.apple.assistant.support "Dictation Enabled" -int 1
+    for db in {"$HOME",}"/Library/Application Support/com.apple.TCC/TCC.db"; do
+      sudo sqlite3 "$db" "create temp table t as select * from access where service = 'kTCCServiceMicrophone';
+        update t set service = 'kTCCServiceSpeechRecognition'; insert or replace into access select * from t;"
+    done
+    sudo killall tccd; sleep 1
+    sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app"
+    LIMIT=500 run --check-listen
+    ;;
   web)
     [[ -n ${CI:-} ]] || exit 1
     page="$work/check.html"
@@ -66,7 +88,7 @@ case ${1:-all} in
     log="Runs/check-$(date +%s).log"
     { sw_vers -productVersion; git describe --always --dirty; } > "$log"
     run --request | tee -a "$log"
-    for name in panel lab calculator microphone speech voice "read com.apple.systempreferences" "read com.apple.FontBook"; do
+    for name in panel lab calculator apps microphone speech voice "read com.apple.systempreferences" "read com.apple.FontBook"; do
       echo "== $name" | tee -a "$log"
       # shellcheck disable=SC2086
       Scripts/check $name | tee -a "$log"

@@ -46,7 +46,8 @@ struct Ear {
         let k = key(phrase)
         return Words.openers.compactMap { o in
             let first = String(k.prefix(o.count))
-            guard k.count > o.count, first != o, first.allSatisfy(\.han), Sound.distance(o, first) < 0.35
+            guard k.count > o.count, first != o, first.allSatisfy(\.han),
+                Sound.distance(o, first) <= (o.count == 1 ? 0.25 : 0.5)
             else { return nil }
             return o + k.dropFirst(o.count)
         }
@@ -83,7 +84,9 @@ struct Ear {
         }
         let plain = beginnings(openers)
         let placed = beginnings(pointers)
-        for (list, starts) in [(names, [plain, placed]), (elsewhere, [plain])] {
+        // What is on screen is few and in sight. A menu item or an app has to sound more like itself, which a
+        // long and well heard beginning such as 切换到 would hide.
+        for (list, starts, limit) in [(names, [plain, placed], 1), (elsewhere, [plain], 0.4)] {
             for name in list {
                 let m = name.sounds.count
                 // From the end, so that the row holds every part of the phrase the name could fill.
@@ -91,6 +94,7 @@ struct Ear {
                 for start in starts {
                     for (j, begin) in start.enumerated() where j > 0 && j < n {
                         let rest = row[n - j]
+                        guard rest <= limit * Double(m) else { continue }
                         offer(
                             begin.cost + rest, begin.part.sounds.count + m, begin.part.text + name.text,
                             rest == 0 && begin.cost < 0.35)

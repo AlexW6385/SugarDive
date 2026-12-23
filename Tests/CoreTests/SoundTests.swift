@@ -32,11 +32,14 @@ import Testing
         ("脸右边的收藏", "press 7"), ("连分享", "press 8"), ("天搜索框", "focus 4"), ("烟最后一个播放", "press 15"),
         ("先那个分享按钮", "press 8"),
         ("霜鸡项目", "doubleClick 11"), ("下翻半夜", "scroll 0 1 50"), ("回道顶部", "scroll 0 -1 0"), ("点首藏", "choose 2"),
-        ("点分想", "press 8"),
+        ("点分想", "press 8"), ("双井项目", "doubleClick 11"),
     ] {
         let (f, done) = await say([heard])
         #expect(result(f, done) == want, "\(heard): \(f.message)")
     }
+    // 所有 only sounds a little like 缩放. A well heard 切换到 must not hide that.
+    let (g, _) = await say(["切换到所有", "切换到"])
+    #expect(g.ticket == nil, "\(g.message)")
     // A real word that sounds like it keeps its meaning.
     let (f, done) = await say(["连接"], [Element(1, "AXButton", ["连接"], box(10, 10))])
     #expect(result(f, done) == "press 1")
@@ -54,6 +57,22 @@ import Testing
     ] {
         let (f, done) = await say(heard.components(separatedBy: "/"))
         #expect(result(f, done) == want, "\(heard): \(f.message)")
+    }
+}
+@MainActor @Test func aLaterVersionMayBeCloser() async {
+    for (heard, want) in [
+        ("打开Cm/打开Come/打开Km", "choose 2"), ("切换到from/切换到Chrome/切换到pro", "open Google Chrome"),
+    ] {
+        let (f, done) = await say(heard.components(separatedBy: "/"))
+        #expect(result(f, done) == want, "\(heard): \(f.message)")
+    }
+}
+@Test func theNameIsKnownByItsSound() {
+    for (text, want) in [
+        ("小糖往下滚", "往下滚"), ("小唐，打开 Chrome", "，打开 Chrome"), ("晓棠", ""), ("嗯小汤点分享", "点分享"), ("往下滚小堂往上滚", "往上滚"),
+    ] { #expect(Transcript.after("小糖", in: text) == want, "\(text)") }
+    for text in ["往下滚", "小", "", "小心", "糖果", "Tang"] {
+        #expect(Transcript.after("小糖", in: text) == nil, "\(text)")
     }
 }
 @MainActor @Test func answersCountByTheirSound() async {
@@ -88,5 +107,6 @@ import Testing
         for await t in group { if let t { out.append(t) } }
         return out
     }
-    #expect(taken.isEmpty, "\(taken.joined(separator: "\n"))")
+    // 点一首歌 is one sound away from 下一首歌. It only leads to a question.
+    #expect(taken == ["点一首歌: 是下一首吗？"], "\(taken.joined(separator: "\n"))")
 }

@@ -10,6 +10,7 @@ import SwiftUI
 struct Control: View {
     @ObservedObject var s: Session
     @FocusState private var typing: Bool
+    @State private var translation = Translator.State.ready
     private var flow: Flow { s.flow }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -47,6 +48,7 @@ struct Control: View {
     private static let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
     @ViewBuilder private var request: some View {
         TextField("例如：点右边的收藏", text: $s.typed).textFieldStyle(.plain).focused($typing).onSubmit { s.submit() }
+            .task(id: s.wantsText) { if s.wantsText > 0 { typing = true } }
             .padding(10)
             .background(.background, in: RoundedRectangle(cornerRadius: 9))
         if let t = flow.ticket, flow.phase == .preview {
@@ -70,7 +72,7 @@ struct Control: View {
                         Button {
                             flow.choose(i)
                         } label: {
-                            Text("\(i + 1)  " + ((p.to ?? p.target)?.label ?? "")).lineLimit(1).frame(
+                            Text("\(i + 1)  " + ((p.to ?? p.target)?.called ?? "")).lineLimit(1).frame(
                                 maxWidth: .infinity, alignment: .leading)
                         }
                     }
@@ -89,7 +91,9 @@ struct Control: View {
             Toggle("听懂了就直接点，不用再确认", isOn: $s.direct)
             Text("滚动、切换应用、移动鼠标一直不用确认。删除、发送、付款这类一直要用手确认。").font(.caption).foregroundStyle(.secondary)
             Toggle("控件没有名字时，识别屏幕上的字", isOn: $s.readsScreen)
-            LanguagePack()
+            if translation == .missing {
+                LanguagePack { translation = await Translator.state() }
+            }
             Divider()
             HStack {
                 Text("权限").foregroundStyle(.secondary)
@@ -98,7 +102,7 @@ struct Control: View {
                 Button("输入监听") { CGRequestListenEventAccess() }
             }.font(.caption)
             Button("退出 SugarDive") { NSApp.terminate(nil) }.font(.caption)
-        }
+        }.task { translation = await Translator.state() }
     }
 }
 
@@ -114,18 +118,13 @@ private struct Handle: NSViewRepresentable {
 
 /// The offline English to Chinese translation is part of macOS but has to be downloaded once.
 private struct LanguagePack: View {
-    @State private var state = Translator.State.ready
+    let done: () async -> Void
     @State private var asking = false
     var body: some View {
-        Group {
-            if state == .missing {
-                HStack {
-                    Text("下载系统的英译中，就能用中文点网页上的英文按钮").font(.caption).foregroundStyle(.secondary)
-                    Button("下载") { asking = true }.font(.caption)
-                }
-            }
-        }.task { state = await Translator.state() }.modifier(
-            Download(asking: $asking) { state = await Translator.state() })
+        HStack {
+            Text("下载系统的英译中，就能用中文点网页上的英文按钮").font(.caption).foregroundStyle(.secondary)
+            Button("下载") { asking = true }.font(.caption)
+        }.modifier(Download(asking: $asking, done: done))
     }
     private struct Download: ViewModifier {
         @Binding var asking: Bool
@@ -137,6 +136,7 @@ private struct LanguagePack: View {
                         source: .init(identifier: "en"), target: .init(identifier: "zh-Hans"))
                     content.translationTask(asking ? pair : nil) { session in
                         try? await session.prepareTranslation()
+                        asking = false
                         await done()
                     }
                 } else {

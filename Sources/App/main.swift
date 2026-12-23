@@ -13,7 +13,7 @@ final class Host: NSHostingView<Control> {
     let session = Session()
     /// Without a title bar, even an invisible one, which would take the clicks of the first row.
     let panel = Panel(contentRect: .zero, styleMask: [.nonactivatingPanel], backing: .buffered, defer: false)
-    private var item: NSStatusItem!, monitors = [Any](), global: Any?, timer: Timer?
+    private var item: NSStatusItem!, monitors = [Any](), global: Any?, timer: Timer?, asked = 0.0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -23,6 +23,7 @@ final class Host: NSHostingView<Control> {
         menu.addItem(withTitle: "打开 SugarDive", action: #selector(show), keyEquivalent: "").target = self
         menu.addItem(withTitle: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
+        NSApp.mainMenu = editing()
         panel.title = "SugarDive"
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -30,7 +31,8 @@ final class Host: NSHostingView<Control> {
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // It stays where it is while the other windows make room, as when the desktop is shown.
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         let host = Host(rootView: Control(s: session))
         host.sizingOptions = [.preferredContentSize, .minSize, .maxSize]
         panel.contentView = host
@@ -49,6 +51,21 @@ final class Host: NSHostingView<Control> {
         }
         if let app = NSWorkspace.shared.frontmostApplication { session.arrived(app) }
         Task { await session.hands.prepare() }
+    }
+    /// Never seen, but without it ⌘V and its relatives do nothing in the text field.
+    private func editing() -> NSMenu {
+        let edit = NSMenu(title: "编辑")
+        for (title, action, key) in [
+            ("撤销", "undo:", "z"), ("重做", "redo:", "Z"), ("剪切", "cut:", "x"), ("拷贝", "copy:", "c"),
+            ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a"),
+        ] { edit.addItem(withTitle: title, action: Selector(action), keyEquivalent: key) }
+        let bar = NSMenu()
+        for submenu in [NSMenu(), edit] {
+            let holder = NSMenuItem()
+            holder.submenu = submenu
+            bar.addItem(holder)
+        }
+        return bar
     }
     func applicationWillTerminate(_ notification: Notification) {
         let done = DispatchSemaphore(value: 0)
@@ -93,6 +110,9 @@ final class Host: NSHostingView<Control> {
                 } else if e.keyCode == 53 {
                     self?.session.flow.cancel()
                     return nil
+                } else if Delegate.calls(e) {
+                    self?.show()
+                    return nil
                 }
                 return e
             } as Any)
@@ -102,7 +122,10 @@ final class Host: NSHostingView<Control> {
     private func tick() {
         timer?.invalidate()
         session.tick()
-        listenForHands()
+        if now() - asked > 1 {
+            asked = now()
+            listenForHands()
+        }
         timer = Timer.scheduledTimer(withTimeInterval: session.busy ? 0.04 : 0.5, repeats: false) {
             [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -134,16 +157,23 @@ final class Host: NSHostingView<Control> {
             guard let self, e.cgEvent?.getIntegerValueField(.eventSourceUserData) != synthetic else { return }
             if e.type == .flagsChanged {
                 modifiers(e)
-            } else if e.type == .keyDown, e.keyCode == 1,
-                e.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.option, .shift]
-            {
+            } else if Delegate.calls(e) {
                 show()
             } else {
                 session.flow.touched()
             }
         }
     }
-    @objc func show() { panel.makeKeyAndOrderFront(nil) }
+    /// ⌥⇧S brings the panel up, ready to type.
+    private static func calls(_ e: NSEvent) -> Bool {
+        e.type == .keyDown && e.keyCode == 1
+            && e.modifierFlags.intersection([.option, .shift, .command, .control]) == [.option, .shift]
+    }
+    @objc func show() {
+        session.settings = false
+        panel.makeKeyAndOrderFront(nil)
+        session.wantsText += 1
+    }
 }
 
 MainActor.assumeIsolated {

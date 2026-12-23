@@ -106,7 +106,7 @@ public enum Words {
         (.menu, ["菜单", "下拉菜单", "下拉框", "菜单项", "menu", "menu item"]),
         (.image, ["图标", "图片", "图", "图像", "icon", "image", "picture"]),
         (.row, ["条目", "列表项", "这一行", "那一行", "那行", "行", "文件夹", "文件", "row", "item", "folder", "file"]),
-        (.slider, ["滑块", "slider"]), (.app, ["应用", "应用程序", "软件", "程序", "app", "application"]),
+        (.slider, ["滑块", "slider"]), (.app, ["应用", "应用程序", "软件", "程序", "浏览器", "app", "application"]),
         (.text, ["文字", "文本", "字", "text"]), (.other, ["选项", "地方", "位置", "东西", "option"]),
     ]
     static let sides: [(String, [Side])] = {
@@ -189,7 +189,7 @@ public enum Words {
     ]
     public static let spoken: [String] =
         openers + pointers.prefix(7) + ["输入", "搜索", "移到", "拖到", "确定", "取消", "停止"]
-        + ["下翻半页", "上翻半页", "往下滚", "往上滚", "回到顶部", "滚到最下面", "全选", "复制", "粘贴", "撤销", "按回车", "显示编号", "网格"]
+        + ["下翻半页", "上翻半页", "往下滚", "往上滚", "回到顶部", "滚到最下面", "全选", "复制", "粘贴", "撤销", "按回车", "显示编号", "网格", "切回去"]
 }
 
 /// Commands that macOS itself defines the same way for every app. The front app's own menu decides
@@ -225,13 +225,14 @@ public struct Command: Sendable, Equatable {
         Command("新建|新建文件|新建文档|新建文稿|新建项目|创建新项目|new", "n", .command),
         Command("新建窗口|新窗口|开新窗口|打开新窗口|开个新窗口|new window", "n", .command),
         Command(
-            "新建标签页|新标签页|新建标签|新标签|开新标签页|打开新标签页|开个新标签页|开个新标签|新建一个标签页|打开一个新标签页|new tab", "t", .command),
+            "新建标签页|新标签页|新建标签|新标签|开新标签页|打开新标签页|开个新标签页|开个新标签|开标签页|打开标签页|新建一个标签页|打开一个新标签页|new tab", "t", .command
+        ),
         Command(
             "恢复标签页|重新打开标签页|恢复刚关闭的标签页|重新打开关闭的标签页|reopen closed tab", "t", [.command, .shift], fixed: false),
-        Command("关闭标签页|关闭标签|关掉标签页|关闭选项卡|close tab|close", "w", .command),
+        Command("关闭标签页|关闭标签|关掉标签页|关闭网页|关掉网页|关闭页面|关掉页面|关闭选项卡|close tab|close", "w", .command),
         Command("关闭窗口|关掉窗口|关窗口|close window", "w", [.command, .shift], fixed: false, part: .close),
         Command("打开文件|打开文档|打开文稿|open file|open", "o", .command),
-        Command("下一个标签页|下一个标签|后一个标签页|next tab", "tab", .control, system: true),
+        Command("下一个标签页|下一个标签|后一个标签页|切换标签页|切换标签|next tab", "tab", .control, system: true),
         Command("上一个标签页|上一个标签|前一个标签页|previous tab", "tab", [.control, .shift], system: true),
         Command("最小化|最小化窗口|窗口最小化|minimize|minimize window", "m", .command, part: .minimize),
         Command(
@@ -272,7 +273,16 @@ public struct Command: Sendable, Equatable {
         Command(
             "调低音量|音量调低|调小音量|音量调小|声音调小|声音调低|减小音量|音量减|声音小一点|音量小一点|小声一点|小声点|声音小点|volume down", "volumedown", [],
             system: true),
-        Command("静音|取消静音|关闭声音|打开声音|静音模式|打开静音模式|关闭静音模式|启用静音模式|mute|unmute", "mute", [], system: true),
+        Command("静音|关闭声音|关掉声音|关声音|声音关掉|声音关闭|静音模式|打开静音模式|启用静音模式|mute", "mute", [], system: true),
+        Command("取消静音|打开声音|声音打开|恢复声音|关闭静音模式|关闭静音|unmute", "unmute", [], system: true),
+        Command("播放|播放音乐|继续播放|开始播放|放歌|play|play music", "play", [], system: true),
+        Command("暂停|暂停播放|暂停音乐|停止播放|pause|pause music", "pause", [], system: true),
+        Command("下一首|下一曲|下一首歌|下一首歌曲|切歌|换一首|换首歌|next song|next track", "next", [], system: true),
+        Command("上一首|上一曲|上一首歌|上一首歌曲|previous song|previous track", "previous", [], system: true),
+        Command(
+            "调高亮度|亮度调高|调亮屏幕|屏幕调亮|屏幕亮一点|亮一点|增加亮度|亮度加|brightness up", "brighter", [], system: true),
+        Command(
+            "调低亮度|亮度调低|调暗屏幕|屏幕调暗|屏幕暗一点|暗一点|降低亮度|亮度减|brightness down", "darker", [], system: true),
         Command("显示桌面|回到桌面|隐藏桌面|看桌面|show desktop", "f11", [], system: true),
         Command("显示应用窗口|显示应用程序窗口|显示app窗口|show app windows", "down", .control, system: true),
     ]

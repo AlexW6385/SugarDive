@@ -35,7 +35,7 @@ Commands such as 保存 or 全屏 go to the button or menu item of the front app
 
 ## Mishearing
 
-Recognition is less sure than the screen. Names on screen are given to the recognizer in advance. Of the versions it returns, the first one that makes sense here is taken. If none does, the sounds are compared with every command and every name that could be meant right now. An exact match in sound counts, a close one is asked about.
+Recognition is less sure than the screen. Names on screen and of apps are given to the recognizer in advance. Of the versions it returns, the first one that makes sense here is taken. If none does, the sounds are compared with every command and every name that could be meant right now. An exact match in sound counts, a close one is asked about.
 
 ## Safety
 
@@ -43,12 +43,13 @@ Recognition is less sure than the screen. Names on screen are given to the recog
 - Right before acting, the target is looked up again. It must be the same control in the same place, enabled and not covered. If it moved, it is found again and the question is repeated.
 - How a plan may be confirmed depends on what a mistake costs: nothing needed, a word, or a hand on the Mac. The words that mark the last group, such as delete, send and pay, are a short list in the code. A missing one only means that a voice can confirm that step.
 - An action is never repeated on its own. When the window does not react, SugarDive says so, and the remaining steps are dropped.
+- Nothing that hangs makes it deaf. No step waits for an answer of the system, and one that takes ten seconds is given up. Whatever keeps it from hearing is said on the panel.
 
 ## Speed
 
 - The window is read when an app comes to the front and when somebody starts to speak, not when the phrase is over.
 - A pause of 160 ms closes the recognition request, because a closed one answers much sooner. If the person goes on, the next part is added to the same phrase.
-- A complete phrase ends after 0.2 s of silence, an unfinished one after 0.8 s, and text to type after 0.9 s.
+- A complete phrase ends after 0.2 s of silence, an unfinished one after 0.8 s, and text to type after 0.9 s. A verb alone is never complete, because 打开 is most likely the beginning of 打开 Chrome.
 - A phrase that is certain and harmless runs without a question.
 
 Chromium, Firefox and Electron describe their pages only when asked. SugarDive asks when a window turns out to be empty, and takes that back when it quits.

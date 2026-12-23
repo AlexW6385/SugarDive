@@ -5,7 +5,11 @@ import Foundation
 #endif
 
 /// What the window did after an action.
-public enum Echo: Sendable { case changed, responded, silent }
+public enum Echo: Equatable, Sendable {
+    case changed, responded, silent
+    /// It is the person's turn. Says why.
+    case waiting(String)
+}
 
 /// Everything the flow needs from the Mac. Tests use a scripted one.
 @MainActor public protocol Desk: AnyObject {
@@ -79,7 +83,7 @@ public enum Echo: Sendable { case changed, responded, silent }
         if settled { tick(t) }
     }
     /// What is on screen, for the speech recognizer. Knowing the names makes them much easier to hear.
-    public private(set) var labels = [String]()
+    public private(set) var labels = [String](), apps = [String]()
     /// Reads the window ahead of time, so nothing has to wait for it when the phrase ends.
     public func warm() {
         guard looking == nil else { return }
@@ -89,6 +93,12 @@ public enum Echo: Sendable { case changed, responded, silent }
             if let world {
                 let names = world.snapshot.elements.map(\.label).filter { (2...16).contains($0.count) }
                 labels = Array(Set(names).sorted().prefix(70))
+                // People say Chrome, not Google Chrome.
+                let list = world.apps.elements
+                apps = (list.filter { $0.state == "running" } + list.filter { $0.state != "running" }).flatMap
+                {
+                    $0.names.prefix(2).map { $0.split(separator: " ").last.map(String.init) ?? $0 }
+                }
             }
             if !heard.isEmpty {
                 predict()
@@ -108,10 +118,11 @@ public enum Echo: Sendable { case changed, responded, silent }
         switch answer(text, world, guesses: false).0 {
         case .act(let p):
             if p.sure { draft = p }
-            // 点收藏 may still become 点收藏夹.
-            let k = key(p.target?.label ?? "")
+            // 打开 is a command, but most likely the beginning of 打开 Chrome. In the same way 点收藏 may
+            // still become 点收藏夹.
+            let k = key(p.target?.place == .window ? p.target!.label : text)
             complete =
-                p.sure
+                p.sure && !Reader.bare(text)
                 && (k.isEmpty
                     || !world.snapshot.elements.contains { key($0.label).hasPrefix(k) && key($0.label) != k })
         case .choose: complete = true
@@ -124,13 +135,31 @@ public enum Echo: Sendable { case changed, responded, silent }
             let quiet = t - lastVoice
             let steady = t - lastText
             let typing = !Reader.typing(heard).isEmpty || !Reader.search(heard).isEmpty
-            // Seconds of silence, seconds without a new word, and the limit in a noisy room.
-            let (q, s, limit) = typing ? (0.9, 0.3, 1.6) : complete ? (0.2, 0.1, 0.5) : (0.8, 0.3, 1.2)
+            // Seconds of silence, seconds without a new word, and the limit in a noisy room. While somebody
+            // speaks the transcript can stand still for more than half a second.
+            let (q, s, limit) = typing ? (0.9, 0.3, 1.8) : complete ? (0.2, 0.1, 1.0) : (0.8, 0.3, 1.5)
             if (quiet >= q && (settled || steady >= s)) || steady >= limit { finish() }
         }
-        if gate.phase == .preview || gate.phase == .asking, heard.isEmpty, t - since > 20 {
-            cancel("等太久了，请再说一次")
+        switch gate.phase {
+        case .preview, .asking: if heard.isEmpty, t - since > 20 { cancel("等太久了，请再说一次") }
+        // Whatever hangs in the system or in an app must not make this one deaf.
+        case .planning, .executing: if t - since > 10 { giveUp() }
+        // An app that is slow to start does not hold up the next phrase for long.
+        case .verifying: if t - acted > Flow.patience, let next = queued { goOn(next) }
+        case .idle: break
         }
+    }
+    private static let patience = 3.0
+    private static let blind = "现在读不到这个窗口，请检查辅助功能权限"
+    private func giveUp() {
+        let next = queued
+        cancel("等了太久没有反应，请再说一次")
+        if let next { submit(next) }
+    }
+    private func goOn(_ next: String) {
+        queued = nil
+        reset(.idle)
+        submit(next)
     }
     /// The phrase is over, by silence, by the recognizer or by letting go of the key.
     public func finish(_ final: [String]? = nil) {
@@ -210,8 +239,25 @@ public enum Echo: Sendable { case changed, responded, silent }
             return
         default: break
         }
-        if gate.phase == .executing {
-            // Never interrupt an action halfway with the next one.
+        if gate.phase == .preview || gate.phase == .executing, let more = Reply.next(text) {
+            rest = rest.map { "\($0)，然后\(more)" } ?? more
+            since = now()
+            if let t = ticket, gate.phase == .preview { ask(t.plan) }
+            return
+        }
+        // Somebody talks while a question is open. It stays open, unless the words ask for something else.
+        if spoken, gate.phase == .preview || gate.phase == .asking, let world,
+            case .unknown(let miss) = answer(text, world).0, !miss.verb,
+            sounding(versions.isEmpty ? [text] : versions, world) == nil
+        {
+            since = now()
+            changed()
+            return
+        }
+        let opening = gate.phase == .verifying && last?.action.op == .open && now() - acted < Flow.patience
+        if gate.phase == .executing || opening {
+            // Never interrupt an action halfway with the next one, which may also be meant for the app
+            // that is just coming up.
             queued = text
             return
         }
@@ -246,6 +292,17 @@ public enum Echo: Sendable { case changed, responded, silent }
                 try check(epoch)
                 var phrase = text
                 var (outcome, ask) = answer(text, w)
+                if w.snapshot.secret {
+                    guard case .act(let p) = outcome, p.target?.place == .app else {
+                        cancel("有密码框在等输入，现在只能打开和切换应用")
+                        return
+                    }
+                }
+                if guessing(outcome), let (head, tail) = joint(text, w) {
+                    rest = rest.map { "\(tail)，然后\($0)" } ?? tail
+                    phrase = head
+                    (outcome, ask) = answer(head, w)
+                }
                 // Other people talk too. Only words that sound like a request are worth more effort.
                 if spoken, case .unknown(let miss) = outcome, !miss.request, sounding(versions, w) == nil {
                     cancel("没听懂「\(text.prefix(20))」")
@@ -282,18 +339,36 @@ public enum Echo: Sendable { case changed, responded, silent }
                 }
                 present(outcome, w)
             } catch let p as Problem {
-                if epoch == gate.epoch { cancel(p == .denied ? "现在读不到这个窗口，请检查辅助功能权限" : "窗口刚刚变了，请再说一次") }
+                if epoch == gate.epoch { cancel(p == .denied ? Flow.blind : "窗口刚刚变了，请再说一次") }
             } catch {}
+        }
+    }
+    /// The first step and the others, when the phrase as a whole means nothing and nothing separates them.
+    private func joint(_ text: String, _ w: World) -> (String, String)? {
+        Reply.joints(text).first { step in
+            if case .act(let p) = answer(step.first, w, guesses: false).0 {
+                return p.sure
+            } else {
+                return false
+            }
         }
     }
     /// What was probably said, going by the sound. Always a question.
     private func sounding(_ versions: [String], _ w: World) -> (String, Outcome, Ask?)? {
-        guard let phrase = Finder(w, last: last?.target).sounding(versions, follow: asked != nil) else {
-            return nil
+        var phrases = [Finder(w, last: last?.target).sounding(versions, follow: asked != nil)].compactMap {
+            $0
         }
-        let (o, a) = answer(phrase, w)
-        if case .act(let p) = o, refused.contains(p.words) { return nil }
-        return o.missed ? nil : (phrase, o.doubted, a)
+        // 打开come was the second guess of the recognizer, and it is closer to Chrome than the first.
+        phrases += versions.dropFirst().prefix(5).filter { v in Words.openers.contains(where: v.hasPrefix) }
+        for phrase in phrases {
+            let (o, a) = answer(phrase, w)
+            if case .act(let p) = o, refused.contains(p.words) { continue }
+            switch o {
+            case .act, .choose: return (phrase, o.doubted, a)
+            default: continue
+            }
+        }
+        return nil
     }
     private func guessing(_ o: Outcome) -> Bool {
         if case .blocked = o { return false } else { return retry(o) }
@@ -347,9 +422,13 @@ public enum Echo: Sendable { case changed, responded, silent }
             }
             gate.revoke(.asking)
             lock.update(gate.epoch)
-            say("有 \(list.count) 个，说编号或位置，例如「第二个」「左边的」")
+            let onScreen = list.contains { $0.target?.place == .window }
+            say("有 \(list.count) 个，说编号\(onScreen ? "或位置" : "")，例如「第二个」\(onScreen ? "「左边的」" : "")")
         case .blocked(let why): cancel(why)
-        case .unknown(let miss): cancel("没找到「\(miss.name)」。说「显示编号」可以按编号选")
+        case .unknown(let miss):
+            cancel(
+                Reply.of(miss.phrase) == .confirm
+                    ? "现在没有要确认的" : "没找到「\(miss.name)」。说「显示编号」可以按编号选")
         }
     }
     private func run(_ p: Plan, _ w: World, chosen: Bool = false) {
@@ -363,13 +442,14 @@ public enum Echo: Sendable { case changed, responded, silent }
             ticket = t
             choices = []
             let free = p.risk == .none ? p.sure : p.risk == .normal && ((direct && p.sure) || chosen)
-            if free {
-                execute(t)
-            } else {
-                let question = p.sure ? p.words : "是\(p.words)吗？"
-                say(p.risk == .grave ? "\(question)\(p.sure ? "。" : "")这一步不好撤回，请用鼠标或回车确认" : question)
-            }
+            if free { execute(t) } else { ask(p) }
         } catch { cancel("这个做不了") }
+    }
+    private func ask(_ p: Plan) {
+        var question = p.sure ? p.words : "是\(p.words)吗？"
+        if p.risk == .grave { question += "\(p.sure ? "。" : "")这一步不好撤回，请用鼠标或回车确认" }
+        if let rest { question += "，然后\(rest)" }
+        say(question)
     }
 
     // MARK: Confirmation and action
@@ -400,6 +480,7 @@ public enum Echo: Sendable { case changed, responded, silent }
         // Saying 确定 twice must not run it twice, nor call the first one a failure.
         guard running != t.nonce else { return }
         running = t.nonce
+        since = now()
         let plan = t.plan
         message = plan.words
         changed()
@@ -416,20 +497,29 @@ public enum Echo: Sendable { case changed, responded, silent }
                 refused = []
                 last = plan
                 world = nil
-                changed()
-                if let next = queued {
-                    queued = nil
-                    submit(next)
+                let opening = plan.action.op == .open
+                say(opening ? "正在\(plan.words)…" : plan.words)
+                if let next = queued, !opening {
+                    goOn(next)
                     return
                 }
                 let echo = await desk.settle(t)
                 try check(t.epoch)
                 gate.revoke(.idle)
                 lock.update(gate.epoch)
+                if let next = queued {
+                    goOn(next)
+                    return
+                }
                 if rest == nil { warm() }
+                if case .waiting(let why) = echo {
+                    rest = nil
+                    say(why)
+                    return
+                }
                 if echo == .silent, !quiet(plan) {
                     rest = nil
-                    say("\(plan.words)，但没看到窗口有反应")
+                    say(opening ? "\(plan.words)，但它一直没出现" : "\(plan.words)，但没看到窗口有反应")
                     return
                 }
                 if let more = rest, stepNumber < 8 {
@@ -458,7 +548,7 @@ public enum Echo: Sendable { case changed, responded, silent }
     }
     /// Actions that often change nothing visible in the window itself.
     private func quiet(_ p: Plan) -> Bool {
-        [.hover, .open, .hide, .quit, .key, .scroll, .focus].contains(p.action.op)
+        [.hover, .hide, .quit, .key, .scroll, .focus].contains(p.action.op)
     }
     private func check(_ epoch: Int) throws {
         guard epoch == gate.epoch, !Task.isCancelled else { throw CancellationError() }
@@ -470,7 +560,9 @@ public enum Echo: Sendable { case changed, responded, silent }
         reset(.planning)
         let epoch = gate.epoch
         job = Task {
-            guard let w = try? await desk.look(fresh: true, wide: false), epoch == gate.epoch else { return }
+            let seen = try? await desk.look(fresh: true, wide: false)
+            guard epoch == gate.epoch else { return }
+            guard let w = seen else { return cancel(Flow.blind) }
             world = w
             let finder = Finder(w)
             let list = w.snapshot.elements.filter { $0.active && $0.enabled && !$0.secure && $0.path.isEmpty }
@@ -482,7 +574,9 @@ public enum Echo: Sendable { case changed, responded, silent }
         reset(.planning)
         let epoch = gate.epoch
         job = Task {
-            guard let w = try? await desk.look(fresh: false, wide: false), epoch == gate.epoch else { return }
+            let seen = try? await desk.look(fresh: false, wide: false)
+            guard epoch == gate.epoch else { return }
+            guard let w = seen else { return cancel(Flow.blind) }
             world = w
             let r = area ?? w.snapshot.bounds
             choices = (0..<9).map { i in
@@ -521,6 +615,7 @@ public enum Echo: Sendable { case changed, responded, silent }
         if gate.phase == .preview || gate.phase == .asking { cancel("窗口换了，请再说一次") }
     }
     private func reset(_ phase: Phase) {
+        since = now()
         gate.revoke(phase)
         lock.update(gate.epoch)
         job?.cancel()

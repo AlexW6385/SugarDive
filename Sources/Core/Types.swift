@@ -99,6 +99,8 @@ public struct Snapshot: Sendable {
     public var id: Int, pid: Int32, window: Int, focus: Int?, elements: [Element]
     /// The read stopped early, so a missing or a counted element proves nothing.
     public var partial: Bool
+    /// Not read at all, because somebody is typing a password.
+    public var secret = false
     public var bounds: CGRect, time: Double
     public init(
         _ id: Int, _ elements: [Element], pid: Int32 = 1, window: Int = 1, focus: Int? = nil,
@@ -133,7 +135,9 @@ public struct Chord: Hashable, Sendable {
         "return": "↩", "tab": "⇥", "space": "␣", "delete": "⌫", "forwarddelete": "⌦", "escape": "⎋",
         "left": "←", "right": "→",
         "up": "↑", "down": "↓", "pageup": "⇞", "pagedown": "⇟", "home": "↖", "end": "↘",
-        "volumeup": "音量+", "volumedown": "音量-", "mute": "静音",
+        "volumeup": "音量+", "volumedown": "音量-", "mute": "静音", "unmute": "取消静音", "play": "播放", "pause": "暂停",
+        "next": "下一首",
+        "previous": "上一首", "brighter": "亮度+", "darker": "亮度-",
     ]
     public var symbol: String {
         (mods.contains(.control) ? "⌃" : "") + (mods.contains(.option) ? "⌥" : "")

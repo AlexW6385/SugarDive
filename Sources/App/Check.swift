@@ -53,8 +53,29 @@ import Speech
             let got = await s.mic.probe(2)
             print("microphone \(got)")
             ok = got.hasPrefix("opened 1 times")
+            if Microphone.allowed {
+                // What it costs to listen all day while nobody speaks.
+                s.listen()
+                await pause(2)
+                let before = clock()
+                await pause(6)
+                let used = Double(clock() - before) / Double(CLOCKS_PER_SEC) / 6
+                print(
+                    "listening in silence uses \(String(format: "%.1f", used * 100))% of one core, memoryMB=\(memory())"
+                )
+                s.sleep()
+                ok = ok && used < 0.1
+            }
         case "check-voice": ok = await Trial(s).voice(argument)
+        case "check-soak":
+            // The same conversation again and again. Nothing may slow down or pile up.
+            for round in 1...10 where ok {
+                ok = await Trial(s).voice(argument)
+                print("round \(round) memoryMB=\(memory())")
+            }
+        case "check-listen": ok = await Trial(s).listen()
         case "check-text": ok = await Trial(s).text()
+        case "check-apps": ok = await Trial(s).apps()
         case "check-page": print(page)
         case "check-read": ok = await Trial(s).read(argument)
         case "check-speech": ok = await speech(argument)
@@ -69,73 +90,101 @@ import Speech
 
     /// Uses the panel with the mouse, as a hand would, while another app is in front. Saves a picture of it.
     static func panel(_ s: Session, _ picture: String) async -> Bool {
-        guard let panel = NSApp.windows.first(where: { $0 is Panel }) else { return false }
+        guard let hand = Hand() else { return false }
+        let panel = hand.panel
         panel.orderFrontRegardless()
-        try? await Task.sleep(nanoseconds: 700_000_000)
-        /// From the top left corner of the panel, or from its right edge when x is negative.
-        func mouse(_ kind: CGEventType, _ x: Double, _ y: Double) async {
-            let f = panel.frame
-            let top = CGDisplayBounds(CGMainDisplayID()).height - f.maxY
-            CGEvent(
-                mouseEventSource: nil, mouseType: kind,
-                mouseCursorPosition: CGPoint(x: (x < 0 ? f.maxX : f.minX) + x, y: top + y), mouseButton: .left
-            )?
-            .post(tap: .cghidEventTap)
-            try? await Task.sleep(nanoseconds: 50_000_000)
-        }
-        func click(_ x: Double, _ y: Double) async {
-            for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] { await mouse(kind, x, y) }
-            try? await Task.sleep(nanoseconds: 400_000_000)
-        }
+        await pause(0.7)
         var good = true
         func expect(_ what: String, _ ok: Bool) {
             print("\(ok ? "ok  " : "FAIL") panel \(what) [\(s.flow.message)] size=\(panel.frame.size)")
             good = good && ok
         }
-        await click(-28, 31)
-        expect("settings open", s.settings)
-        await click(-28, 31)
-        expect("settings close", !s.settings)
-        await click(120, 78)
-        expect("text field", panel.isKeyWindow && panel.firstResponder is NSText)
-        await click(31, 31)
-        // A test machine has no speech recognition, but then the panel says so.
-        expect("microphone on", s.listening || s.flow.message.contains("权限"))
-        if let task = try? Process.run(
-            URL(fileURLWithPath: "/usr/sbin/screencapture"),
-            arguments: ["-x", "-l", "\(panel.windowNumber)", picture])
-        {
-            task.waitUntilExit()
+        func photo(_ name: String) {
+            let file = URL(fileURLWithPath: picture).deletingLastPathComponent().appendingPathComponent(name)
+            try? Process.run(
+                URL(fileURLWithPath: "/usr/sbin/screencapture"),
+                arguments: ["-x", "-l", "\(panel.windowNumber)", file.path]
+            ).waitUntilExit()
         }
+        await hand.click(-28, 31)
+        expect("settings open", s.settings)
+        if await Translator.state() == .missing {
+            await pause(0.5)
+            expect("offers the translation", panel.frame.height > 270)
+        }
+        photo("settings.png")
+        await hand.click(-28, 31)
+        expect("settings close", !s.settings)
+        await hand.click(120, 78)
+        expect("text field", panel.isKeyWindow && panel.firstResponder is NSText)
+        s.typed = "abc"
+        await pause(0.2)
+        hand.key(0, .maskCommand)
+        await pause(0.3)
+        expect("⌘A in it", (panel.firstResponder as? NSText)?.selectedRange.length == 3)
+        s.typed = ""
+        await hand.click(31, 31)
+        // Without permission the panel says so.
+        expect("microphone on", s.listening || s.flow.message.contains("权限"))
+        photo("panel.png")
         if s.listening {
-            await click(31, 31)
+            await hand.click(31, 31)
             expect("microphone off", !s.listening && s.flow.message.hasPrefix("没在听"))
         }
-        let start = panel.frame.origin
-        await mouse(.mouseMoved, 170, 7)
-        await mouse(.leftMouseDown, 170, 7)
-        let from = CGEvent(source: nil)?.location ?? .zero
-        for i in 1...6 {
-            CGEvent(
-                mouseEventSource: nil, mouseType: .leftMouseDragged,
-                mouseCursorPosition: CGPoint(x: from.x - Double(i) * 10, y: from.y + Double(i) * 10),
-                mouseButton: .left)?.post(tap: .cghidEventTap)
-            try? await Task.sleep(nanoseconds: 30_000_000)
+        if CGPreflightListenEventAccess(), Microphone.allowed {
+            // Holding the key is only fast if the microphone is there before the first word.
+            let old = s.mode
+            s.mode = .hold
+            let start = now()
+            hand.hold(61, true, .maskAlternate)
+            for _ in 0..<400 where !s.mic.arriving { await pause(0.005) }
+            let ms = Int((now() - start) * 1000)
+            expect("right Option, sound after \(ms) ms", s.mic.arriving)
+            hand.hold(61, false)
+            await pause(0.8)
+            expect("let go", !s.listening && s.flow.message.hasPrefix("没听到"))
+            s.mode = old
         }
-        CGEvent(
-            mouseEventSource: nil, mouseType: .leftMouseUp,
-            mouseCursorPosition: CGPoint(x: from.x - 60, y: from.y + 60), mouseButton: .left)?.post(
-                tap: .cghidEventTap)
-        try? await Task.sleep(nanoseconds: 300_000_000)
+        let start = panel.frame.origin
+        await hand.drag(170, 7, by: CGSize(width: -60, height: 60))
         expect("moves", abs(panel.frame.origin.x - start.x + 60) < 12)
+        if await Translator.state() == .missing {
+            // The system asks before it downloads anything. Its question goes away when this check quits.
+            await hand.click(-28, 31)
+            await pause(0.6)
+            let old = Set(windows().keys)
+            await hand.click(275, 194)
+            var new = [String]()
+            for _ in 0..<50 where new.isEmpty && panel.attachedSheet == nil {
+                await pause(0.1)
+                new = windows().filter { !old.contains($0.key) }.map(\.value)
+            }
+            expect(
+                "download asks first, sheet \(panel.attachedSheet != nil) \(new)",
+                panel.attachedSheet != nil || !new.isEmpty)
+        }
         return good
+    }
+    /// Every window on the screen and the app it belongs to.
+    private static func windows() -> [Int: String] {
+        let list =
+            CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return Dictionary(
+            list.compactMap { w in
+                (w[kCGWindowNumber as String] as? Int).map {
+                    ($0, w[kCGWindowOwnerName as String] as? String ?? "?")
+                }
+            }, uniquingKeysWith: { a, _ in a })
+    }
+    static func pause(_ seconds: Double) async {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
     }
     /// Chinese names for the buttons of English web pages.
     static func language() async {
         print("translation", await Translator.state())
         let names = [
             "Add to Cart", "Sign in", "Returns & Orders", "See all reviews", "Compare", "New Terminal",
-            "Subscribe", "Checkout",
+            "Subscribe", "Checkout", "Google Chrome", "Firefox",
         ]
         let items = names.enumerated().map { i, n in
             Element(i + 1, "AXButton", [n], CGRect(x: 0, y: i * 40, width: 90, height: 30))
@@ -187,7 +236,7 @@ import Speech
                 url: URL(fileURLWithPath: folder).appendingPathComponent(f))
             request.requiresOnDeviceRecognition = true
             request.shouldReportPartialResults = false
-            request.contextualStrings = Array(Transcript.expected(names).prefix(100))
+            request.contextualStrings = Transcript.expected(names)
             let start = now()
             let box = Box()
             let task = r.recognitionTask(with: request) { result, error in
@@ -227,6 +276,50 @@ private final class Box: @unchecked Sendable {
     private var stored: [String]?
     var value: [String]? { lock.withLock { stored } }
     func set(_ v: [String]) { lock.withLock { stored = v } }
+}
+
+/// The mouse and the keyboard, as a person uses them on the panel. Places count from its top left corner, or
+/// from its right edge when x is negative.
+@MainActor private struct Hand {
+    let panel: NSWindow
+    init?() {
+        guard let p = NSApp.windows.first(where: { $0 is Panel }) else { return nil }
+        panel = p
+    }
+    private func place(_ x: Double, _ y: Double) -> CGPoint {
+        let f = panel.frame
+        let top = CGDisplayBounds(CGMainDisplayID()).height - f.maxY
+        return CGPoint(x: (x < 0 ? f.maxX : f.minX) + x, y: top + y)
+    }
+    private func post(_ kind: CGEventType, _ p: CGPoint) async {
+        CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: p, mouseButton: .left)?
+            .post(tap: .cghidEventTap)
+        await Check.pause(0.05)
+    }
+    func click(_ x: Double, _ y: Double) async {
+        let p = place(x, y)
+        for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] { await post(kind, p) }
+        await Check.pause(0.4)
+    }
+    func drag(_ x: Double, _ y: Double, by d: CGSize) async {
+        let p = place(x, y)
+        await post(.mouseMoved, p)
+        await post(.leftMouseDown, p)
+        for i in 1...6 {
+            let f = Double(i) / 6
+            await post(.leftMouseDragged, CGPoint(x: p.x + d.width * f, y: p.y + d.height * f))
+        }
+        await post(.leftMouseUp, CGPoint(x: p.x + d.width, y: p.y + d.height))
+        await Check.pause(0.3)
+    }
+    func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
+        for down in [true, false] { hold(code, down, flags) }
+    }
+    func hold(_ code: CGKeyCode, _ down: Bool, _ flags: CGEventFlags = []) {
+        let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
+        e?.flags = flags
+        e?.post(tap: .cghidEventTap)
+    }
 }
 
 /// Says phrases to the flow and looks at what the app reports afterwards.
@@ -436,10 +529,20 @@ private final class Box: @unchecked Sendable {
             AXIsProcessTrusted(), let app = await open(url)
         else { return false }
         defer { app.terminate() }
+        // These sentences lead to other apps and back.
+        let away = folder.hasSuffix("apps")
+        if away { s.hands.only = nil }
+        func calculators() -> [NSRunningApplication] {
+            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.calculator")
+        }
+        let old = calculators()
+        defer { if away { for c in calculators() where !old.contains(c) { c.terminate() } } }
         var plans = [Int]()
         var acts = [Int]()
         for f in files {
-            guard await inFront(app.processIdentifier) else {
+            var there = away
+            if !there { there = await inFront(app.processIdentifier) }
+            guard there else {
                 print("voice stopped, another app came to the front")
                 return false
             }
@@ -450,6 +553,7 @@ private final class Box: @unchecked Sendable {
                 let end = try? await s.rehearse(URL(fileURLWithPath: folder).appendingPathComponent(f), gain)
             else { continue }
             await rest()
+            if away { await Check.pause(0.5) }
             let plan = flow.planned > planned ? Int((flow.planned - end) * 1000) : nil
             let act = flow.acted > acted ? Int((flow.acted - end) * 1000) : nil
             if let plan { plans.append(plan) }
@@ -462,6 +566,104 @@ private final class Box: @unchecked Sendable {
             "voice files=\(files.count) planned=\(plans.count) planMS median=\(median(plans)) acted=\(acts.count) actMS median=\(median(acts))"
         )
         return !plans.isEmpty
+    }
+    /// Speaks through the loudspeaker into the microphone, which a test machine has joined by a virtual cable.
+    /// Everything takes the way it takes for a person: the mouse on the button, the sound, the words, the plan
+    /// and the action. Ends with the other two ways to listen.
+    func listen() async -> Bool {
+        let url = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Lab.app")
+        guard ProcessInfo.processInfo.environment["CI"] != nil, let hand = Hand(), AXIsProcessTrusted(),
+            let app = await open(url)
+        else { return false }
+        defer { app.terminate() }
+        s.hands.only = nil
+        hand.panel.orderFrontRegardless()
+        var failed = 0
+        var times = [Int]()
+        func expect(_ what: String, _ ok: Bool, _ more: String = "") {
+            if !ok { failed += 1 }
+            print("\(ok ? "ok  " : "FAIL") listen \(what) → [\(flow.message)] \(more)")
+        }
+        func voice(_ text: String) async {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+            p.arguments = ["-v", "Tingting", text]
+            await withCheckedContinuation { c in
+                p.terminationHandler = { _ in c.resume() }
+                do { try p.run() } catch { c.resume() }
+            }
+        }
+        /// Speaks, and waits until the panel says what was expected.
+        func tell(_ text: String, _ want: String, _ then: String = "", soft: Bool = false) async {
+            let (planned, acted) = (flow.planned, flow.acted)
+            await voice((soft ? "[[volm 0.03]] " : "") + text)
+            var got = ""
+            for _ in 0..<150 {
+                got = then.isEmpty ? "" : status(app.processIdentifier).flatMap(line) ?? "nothing"
+                if flow.message.hasPrefix(want), got == then, flow.heard.isEmpty { break }
+                await Check.pause(0.05)
+            }
+            let last = max(flow.planned > planned ? flow.planned : 0, flow.acted > acted ? flow.acted : 0)
+            if last > 0 { times.append(Int((last - s.lastVoice) * 1000)) }
+            expect(
+                text, flow.message.hasPrefix(want) && got == then,
+                "\(got) heard=\(s.last) ms=\(times.last ?? 0)\(soft ? " soft" : "")")
+        }
+        await hand.click(31, 31)
+        expect("button", s.listening)
+        // The first time the Chinese language pack is downloaded.
+        for _ in 0..<240 where s.listening && !s.mic.running { await Check.pause(0.5) }
+        expect("microphone", s.mic.running)
+        await Check.pause(1)
+        for (text, want, then) in [
+            ("往下滚", "向下滚一页 ✓", ""), ("回到顶部", "滚到最上面 ✓", ""), ("点分享", "点击「分享」", ""),
+            ("确定", "点击「分享」 ✓", "pressed 分享 0"), ("点收藏", "有 2 个", ""), ("左边的", "点击「收藏」 ✓", "pressed 收藏 1"),
+            ("打开蓝牙", "点击「蓝牙」", ""), ("好的", "点击「蓝牙」 ✓", "蓝牙 on"), ("搜索天气", "输入「天气」到「搜索」并回车", ""),
+            ("确定", "输入「天气」到「搜索」并回车 ✓", "entered 搜索: 天气"), ("在备注里输入你好", "输入「你好」到「备注」", ""),
+            ("确定", "输入「你好」到「备注」 ✓", "typed 备注: 你好"), ("双击文件五", "双击「文件 5」", ""),
+            ("确定", "双击「文件 5」 ✓", "opened row 5"), ("点分享", "点击「分享」", ""), ("算了", "已取消", "opened row 5"),
+            ("点分享，然后点左边的收藏", "点击「分享」，然后点左边的收藏", ""), ("确定", "点击「收藏」", "pressed 分享 0"),
+            ("确定", "点击「收藏」 ✓", "pressed 收藏 1"),
+        ] { await tell(text, want, then) }
+        for (text, want) in [("往下翻半页", "向下滚半页 ✓"), ("点保存为模板", "点击「保存为模板」"), ("取消", "已取消")] {
+            await tell(text, want, soft: true)
+        }
+        for (text, want) in [
+            ("打开计算器", "打开「Calculator」 ✓"), ("切回去", "打开「Lab」 ✓"), ("打开 Chrome", "打开「Google Chrome」 ✓"),
+            ("切换到计算器", "打开「Calculator」 ✓"), ("关闭 Chrome", "退出「Google Chrome」"), ("确定", "退出「Google Chrome」 ✓"),
+        ] { await tell(text, want) }
+        app.activate()
+        await Check.pause(1)
+        // Holding the right Option key.
+        s.mode = .hold
+        s.sleep()
+        for (text, want) in [("往下滚", "向下滚一页 ✓"), ("点分享", "点击「分享」"), ("确定", "点击「分享」 ✓")] {
+            hand.hold(61, true, .maskAlternate)
+            await Check.pause(0.3)
+            await voice(text)
+            hand.hold(61, false)
+            for _ in 0..<60 where flow.message != want { await Check.pause(0.05) }
+            expect("holding the key: \(text)", flow.message == want && !s.listening, "heard=\(s.last)")
+        }
+        // Calling its name.
+        s.mode = .wake
+        await hand.click(31, 31)
+        await Check.pause(1)
+        await tell("往下滚", "")
+        expect("without the name", !flow.message.hasSuffix("✓"))
+        await tell("小糖，往下滚", "向下滚一页 ✓")
+        await tell("回到顶部", "滚到最上面 ✓")
+        s.mode = .always
+        await tell("停止听", "已停止听")
+        expect("stopped", !s.listening)
+        let before = flow.acted
+        await voice("往下滚")
+        await Check.pause(1.5)
+        expect("off means off", flow.acted == before)
+        print(
+            "listen failed=\(failed) from the last sound to the answer ms median=\(median(times)) max=\(times.max() ?? 0)"
+        )
+        return failed == 0
     }
     func calculator() async -> Bool {
         guard NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.calculator").isEmpty,
@@ -551,6 +753,86 @@ private final class Box: @unchecked Sendable {
         await expect("打开文件菜单", { true }, front)
         await expect("按 esc", { true }, front)
         print("text failed=\(failed)")
+        return failed == 0
+    }
+    /// Asks for apps by name. On a personal Mac it opens Calculator and browsers that are already running,
+    /// and only says what it would do with the others.
+    func apps() async -> Bool {
+        let url = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Lab.app")
+        guard AXIsProcessTrusted(), let lab = await open(url) else { return false }
+        defer { lab.terminate() }
+        s.hands.only = nil
+        var failed = 0
+        func expect(_ what: String, _ ok: Bool, _ more: String) {
+            if !ok { failed += 1 }
+            print("\(ok ? "ok  " : "FAIL") apps \(what) → \(more)")
+        }
+        guard let w = try? await s.hands.look(fresh: true, wide: false) else { return false }
+        for (q, needed) in [
+            ("打开浏览器", true), ("打开 Safari", true), ("打开系统设置", true), ("打开备忘录", true), ("打开访达", true),
+            ("打开 Chrome", false), ("打开 Chrome 浏览器", false), ("切换到微信", false), ("打开 VS Code", false),
+            ("打开终端", true),
+        ] {
+            switch Finder(w).resolve(q) {
+            case .act(let p): expect(q, p.sure && p.action.op == .open, p.words)
+            case .choose(let list):
+                expect(q, false, "\(list.count): " + list.map(\.words).joined(separator: ", "))
+            default: expect(q, !needed, "not here")
+            }
+        }
+        func running(_ id: String) -> Bool {
+            !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
+        }
+        func front() -> String { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "" }
+        let calculator = "com.apple.calculator"
+        let mine = running(calculator)
+        var steps = [("打开计算器", calculator), ("切回去", lab.bundleIdentifier ?? "")]
+        for (name, id) in [("Chrome", "com.google.Chrome"), ("Safari", "com.apple.Safari")] where running(id)
+        {
+            steps += [
+                ("打开 \(name)", id), ("切换到计算器", calculator), ("切回去", id),
+                ("打开 Lab", lab.bundleIdentifier ?? ""),
+            ]
+        }
+        for (q, id) in steps {
+            let start = now()
+            let t = await say(q)
+            let ms = Int((now() - start) * 1000)
+            // It has to stay there, too.
+            await Check.pause(0.4)
+            expect(
+                q, front() == id && flow.message.hasSuffix("✓"),
+                "[\(flow.message)] planMS=\(t.plan) allMS=\(ms)")
+        }
+        if !mine {
+            _ = await say("退出计算器")
+            for _ in 0..<40 where running(calculator) { await Check.pause(0.05) }
+            expect("退出计算器", !running(calculator), "[\(flow.message)]")
+        }
+        // The keys on top of the keyboard, by the only one that makes no sound. Pressed twice.
+        func muted() -> String {
+            let p = Process()
+            let pipe = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            p.arguments = ["-e", "output muted of (get volume settings)"]
+            p.standardOutput = pipe
+            try? p.run()
+            p.waitUntilExit()
+            return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let before = muted()
+        if ["true", "false"].contains(before) {
+            var seen = [before]
+            for q in before == "true" ? ["取消静音", "静音"] : ["静音", "取消静音"] {
+                _ = await say(q)
+                await Check.pause(0.6)
+                seen.append(muted())
+            }
+            expect(
+                "mute key", seen[1] != before && seen[2] == before, "muted \(seen.joined(separator: " → "))")
+        }
+        print("apps failed=\(failed)")
         return failed == 0
     }
     /// The test page in a browser that is already showing it, given by bundle identifier.

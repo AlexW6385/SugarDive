@@ -20,6 +20,8 @@ import Testing
     let apps = await library.apps()
     let calculator = apps.first { $0.url.lastPathComponent == "Calculator.app" }
     #expect(Set(["计算器", "Calculator"]).isSubset(of: calculator?.names ?? []), "\(calculator?.names ?? [])")
+    // It exists in two folders, but 打开 Safari must not ask which one.
+    #expect(apps.filter { $0.names.contains("Safari") }.count == 1)
 }
 @Test func shortcutsAreReadFromMenus() {
     #expect(Desktop.chord("C", 0, nil) == Chord("c", .command))
@@ -52,12 +54,17 @@ private func sound(_ level: Float, _ n: AVAudioFrameCount = 320) -> AVAudioPCMBu
             // Once, even though nobody has opened a request yet.
             #expect(play(speech, ms: 400) == [.onset], "room \(room)")
             gate.open(SFSpeechAudioBufferRecognitionRequest())
-            #expect(Set(play(speech, ms: 100)) == [.loud])
+            #expect(Set(play(speech, ms: 400)) == [.loud])
             // 160 ms of silence end the part, and speaking again opens the next one.
             #expect(play(room, ms: 140).allSatisfy { $0 == .loud })
             #expect(play(room, ms: 80) == [.pause])
+            #expect(gate.voiced)
             gate.close()
+            // Typing: 20 ms of noise five times a second.
             #expect(play(speech, ms: 200) == [.onset])
+            gate.open(SFSpeechAudioBufferRecognitionRequest())
+            for _ in 0..<20 { _ = play(speech, ms: 20) + play(room, ms: 120) }
+            #expect(!gate.voiced)
             gate.close()
         }
     }

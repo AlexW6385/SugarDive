@@ -18,6 +18,8 @@ import SwiftUI
         }
     }
     @Published var typed = ""
+    /// Raised to put the cursor into the text field.
+    @Published var wantsText = 0
     @Published var settings = false
     @Published private(set) var listening = false
     /// How loud it is, so that the person can see that the microphone hears them.
@@ -31,7 +33,9 @@ import SwiftUI
     private let keys = AnswerKeys()
     /// The last transcript, for checks.
     private(set) var last = ""
-    private var awakeUntil = 0.0, held = false, released = 0.0, lastVoice = 0.0
+    private var awakeUntil = 0.0, held = false, released = 0.0
+    /// The last moment somebody spoke, for checks.
+    private(set) var lastVoice = 0.0
     /// Something can happen soon, so the clock has to run fast.
     var busy: Bool { listening || held || released > 0 || flow.phase != .idle }
 
@@ -58,13 +62,16 @@ import SwiftUI
             guard let self, abs(l - level) > 0.04 else { return }
             level = l
         }
-        mic.unclear = { [weak self] in
+        mic.hint = { [weak self] text in
             guard let flow = self?.flow, flow.heard.isEmpty, flow.phase == .idle else { return }
-            flow.say("听到了声音，但没听出字，再说一次")
+            flow.say(text)
         }
         keys.confirm = { [weak self] in self?.submit() }
         keys.cancel = { [weak self] in self?.flow.cancel() }
-        mic.vocabulary = { [weak self] in Transcript.expected(self?.flow.labels ?? []) }
+        mic.vocabulary = { [weak self] in
+            guard let flow = self?.flow else { return [] }
+            return Transcript.expected(flow.labels, apps: flow.apps, after: flow.heard)
+        }
         apply()
     }
     private func save() {
@@ -128,8 +135,8 @@ import SwiftUI
         last = versions[0]
         var clean = versions
         for (i, v) in versions.enumerated() {
-            guard let r = ["小糖", "小唐", "小汤"].lazy.compactMap({ v.range(of: $0) }).first else { continue }
-            clean[i] = String(v[r.upperBound...])
+            guard let rest = Transcript.after("小糖", in: v) else { continue }
+            clean[i] = rest
             awakeUntil = now() + 20
         }
         guard mode != .wake || held || now() < awakeUntil else { return }
@@ -155,7 +162,8 @@ import SwiftUI
             held = true
             listening = true
             mic.start()
-            flow.say("在听，松开就执行")
+            // An open question stays on the panel, since the next words are probably the answer.
+            if flow.phase == .idle { flow.say("在听，松开就执行") }
             flow.warm()
         } else if held {
             held = false
@@ -205,6 +213,7 @@ import SwiftUI
         if released > 0, now() - released > 0.35 {
             // The final transcript did not come in time. The last partial one is good enough.
             released = 0
+            if flow.heard.isEmpty, flow.phase == .idle { flow.say("没听到，按住右 ⌥ 再说一次") }
             flow.finish()
             if mode == .hold { sleep() }
         } else if released == 0, !held {

@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import Core
+import CoreAudio
 
 /// The Mac as the flow sees it: one place that joins the window, the menus, the apps and the names.
 @MainActor public final class Hands: Desk {
@@ -14,9 +15,11 @@ import Core
     public private(set) var reading = ""
     private var recent = [pid_t]()
     private var menuIndex: (pid: pid_t, count: Int, index: Index)?
-    private var appIndex: (running: Set<URL>, index: Index, urls: [Int: URL])?
+    private var appIndex: (running: [String: URL], count: Int, front: pid_t?, index: Index, urls: [Int: URL])?
     private var names = [URL: Names]()
     private var before = 0
+    /// The app that the system refused to open.
+    private var broken: URL?
 
     public init() {
         if let app = NSWorkspace.shared.frontmostApplication { recent = [app.processIdentifier] }
@@ -33,6 +36,7 @@ import Core
             only == nil || only == app.processIdentifier
         else { return }
         _ = await dictionary(app)
+        _ = await apps()
         try? await Task.sleep(nanoseconds: 250_000_000)
         guard app.processIdentifier == front?.processIdentifier else { return }
         _ = await menu(app)
@@ -61,23 +65,48 @@ import Core
         return index
     }
     private func apps() async -> (Index, [Int: URL]) {
-        let list = await library.apps()
-        let running = Set(
-            NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(
-                \.bundleURL))
-        if let a = appIndex, a.running == running { return (a.index, a.urls) }
+        var list = await library.apps()
+        var running = [String: URL]()
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+            guard let url = app.bundleURL else { continue }
+            running[app.bundleIdentifier ?? url.path] = url
+        }
+        let front = self.front
+        if let a = appIndex, a.running == running, a.count == list.count, a.front == front?.processIdentifier
+        {
+            return (a.index, a.urls)
+        }
+        // 浏览器 is the one in front, or else the one that opens links.
+        let roles = [("浏览器", "https://example.com"), ("邮箱", "mailto:me@example.com")].map { name, link in
+            let url = URL(string: link)!
+            let mine = NSWorkspace.shared.urlsForApplications(toOpen: url).contains { $0 == front?.bundleURL }
+            let first = NSWorkspace.shared.urlForApplication(toOpen: url).flatMap(Bundle.init(url:))
+            return (name, mine ? front?.bundleIdentifier : first?.bundleIdentifier)
+        }
+        let count = list.count
+        let known = Set(list.map(\.id))
+        list += running.filter { !known.contains($0.key) }.map {
+            Library.App(id: $0.key, names: Library.names($0.value), url: $0.value)
+        }
         var urls = [Int: URL]()
         var items = [Element]()
-        let known = Set(list.map(\.url))
-        for (names, url) in list + running.subtracting(known).map({ (Library.names($0), $0) }) {
+        for app in list {
             let id = 50_000 + items.count
-            urls[id] = url
+            urls[id] = running[app.id] ?? app.url
+            let role = roles.filter { $0.1 == app.id }.map(\.0)
             items.append(
-                Element(id, "app", names, state: running.contains(url) ? "running" : "", place: .app))
+                Element(
+                    id, "app", app.names + role, state: running[app.id] == nil ? "" : "running", place: .app))
         }
         let index = Index(items)
-        appIndex = (running, index, urls)
+        appIndex = (running, count, front?.processIdentifier, index, urls)
         return (index, urls)
+    }
+    /// The first time a downloaded app is opened the system asks, and holds back every other app until it
+    /// has an answer.
+    private static var questioned: Bool {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+        return list?.contains { $0[kCGWindowOwnerName as String] as? String == "CoreServicesUIAgent" } == true
     }
 
     // MARK: Desk
@@ -87,13 +116,17 @@ import Core
             throw Problem.denied
         }
         let pid = app.processIdentifier
-        let s = try await desktop.look(pid, fresh: fresh, wide: wide)
+        // While a password is typed the system hides the keyboard from everyone. Stay out as well.
+        let secret = IsSecureEventInputEnabled()
+        var s = Snapshot(0, [], pid: pid, window: 0)
+        s.secret = secret
+        if !secret { s = try await desktop.look(pid, fresh: fresh, wide: wide) }
         var names = await dictionary(app)
         await translator.learn(s, names)
         // Asked again because something was not found, so a translation in progress is worth waiting for.
         if fresh { await translator.settle(1) }
         names.learned = await translator.learned
-        let menu = await menu(app)
+        let menu = secret ? Index([]) : await menu(app)
         let (index, urls) = await apps()
         func item(_ a: NSRunningApplication?) -> Element? {
             guard let url = a?.bundleURL else { return nil }
@@ -117,17 +150,31 @@ import Core
         case .open, .quit, .hide:
             try lock.check(t.epoch)
             guard let id = t.plan.target?.id, let url = appIndex?.urls[id] else { throw Problem.stale }
-            let app = NSWorkspace.shared.runningApplications.first { $0.bundleURL == url }
+            let app = running(url)
             switch a.op {
             case .open:
                 let config = NSWorkspace.OpenConfiguration()
                 config.activates = true
-                _ = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
+                // The answer can take as long as the app takes to start, or never come. Nobody waits for it:
+                // `settle` looks at what is in front.
+                broken = nil
+                NSWorkspace.shared.openApplication(at: url, configuration: config) { [weak self] _, error in
+                    guard error != nil else { return }
+                    Task { @MainActor in self?.broken = url }
+                }
             case .quit: guard app?.terminate() == true else { throw Problem.unavailable }
             default: guard app?.hide() == true else { throw Problem.unavailable }
             }
         case .key where Media.keys[a.chord!.key] != nil:
             try lock.check(t.epoch)
+            // One key does both. With nothing playing 暂停 would start the music, and 静音 said twice would
+            // bring the sound back.
+            switch a.chord!.key {
+            case "pause": guard Media.sounding else { throw Problem.unavailable }
+            case "mute": if Media.muted == true { return }
+            case "unmute": if Media.muted == false { return }
+            default: break
+            }
             for _ in 0..<a.times { Media.press(Media.keys[a.chord!.key]!) }
         case .key, .type:
             release()
@@ -149,13 +196,34 @@ import Core
             try await desktop.perform(t, lock)
         }
     }
+    /// Some apps run from a different place than the one they are listed at.
+    private func running(_ url: URL) -> NSRunningApplication? {
+        let id = Bundle(url: url)?.bundleIdentifier
+        func same(_ app: NSRunningApplication) -> Bool {
+            app.bundleURL == url || (id != nil && app.bundleIdentifier == id)
+        }
+        if let front, same(front) { return front }
+        return NSWorkspace.shared.runningApplications.first(where: same)
+    }
     public func settle(_ t: Ticket) async -> Echo {
         switch t.plan.action.op {
         case .open:
             guard let id = t.plan.target?.id, let url = appIndex?.urls[id] else { return .silent }
-            for _ in 0..<60 {
-                if NSWorkspace.shared.frontmostApplication?.bundleURL == url { return .changed }
-                try? await Task.sleep(nanoseconds: 50_000_000)
+            let start = now()
+            var seen = 0
+            var help = 0.7
+            while now() - start < 25, broken != url, !Task.isCancelled {
+                let app = running(url)
+                let there = app != nil && app == front
+                seen = there ? seen + 1 : 0
+                if seen > 2 { return .changed }
+                if now() - start > 1, Hands.questioned { return .waiting("系统弹窗在问能不能打开，请先在弹窗里选") }
+                // The system can be busy with another app, which may also take the front back when it is up.
+                if !there, help < 3, now() - start > help, let app {
+                    help += 0.9
+                    await desktop.raise(app.processIdentifier)
+                }
+                try? await Task.sleep(nanoseconds: 40_000_000)
             }
             return .silent
         case .quit, .hide:
@@ -214,7 +282,34 @@ import Core
 enum Media {
     static let keys: [String: Int32] = [
         "volumeup": NX_KEYTYPE_SOUND_UP, "volumedown": NX_KEYTYPE_SOUND_DOWN, "mute": NX_KEYTYPE_MUTE,
+        "unmute": NX_KEYTYPE_MUTE,
+        "play": NX_KEYTYPE_PLAY, "pause": NX_KEYTYPE_PLAY, "next": NX_KEYTYPE_NEXT,
+        "previous": NX_KEYTYPE_PREVIOUS,
+        "brighter": NX_KEYTYPE_BRIGHTNESS_UP, "darker": NX_KEYTYPE_BRIGHTNESS_DOWN,
     ]
+    /// Whether anything uses the loudspeaker right now.
+    static var sounding: Bool {
+        speaker.flatMap { read($0, kAudioDevicePropertyDeviceIsRunningSomewhere) } != 0
+    }
+    /// Nil when the loudspeaker cannot be muted.
+    static var muted: Bool? {
+        speaker.flatMap { read($0, kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput) }.map {
+            $0 != 0
+        }
+    }
+    private static var speaker: AudioObjectID? {
+        read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice)
+    }
+    private static func read(
+        _ from: AudioObjectID, _ what: AudioObjectPropertySelector,
+        _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal
+    ) -> UInt32? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: what, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+        var value = UInt32(0)
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(from, &address, 0, nil, &size, &value) == noErr ? value : nil
+    }
     static func press(_ key: Int32) {
         for state in [0xA, 0xB] {
             NSEvent.otherEvent(

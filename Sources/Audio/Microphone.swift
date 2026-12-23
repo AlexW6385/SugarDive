@@ -16,23 +16,30 @@ public final class Microphone {
     public var failed: (String) -> Void = { _ in }
     /// How loud it is, from 0 to 1, a dozen times a second.
     public var loudness: (Double) -> Void = { _ in }
-    /// Somebody spoke, but no words came out of it.
-    public var unclear: () -> Void = {}
+    /// Something the person should know while listening goes on.
+    public var hint: (String) -> Void = { _ in }
     /// What happens in here, step by step. Only set to find a problem.
     public var note: ((String) -> Void)?
     /// Names on screen and command words. They bias the on-device recognizer and are not stored.
     public var vocabulary: () -> [String] = { [] }
     public private(set) var active = false
+    /// Sound is coming in. Right after `start` it can still be missing permissions or a language pack.
+    public var running: Bool { sink != nil }
+    public var arriving: Bool { running && gate.sofar.pieces > 0 }
 
-    private let engine = AVAudioEngine(), gate = VoiceGate(),
-        queue = DispatchQueue(label: "SugarDive.sound", qos: .userInteractive)
-    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
+    /// A new one every time, because an old one may still hold on to a device that is gone.
+    private var engine = AVAudioEngine()
+    private let gate = VoiceGate(), queue = DispatchQueue(label: "SugarDive.sound", qos: .userInteractive)
+    /// Chinese hears English names as well.
+    private static let chinese = Locale(identifier: "zh-CN")
+    private var recognizer = SFSpeechRecognizer(locale: chinese)
     private struct Part {
         let id: Int, task: SFSpeechRecognitionTask, opened: Double, versions: [String], done: Bool
     }
     /// Of the current phrase, in the order they were spoken.
     private var parts = [Int: Part](), serial = 0
     private var observer: NSObjectProtocol?, sink: AVAudioSinkNode?, failures = [Double]()
+    private var started = 0, opened = 0, retried = false
 
     public init() {}
     public static var allowed: Bool {
@@ -49,34 +56,75 @@ public final class Microphone {
     public func start() {
         guard !active else { return }
         active = true
+        retried = false
+        started += 1
+        let turn = started
         Task { @MainActor in
-            guard await Microphone.request() else {
-                stop()
-                failed("需要麦克风和语音识别权限")
-                return
-            }
-            if active { open() }
+            let allowed = await Microphone.request()
+            // Turned off again, and maybe on, while the system was asking.
+            guard active, turn == started else { return }
+            guard allowed else { return fail("需要麦克风和语音识别权限") }
+            if !ready { await install() }
+            if active, turn == started { open() }
         }
     }
+    private var ready: Bool {
+        recognizer?.supportsOnDeviceRecognition == true && recognizer?.isAvailable == true
+    }
+    /// Chinese dictation is a part of macOS that has to be downloaded once.
+    private func install() async {
+        #if compiler(>=6.2)
+            guard #available(macOS 26, *) else { return }
+            hint("正在下载系统的中文听写包，只需要一次…")
+            let module = DictationTranscriber(locale: Microphone.chinese, preset: .shortDictation)
+            do {
+                try await AssetInventory.assetInstallationRequest(supporting: [module])?.downloadAndInstall()
+            } catch { note?("download \(error)") }
+            recognizer = SFSpeechRecognizer(locale: Microphone.chinese)
+            if active, ready { hint("中文听写包装好了，直接说") }
+        #endif
+    }
+    private func fail(_ why: String) {
+        stop()
+        failed(why)
+    }
     private func open() {
-        guard let recognizer, recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else {
-            stop()
-            failed("这台 Mac 还没有中文听写语言包，请在系统设置的「键盘 › 听写」里添加")
-            return
-        }
+        guard ready else { return fail("这台 Mac 还没有中文听写包，请在「系统设置 › 键盘 › 听写」里添加中文") }
         do { try capture() } catch {
-            stop()
-            failed(error is Missing ? "没有可用的麦克风" : "麦克风打不开")
+            return fail(error is Missing ? "没有可用的麦克风" : "麦克风打不开，可能被别的程序占用了")
+        }
+        let turn = opened
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            if self.active, self.opened == turn { self.listenToSilence() }
+        }
+    }
+    /// A microphone that is there but sends nothing looks just like one that hears nobody.
+    private func listenToSilence() {
+        let name = AVCaptureDevice.default(for: .audio)?.localizedName ?? ""
+        let (pieces, peak) = gate.sofar
+        if pieces == 0 {
+            guard retried else {
+                note?("no sound arrives, opening again")
+                retried = true
+                close()
+                return open()
+            }
+            fail("麦克风「\(name)」没有反应，换一个输入设备试试")
+        } else if peak == 0 {
+            hint("麦克风「\(name)」没有声音，看看是不是静音了")
         }
     }
     private struct Missing: Error {}
     private func capture() throws {
+        engine = AVAudioEngine()
+        let engine = engine
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0,
             let mono = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 1)
         else { throw Missing() }
         gate.close()
+        gate.reset()
         // A tap hands over sound in pieces of 100 ms, which is too coarse to notice a pause quickly. A sink
         // gets it as the hardware does, about every 10 ms. It runs on the audio thread, so it only copies.
         let sink = AVAudioSinkNode { [weak self, queue] _, count, list in
@@ -107,10 +155,10 @@ public final class Microphone {
             [weak self] _ in
             guard let self, self.active else { return }
             // Some devices also announce a change when they start, although nothing is different.
-            let new = self.engine.inputNode.outputFormat(forBus: 0)
+            let new = engine.inputNode.outputFormat(forBus: 0)
             let same = new.sampleRate == format.sampleRate && new.channelCount == format.channelCount
-            self.note?("configuration changed, running \(self.engine.isRunning), same \(same)")
-            if self.engine.isRunning, same { return }
+            self.note?("configuration changed, running \(engine.isRunning), same \(same)")
+            if engine.isRunning, same { return }
             self.close()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if self.active { self.open() } }
         }
@@ -118,7 +166,6 @@ public final class Microphone {
         try engine.start()
     }
     /// How often the microphone was opened, and what arrived since the last question.
-    private var opened = 0
     public func report() -> String {
         defer { gate.count = .init() }
         return "opened \(opened) times, \(gate.count), floor \(gate.background)"
@@ -133,6 +180,7 @@ public final class Microphone {
     }
     private func take(_ buffer: AVAudioPCMBuffer) {
         let event = gate.take(buffer)
+        if gate.sofar.pieces == 1 { DispatchQueue.main.async { self.note?("first sound") } }
         if let power = gate.reading() {
             // From a whisper to a loud voice.
             let level = Double(min(1, max(0, (10 * log10(max(power, 1e-9)) + 60) / 40)))
@@ -167,7 +215,7 @@ public final class Microphone {
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = true
         request.addsPunctuation = false
-        request.contextualStrings = Array(vocabulary().prefix(100))
+        request.contextualStrings = vocabulary()
         let task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             DispatchQueue.main.async {
                 guard let self, self.active else { return }
@@ -183,25 +231,32 @@ public final class Microphone {
                         !$0.isEmpty && seen.insert($0).inserted
                     }
                     self.update(id, versions.isEmpty ? part.versions : versions, result.isFinal)
-                } else if error != nil {
-                    // A cough ends in an error too, so one says little. Several in a row do.
-                    self.failures =
-                        self.failures.filter { now() - $0 < 20 } + (part.versions.isEmpty ? [] : [now()])
+                } else if let error {
                     if part.versions.isEmpty {
                         self.parts[id] = nil
-                        if self.gate.voiced { self.unclear() }
+                        if self.gate.voiced { self.hint("听到了声音，但没听出字，再说一次") }
                     }
                     self.update(id, part.versions, true)
-                    if self.failures.count > 5 {
-                        self.stop()
-                        self.failed("语音识别一直出错，已停止听")
-                    }
+                    self.judge(error as NSError)
                 }
             }
         }
         parts[id] = Part(id: id, task: task, opened: now(), versions: [], done: false)
         gate.open(request)
         began()
+    }
+    /// Most errors only mean that there were no words, as after a cough. The others must not pass in
+    /// silence, because then nothing that is said has any effect.
+    private func judge(_ e: NSError) {
+        switch (e.domain, e.code) {
+        case ("kAFAssistantErrorDomain", 1110), ("kAFAssistantErrorDomain", 216), ("kLSRErrorDomain", 301):
+            break
+        case ("kLSRErrorDomain", 201): fail("系统的听写关着，请在「系统设置 › 键盘 › 听写」里打开")
+        case ("kAFAssistantErrorDomain", 1700): fail("需要语音识别权限")
+        default:
+            failures = failures.filter { now() - $0 < 20 } + [now()]
+            if failures.count > 3 { fail("系统的语音识别一直出错（\(e.code)），已停止听") }
+        }
     }
     private func update(_ id: Int, _ versions: [String], _ done: Bool) {
         if let p = parts[id] {
@@ -245,13 +300,17 @@ final class VoiceGate: @unchecked Sendable {
     struct Count { var buffers = 0, steps = 0, loud = 0, power: Float = 0 }
     var count = Count()
     var background: Float { lock.withLock { floor } }
-    /// At least a syllable was in the part that ended last.
-    var voiced: Bool { lock.withLock { total >= 8 } }
+    /// The part that ended last was loud for long enough and without gaps, as speech is. Typing is not.
+    var voiced: Bool { lock.withLock { total >= 15 && total * 5 >= length * 3 } }
+    /// Pieces of sound since the microphone was opened, and the loudest moment.
+    var sofar: (pieces: Int, peak: Float) { lock.withLock { (pieces, peak) } }
+    private var pieces = 0, peak: Float = 0
+    func reset() { lock.withLock { (pieces, peak) = (0, 0) } }
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recent = [AVAudioPCMBuffer](), waiting = false, floor: Float = 1e-5
     /// Loudness is judged in steps of 20 ms, however long the buffers are. These count steps.
-    private var run = 0, silence = 0, spoke = 0, total = 0
+    private var run = 0, silence = 0, spoke = 0, total = 0, length = 0
     private var latest: Float?
     private var sum: Float = 0, samples = 0
 
@@ -261,7 +320,7 @@ final class VoiceGate: @unchecked Sendable {
             recent = []
             request = new
             waiting = false
-            (silence, spoke, total) = (0, 0, 0)
+            (silence, spoke, total, length) = (0, 0, 0, 0)
         }
     }
     /// The request has ended by itself.
@@ -298,12 +357,14 @@ final class VoiceGate: @unchecked Sendable {
         return lock.withLock {
             if let request { request.append(buffer) } else { keep(buffer) }
             count.buffers += 1
+            pieces += 1
             var out: Event?
             for i in 0..<Int(buffer.frameLength) {
                 sum += data[i] * data[i]
                 samples += 1
                 guard samples == step else { continue }
                 let loud = level(sum / Float(step))
+                peak = max(peak, sum / Float(step))
                 count.steps += 1
                 count.loud += loud ? 1 : 0
                 count.power = max(count.power, sum / Float(step))
@@ -322,6 +383,7 @@ final class VoiceGate: @unchecked Sendable {
             waiting = true
             return .onset
         }
+        length += 1
         if loud {
             (silence, spoke, total) = (0, spoke + 1, total + 1)
             return .loud
@@ -340,9 +402,11 @@ final class VoiceGate: @unchecked Sendable {
         if !waiting, recent.count > limit { recent.removeFirst(recent.count - limit) }
     }
     /// Compares with a background level that follows quiet sound quickly and loud sound slowly. A soft
-    /// voice in front of a laptop can be as low as 0.002, so in a quiet room little is enough.
+    /// voice in front of a laptop can be as low as 0.002, so in a quiet room little is enough. In a loud one
+    /// people raise their voice, but not by as much.
     func level(_ power: Float) -> Bool {
-        floor = power < floor ? floor * 0.8 + power * 0.2 : min(floor * 1.004, 1e-3)
-        return power > min(max(floor * 6, 2e-6), 4e-4)
+        // Some devices send exact zeros while nobody speaks, from which nothing could grow.
+        floor = power < floor ? max(floor * 0.8 + power * 0.2, 1e-7) : min(floor * 1.004, 1e-3)
+        return power > min(max(floor * 6, 2e-6), max(4e-4, floor * 2.5))
     }
 }

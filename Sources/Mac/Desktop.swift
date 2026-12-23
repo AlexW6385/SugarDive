@@ -89,9 +89,9 @@ public actor Desktop {
     /// `fresh` rules out a recent copy and gives slow windows the time they need. Otherwise this answers
     /// quickly with what there is, since many requests are not about the window at all.
     public func look(_ pid: pid_t, fresh: Bool = true, wide: Bool = false) async throws -> Snapshot {
-        guard AXIsProcessTrusted(), pid != getpid() else { throw Problem.denied }
-        // While a password is typed the system hides the keyboard from everyone. Stay out as well.
-        guard !IsSecureEventInputEnabled() else { throw Problem.denied }
+        guard AXIsProcessTrusted(), pid != getpid(), !IsSecureEventInputEnabled() else {
+            throw Problem.denied
+        }
         let app = AXUIElementCreateApplication(pid)
         watch(app, pid)
         let w = try await focused(app, pid, wait: fresh ? 0.6 : 0.1)
@@ -125,6 +125,14 @@ public actor Desktop {
         if wide { s.elements += others(app, w, pid) }
         cache = wide ? nil : (s, version)
         return s
+    }
+    /// Brings a running app to the front with its window, without the help of the system.
+    func raise(_ pid: pid_t) {
+        let app = AXUIElementCreateApplication(pid)
+        if let w = element(app, "AXMainWindow") ?? (value(app, "AXWindows") as? [AXUIElement])?.first {
+            AXUIElementPerformAction(w, "AXRaise" as CFString)
+        }
+        set(app, "AXFrontmost", true)
     }
     private static let modes = ["AXManualAccessibility", "AXEnhancedUserInterface"]
     private func set(_ app: AXUIElement, _ key: String, _ on: Bool) {
@@ -397,8 +405,8 @@ public actor Desktop {
     }
     public func review(_ t: Ticket) throws -> Plan {
         let plan = t.plan
-        guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { throw Problem.denied }
         if plan.target?.place == .app { return plan }
+        guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { throw Problem.denied }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == t.snapshot.pid else {
             throw Problem.stale
         }
