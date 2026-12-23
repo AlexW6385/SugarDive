@@ -1,5 +1,6 @@
 #!/bin/bash
 # Every on-device check in one run. It only touches the Lab window that it opens itself.
+# Usage: Scripts/device-check [rounds]. The Lab checks repeat for that many rounds, one by default.
 # Keep hands off the mouse and keyboard while it runs: a front window change stops a check.
 set -u
 cd "$(dirname "$0")/.."
@@ -31,10 +32,14 @@ run(){
   if [[ $out == *"$2"* && $out != *" failed"* ]]; then echo "PASS $1"; else echo "FAIL $1"; fi | tee -a "$log"
 }
 if granted "$status" accessibility; then
-  for name in ax click scroll drag; do run "lab-$name" "lab passed"; done
-  if granted "$status" screen; then run lab-vision "lab passed"; fi
+  for ((round = 1; round <= ${1:-1}; round++)); do
+    for name in ax click scroll drag; do run "lab-$name" "lab passed"; done
+    if granted "$status" screen; then run lab-vision "lab passed"; fi
+  done
 fi
 if granted "$status" screen; then run capture-quick "edge="; fi
 if granted "$status" speech; then run audio-check "speech vocabulary correct="; fi
+echo "== summary" | tee -a "$log"
+grep -E '^(PASS|FAIL) ' "$log" | sort | uniq -c | tee -a "$log"
 echo "Saved $log"
 ! grep -q '^FAIL' "$log"

@@ -2,6 +2,9 @@ import AppKit
 import Core
 import Testing
 
+// AppKit may end a process whose last window goes away, which would cut the other tests short.
+@MainActor private var keep: NSWindow?
+
 // A real click on a checkbox whose frame is wider than its content, as in the Lab window.
 @MainActor @Test func stretchedCheckboxIsClickedOnItsBox() {
     NSApplication.shared.setActivationPolicy(.regular)
@@ -10,6 +13,9 @@ import Testing
         contentRect: NSRect(x: 100, y: 100, width: 400, height: 200), styleMask: [.titled], backing: .buffered,
         defer: false)
     window.isReleasedWhenClosed = false
+    keep = window
+    ProcessInfo.processInfo.disableAutomaticTermination("tests")
+    ProcessInfo.processInfo.disableSuddenTermination()
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
