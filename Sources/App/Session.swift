@@ -76,7 +76,11 @@ import SwiftUI
 
     // MARK: Listening
 
-    func toggle() { listening ? sleep() : listen() }
+    func toggle() {
+        guard listening else { return listen() }
+        sleep()
+        flow.cancel("没在听，点麦克风开始")
+    }
     func listen() {
         listening = true
         awakeUntil = 0

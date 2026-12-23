@@ -96,6 +96,7 @@ import Speech
         expect("settings open", s.settings)
         await click(-28, 31)
         expect("settings close", !s.settings)
+        expect("keyboard stays with the app in front", !panel.isKeyWindow)
         await click(120, 78)
         expect("text field", panel.isKeyWindow && panel.firstResponder is NSText)
         await click(31, 31)
@@ -109,7 +110,7 @@ import Speech
         }
         if s.listening {
             await click(31, 31)
-            expect("microphone off", !s.listening)
+            expect("microphone off", !s.listening && s.flow.message.hasPrefix("没在听"))
         }
         let start = panel.frame.origin
         await mouse(.mouseMoved, 170, 7)

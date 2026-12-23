@@ -29,6 +29,8 @@ final class Host: NSHostingView<Control> {
         panel.hasShadow = true
         panel.level = .floating
         panel.hidesOnDeactivate = false
+        // Buttons leave the keyboard with the app in front, only the text field takes it.
+        panel.becomesKeyOnlyIfNeeded = true
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let host = Host(rootView: Control(s: session))
