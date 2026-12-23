@@ -181,6 +181,8 @@ public enum Words {
     /// The most common ways to begin, to point and to ask for something that needs no name. Speech
     /// recognition is told to expect them, and phrases that make no sense are compared with them by sound.
     static let openers = ["点", "点击", "点一下", "打开", "关闭", "关掉", "双击", "右键点击", "右键", "切换到", "启动", "退出"]
+    /// Only apps are switched to, started and quit.
+    static let launchers = ["切换到", "启动", "退出"]
     static let pointers = ["左边的", "右边的", "上面的", "下面的", "中间的", "第一个", "第二个", "第三个", "第四个", "第五个", "最后一个"]
     static let whole = [
         "往下滚", "往上滚", "向下滚动", "向上滚动", "往下翻", "往上翻", "往下滚一点", "往上滚一点", "下翻半页", "上翻半页", "往下翻半页", "往上翻半页",

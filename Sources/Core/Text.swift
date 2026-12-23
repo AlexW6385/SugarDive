@@ -185,6 +185,14 @@ public enum Transcript {
         }
         return out
     }
+    /// The final versions of a part, and the last guess made while it was spoken. That is sometimes right where
+    /// the final ones are not, as with 切换到Chrome and 切换到所有. A guess that is only a beginning says nothing.
+    public static func final(_ versions: [String], after guess: String?) -> [String] {
+        guard let best = versions.first, let guess, !guess.isEmpty, !versions.contains(guess),
+            !best.hasPrefix(guess), !Reader.bare(guess), Sound.of(guess).count + 2 >= Sound.of(best).count
+        else { return versions }
+        return versions + [guess]
+    }
     /// What was said after the name. It sounds the same in many spellings, such as 小唐 and 晓棠 for 小糖.
     public static func after(_ name: String, in text: String) -> String? {
         let chars = Array(text)
@@ -204,7 +212,7 @@ public enum Transcript {
         let short = names.filter { (1...14).contains($0.count) }
         if Reader.bare(phrase) { return Array((apps.prefix(60) + short).prefix(100)) }
         var all = Words.spoken
-        for app in apps.prefix(8) { all += ["切换到" + app, "打开" + app] }
+        for app in apps.prefix(10) { all += ["切换到" + app, "打开" + app] }
         for name in short { all += ["点" + name, name] }
         return Array(all.prefix(100))
     }

@@ -272,7 +272,9 @@ public struct Finder: Sendable {
     public func sensible(_ versions: [String], follow: Bool = false, fits test: ((String) -> Bool)? = nil)
         -> String
     {
-        let good = test ?? fits
+        let fits = test ?? fits
+        // 去 alone would be a click where the pointer is. As another version of 回去 it only lost a word.
+        func good(_ v: String) -> Bool { (v == versions[0] || !Reader.bare(v)) && fits(v) }
         if let v = versions.first(where: good) { return v }
         if let v = versions.lazy.flatMap(Ear.openings).first(where: good) { return v }
         let short = Reply.spoken + (follow ? Words.pointers : [])
@@ -287,7 +289,7 @@ public struct Finder: Sendable {
         return m.phrase
     }
     private func ear(_ short: [String]) -> Ear {
-        Ear(names: screen.spoken, elsewhere: world.menu.spoken + world.apps.spoken, short: short)
+        Ear(names: screen.spoken, menus: world.menu.spoken, apps: world.apps.spoken, short: short)
     }
     /// Which of the offered plans the words mean, by position or by name.
     func pick(_ phrase: String, from plans: [Plan]) -> Plan? {
@@ -308,6 +310,36 @@ public struct Finder: Sendable {
     func presses(_ list: [Element]) -> [Plan] {
         list.compactMap { e in if case .plans(let p) = plan(.press, e, 1) { return p[0] } else { return nil }
         }
+    }
+    /// The open apps, when somebody wants to switch to one whose name was not understood. They are few enough to
+    /// choose by number. One that comes much closer than the others, as Chrome does to from, is the one. If not,
+    /// 切回去 undoes it.
+    func others(for versions: [String]) -> [Plan]? {
+        let said = versions.filter { v in
+            ["切", "换到", "跳到", "转到", "switch to"].contains(where: key(v).contains)
+        }.flatMap(Reader.points).compactMap { a -> String? in
+            guard case .point(.launch, let w, _) = a, w.kind == nil || w.kind == .app else { return nil }
+            return w.name.isEmpty ? nil : w.name
+        }
+        let open = world.apps.elements.filter { $0.state == "running" && $0.id != world.front?.id }
+        guard !said.isEmpty, !open.isEmpty else { return nil }
+        /// Letters with letters and syllables with syllables.
+        func like(_ a: String, _ b: String) -> Double {
+            let han = a.contains(where: \.han)
+            guard han == b.contains(where: \.han) else { return 0 }
+            return han
+                ? 1 - Sound.distance(a, b) / Double(max(Sound.of(a).count, Sound.of(b).count))
+                : Double(2 * common(Array(a), Array(b))) / Double(a.count + b.count)
+        }
+        let ranked = open.map { app -> (app: Element, like: Double) in
+            let words = app.names.flatMap { [key($0)] + key($0).split(separator: " ").map(String.init) }
+            return (app, said.flatMap { s in words.map { like(s, $0) } }.max() ?? 0)
+        }.sorted { $0.like > $1.like }
+        let second = ranked.count > 1 ? ranked[1].like : 0
+        if ranked[0].like >= 0.6, ranked[0].like - second >= 0.15 {
+            return [Plan(Action(.open), ranked[0].app)]
+        }
+        return open.prefix(9).map { Plan(Action(.open), $0, sure: open.count > 1) }
     }
     /// The phrase without words that never change which command it is.
     static func stripped(_ phrase: String) -> String {
@@ -349,6 +381,8 @@ public struct Finder: Sendable {
         if plain, w.name.isEmpty || w.name == "窗口", !loose, let c = about(verb, w), let f = command(c) {
             out.append(f)
         }
+        // Without a name 关闭标签页 is the command, also when there is only one tab.
+        if plain, verb == .close, w.kind == .tab, w.name.isEmpty, !out.isEmpty { return out }
         if !w.inside.isEmpty { return out + inMenu(verb, w, times, loose: loose) }
         if w.bare, !loose, let verb, let e = world.pointer, [.press, .double, .right].contains(verb) {
             // 双击 on its own happens where the pointer is.

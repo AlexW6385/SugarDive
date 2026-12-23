@@ -157,6 +157,16 @@ private func check(_ table: String, _ w: World, _ topic: String) {
         key ⌃⌘Q <- 锁屏 / 锁定屏幕
         """, world(), "windows and apps")
 }
+@Test func aSingleTabIsClosedLikeAnyOther() {
+    func tabs(_ names: [String]) -> World {
+        world(names.enumerated().map { Element($0 + 1, "AXTab", [$1], box(10 + Double($0) * 200, 5, 180)) })
+    }
+    for names in [["天气"], ["天气", "新闻"]] {
+        for q in ["关闭标签页", "关掉这个标签页", "关闭当前标签页", "把标签页关掉"] {
+            #expect(ask(q, tabs(names)) == "press Close Tab", "\(q) with \(names.count)")
+        }
+    }
+}
 @Test func wordsNobodyKnowsAreNotIgnored() {
     let account = [
         Element(1, "AXButton", ["删除"], box(10, 10)), Element(2, "AXButton", ["注销账户"], box(10, 60)),

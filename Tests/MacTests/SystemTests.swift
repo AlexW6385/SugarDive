@@ -59,13 +59,35 @@ private func sound(_ level: Float, _ n: AVAudioFrameCount = 320) -> AVAudioPCMBu
             #expect(play(room, ms: 140).allSatisfy { $0 == .loud })
             #expect(play(room, ms: 80) == [.pause])
             #expect(gate.voiced)
-            gate.close()
-            // Typing: 20 ms of noise five times a second.
+            _ = gate.close()
+            // Typing, 40 ms for a key, does not look like speech. Neither do three quick ones.
+            for _ in 0..<15 { #expect((play(speech, ms: 40) + play(room, ms: 160)).isEmpty, "room \(room)") }
+            for _ in 0..<3 { #expect((play(speech, ms: 20) + play(room, ms: 60)).isEmpty, "room \(room)") }
+            _ = play(room, ms: 500)
+            // Mixed into speech it does not count as such.
             #expect(play(speech, ms: 200) == [.onset])
             gate.open(SFSpeechAudioBufferRecognitionRequest())
             for _ in 0..<20 { _ = play(speech, ms: 20) + play(room, ms: 120) }
             #expect(!gate.voiced)
-            gate.close()
+            _ = gate.close()
         }
     }
+}
+@Test func aSoftVoiceOpensTheGateToo() {
+    let gate = VoiceGate()
+    func play(_ level: Float, ms: Int) -> [VoiceGate.Event] {
+        (0..<ms / 20).compactMap { _ in gate.take(sound(level)) }
+    }
+    // Barely above the room, but for half a second.
+    #expect((play(0.0005, ms: 1000) + play(0.0026, ms: 200)).isEmpty)
+    #expect(play(0.0026, ms: 300) == [.onset])
+    _ = gate.close()
+    // With a key held down a short word is enough.
+    gate.eager = true
+    #expect((play(0.0005, ms: 200) + play(0.0026, ms: 60)) == [.onset])
+    gate.open(SFSpeechAudioBufferRecognitionRequest())
+    // The end of the word is heard although the room is louder than silence.
+    #expect(play(0.2, ms: 200).allSatisfy { $0 == .loud })
+    #expect(play(0.009, ms: 200) == [.pause])
+    #expect(gate.close().1 > 0.01)
 }

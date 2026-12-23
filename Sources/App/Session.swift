@@ -27,13 +27,17 @@ import SwiftUI
     @Published var mode: Listening { didSet { save() } }
     @Published var direct: Bool { didSet { save() } }
     @Published var readsScreen: Bool { didSet { save() } }
+    /// Off in checks, which must not change what the person has chosen.
+    var saves = true
     let hands = Hands()
     let flow: Flow
     let mic = Microphone()
     private let keys = AnswerKeys()
-    /// The last transcript, for checks.
-    private(set) var last = ""
+    /// The last transcript, and all versions of it, for checks.
+    private(set) var last = "", versions = [String]()
     private var awakeUntil = 0.0, held = false, released = 0.0
+    /// The question that is open, and how loud the request for it was.
+    private var asked = (question: UUID?.none, strength: Float(0))
     /// The last moment somebody spoke, for checks.
     private(set) var lastVoice = 0.0
     /// Something can happen soon, so the clock has to run fast.
@@ -48,6 +52,11 @@ import SwiftUI
         flow.changed = { [weak self] in self?.refresh() }
         flow.phraseEnded = { [weak self] in self?.mic.next() }
         flow.sleep = { [weak self] in self?.sleep() }
+        // 15 dB softer than the request.
+        flow.faint = { [weak self] in
+            guard let self, mic.strength > 0 else { return false }
+            return mic.strength < asked.strength * 0.03
+        }
         mic.began = { [weak self] in self?.flow.warm() }
         mic.voice = { [weak self] in
             self?.lastVoice = now()
@@ -75,11 +84,12 @@ import SwiftUI
         apply()
     }
     private func save() {
+        apply()
+        guard saves else { return }
         let d = UserDefaults.standard
         d.set(mode.rawValue, forKey: "listening")
         d.set(direct, forKey: "direct")
         d.set(readsScreen, forKey: "readsScreen")
-        apply()
     }
     private func apply() {
         flow.direct = direct
@@ -88,13 +98,14 @@ import SwiftUI
     private func refresh() {
         objectWillChange.send()
         write("flow \(flow.phase) heard「\(flow.heard)」 says「\(flow.message)」")
+        if let t = flow.ticket, t.nonce != asked.question { asked = (t.nonce, mic.strength) }
         Marks.show(flow)
         keys.active = flow.phase == .preview
     }
 
     // MARK: Finding problems
 
-    private var log: FileHandle?, written = "", reported = 0.0
+    private var log: FileHandle?, written = "", reported = 0.0, ticked = 0.0
     /// Started with --log and a path. The file then holds everything that was understood, so this is only
     /// for finding a problem together with the person.
     func record(to path: String) {
@@ -103,7 +114,7 @@ import SwiftUI
         mic.note = { [weak self] in self?.write("mic " + $0) }
         write("start")
     }
-    private func write(_ line: String) {
+    func write(_ line: String) {
         guard let log, line != written else { return }
         written = line
         log.write(Data("\(String(format: "%.2f", now())) \(line)\n".utf8))
@@ -119,6 +130,7 @@ import SwiftUI
     func listen() {
         listening = true
         awakeUntil = 0
+        mic.eager = false
         mic.start()
         flow.say(mode == .wake ? "叫一声「小糖」再说指令" : "在听，直接说")
         flow.warm()
@@ -133,6 +145,9 @@ import SwiftUI
     private func heard(_ versions: [String], _ final: Bool) {
         guard listening else { return }
         last = versions[0]
+        self.versions = versions
+        // `tick` says that nothing was heard.
+        if released > 0, final, Reply.noise(last) { return }
         var clean = versions
         for (i, v) in versions.enumerated() {
             guard let rest = Transcript.after("小糖", in: v) else { continue }
@@ -161,6 +176,7 @@ import SwiftUI
             guard !held else { return }
             held = true
             listening = true
+            mic.eager = true
             mic.start()
             // An open question stays on the panel, since the next words are probably the answer.
             if flow.phase == .idle { flow.say("在听，松开就执行") }
@@ -206,6 +222,12 @@ import SwiftUI
     // MARK: Events
 
     func tick() {
+        if log != nil {
+            // Nothing can be heard or clicked while the main thread is busy.
+            let late = now() - ticked - (busy ? 0.04 : 0.5)
+            if ticked > 0, late > 0.1 { write("busy for \(Int(late * 1000)) ms") }
+            ticked = now()
+        }
         if log != nil, listening, now() - reported > 1 {
             reported = now()
             write("mic " + mic.report())

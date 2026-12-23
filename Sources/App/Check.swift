@@ -6,9 +6,9 @@ import Core
 import Mac
 import Speech
 
-/// Checks on a real screen, started by hand or by CI. They speak to the same flow as the person does and
-/// compare the result with what the app itself reports. The log holds names from the Lab, Calculator and
-/// the test page only, never other windows, recordings or pictures.
+/// Checks on a real screen. They speak to the same flow as the person does and compare the result with what
+/// the app itself reports. The log holds names from the Lab, Calculator, TextEdit and the test page only,
+/// never other windows, recordings or pictures.
 @MainActor enum Check {
     static func status() {
         print(
@@ -29,6 +29,15 @@ import Speech
     }
     static func run(_ suite: String, _ s: Session, _ argument: String) async {
         setvbuf(stdout, nil, _IONBF, 0)
+        // As it is when it is new, whatever the person has chosen.
+        s.saves = false
+        (s.mode, s.direct, s.readsScreen) = (.always, false, true)
+        // Another one would hear the same words, and its panel lies in the same place.
+        let me = NSRunningApplication.current
+        for other in NSRunningApplication.runningApplications(withBundleIdentifier: me.bundleIdentifier ?? "")
+        where other != me { other.terminate() }
+        let pulse = Pulse()
+        if suite == "check-start" { await pause(5) }
         await s.hands.prepare()
         var ok = true
         switch suite {
@@ -74,15 +83,17 @@ import Speech
                 print("round \(round) memoryMB=\(memory())")
             }
         case "check-listen": ok = await Trial(s).listen()
+        case "check-start": print(pulse.moments)
         case "check-text": ok = await Trial(s).text()
         case "check-apps": ok = await Trial(s).apps()
-        case "check-page": print(page)
         case "check-read": ok = await Trial(s).read(argument)
         case "check-speech": ok = await speech(argument)
         default:
             print("unknown \(suite)")
             ok = false
         }
+        let slow = pulse.moments.filter { $0.ms > 100 }.map { "\($0.ms) ms at \($0.at)" }
+        print("the main thread was busy for \(pulse.longest) ms at most. \(slow.joined(separator: ", "))")
         print(ok ? "PASSED \(suite)" : "FAILED \(suite)")
         await s.hands.desktop.release()
         exit(ok ? 0 : 1)
@@ -92,8 +103,10 @@ import Speech
     static func panel(_ s: Session, _ picture: String) async -> Bool {
         guard let hand = Hand() else { return false }
         let panel = hand.panel
+        let shown = now()
         panel.orderFrontRegardless()
-        await pause(0.7)
+        await calm()
+        print("the panel is ready after \(Int((now() - shown) * 1000)) ms")
         var good = true
         func expect(_ what: String, _ ok: Bool) {
             print("\(ok ? "ok  " : "FAIL") panel \(what) [\(s.flow.message)] size=\(panel.frame.size)")
@@ -133,7 +146,6 @@ import Speech
         }
         if CGPreflightListenEventAccess(), Microphone.allowed {
             // Holding the key is only fast if the microphone is there before the first word.
-            let old = s.mode
             s.mode = .hold
             let start = now()
             hand.hold(61, true, .maskAlternate)
@@ -143,7 +155,7 @@ import Speech
             hand.hold(61, false)
             await pause(0.8)
             expect("let go", !s.listening && s.flow.message.hasPrefix("没听到"))
-            s.mode = old
+            s.mode = .always
         }
         let start = panel.frame.origin
         await hand.drag(170, 7, by: CGSize(width: -60, height: 60))
@@ -175,6 +187,15 @@ import Speech
                     ($0, w[kCGWindowOwnerName as String] as? String ?? "?")
                 }
             }, uniquingKeysWith: { a, _ in a })
+    }
+    /// Until there is nothing left to do. A window can only be clicked once it has been drawn.
+    static func calm() async {
+        var quick = 0
+        for _ in 0..<250 where quick < 8 {
+            let start = now()
+            await pause(0.02)
+            quick = now() - start < 0.05 ? quick + 1 : 0
+        }
     }
     static func pause(_ seconds: Double) async {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
@@ -276,6 +297,28 @@ private final class Box: @unchecked Sendable {
     private var stored: [String]?
     var value: [String]? { lock.withLock { stored } }
     func set(_ v: [String]) { lock.withLock { stored = v } }
+}
+
+/// Nothing can be clicked or heard while the main thread is busy, so every check watches that as well.
+private final class Pulse: @unchecked Sendable {
+    private let lock = NSLock(), begin = now()
+    private var worst = 0, list = [(at: Int, ms: Int)]()
+    var longest: Int { lock.withLock { worst } }
+    var moments: [(at: Int, ms: Int)] { lock.withLock { list } }
+    init() {
+        Task.detached(priority: .high) { [weak self] in
+            while let self {
+                let start = now()
+                await MainActor.run {}
+                let ms = Int((now() - start) * 1000)
+                self.lock.withLock {
+                    self.worst = max(self.worst, ms)
+                    if ms > 50 { self.list.append((Int((start - self.begin) * 1000), ms)) }
+                }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+    }
 }
 
 /// The mouse and the keyboard, as a person uses them on the panel. Places count from its top left corner, or
@@ -413,22 +456,15 @@ private final class Box: @unchecked Sendable {
     }
     private func median(_ list: [Int]) -> Int { list.isEmpty ? 0 : list.sorted()[list.count / 2] }
 
-    /// On a personal Mac another app in front means that somebody is there. On a test machine it is a
-    /// message of the system, and the app can come back.
-    private func inFront(_ pid: pid_t) async -> Bool {
-        for _ in 0..<30 {
-            guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != pid else {
-                return true
-            }
-            guard ProcessInfo.processInfo.environment["CI"] != nil else { return false }
-            print("in front: \(front.bundleIdentifier ?? "?")")
-            NSRunningApplication(processIdentifier: pid)?.activate()
-            try? await Task.sleep(nanoseconds: 300_000_000)
-        }
-        return false
+    /// Another app in front means that somebody is there.
+    private func inFront(_ pid: pid_t) -> Bool {
+        let front = NSWorkspace.shared.frontmostApplication
+        return front == nil || front?.processIdentifier == pid
     }
     /// Runs the phrases and compares the status line of the target after each.
-    private func table(_ name: String, _ pid: pid_t, _ rows: [(String, String)]) async -> Bool {
+    private func table(
+        _ name: String, _ pid: pid_t, _ rows: [(String, String)], while here: () -> Bool = { true }
+    ) async -> Bool {
         let begin = now()
         var failed = 0
         var plans = [Int]()
@@ -439,8 +475,8 @@ private final class Box: @unchecked Sendable {
             if q.contains("输入") || q == "全选" {
                 NSApp.windows.first { $0 is Panel }?.makeKeyAndOrderFront(nil)
             }
-            guard await inFront(pid) else {
-                print("\(name) stopped, another app came to the front")
+            guard inFront(pid), here() else {
+                print("\(name) stopped, something else came to the front")
                 return false
             }
             let t = await say(q)
@@ -490,33 +526,26 @@ private final class Box: @unchecked Sendable {
             ])
         return await answers(app.processIdentifier) && phrases
     }
-    /// Return and Escape, pressed while the test window has the keyboard. Escape is also the emergency stop
-    /// of programs that operate a Mac, such as one that started this check, so only a test machine gets it.
+    /// Return, pressed while the test window has the keyboard. Escape is left out: it is also the emergency
+    /// stop of programs that operate a Mac, such as one that may have started this check.
     private func answers(_ pid: pid_t) async -> Bool {
-        var ok = true
-        var keys: [(String, CGKeyCode, Bool)] = [("Return", 36, true)]
-        if ProcessInfo.processInfo.environment["CI"] != nil { keys.append(("Escape", 53, false)) }
-        for (name, code, want) in keys {
-            flow.submit("点分享")
-            await rest()
-            // An answer in the first moment would not be one.
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            // Without an open question the keys would go to whatever is in front.
-            guard flow.phase == .preview, flow.ticket?.snapshot.pid == pid, await inFront(pid) else {
-                print("FAIL \(name) not pressed [\(flow.message)]")
-                return false
-            }
-            let before = flow.acted
-            for down in [true, false] {
-                CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)?.post(tap: .cghidEventTap)
-            }
-            for _ in 0..<20 where flow.phase == .preview { try? await Task.sleep(nanoseconds: 50_000_000) }
-            await rest()
-            let right = (flow.acted > before) == want
-            print("\(right ? "ok  " : "FAIL") \(name) answers [\(flow.message)]")
-            ok = ok && right
+        flow.submit("点分享")
+        await rest()
+        // An answer in the first moment would not be one.
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // Without an open question the key would go to whatever is in front.
+        guard flow.phase == .preview, flow.ticket?.snapshot.pid == pid, inFront(pid) else {
+            print("FAIL Return not pressed [\(flow.message)]")
+            return false
         }
-        return ok
+        let before = flow.acted
+        for down in [true, false] {
+            CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: down)?.post(tap: .cghidEventTap)
+        }
+        for _ in 0..<20 where flow.phase == .preview { try? await Task.sleep(nanoseconds: 50_000_000) }
+        await rest()
+        print("\(flow.acted > before ? "ok  " : "FAIL") Return answers [\(flow.message)]")
+        return flow.acted > before
     }
     /// Recorded sentences, named 01 点分享.wav, spoken to the test window. Measures from the last sound to the
     /// highlighted plan and to the action.
@@ -540,9 +569,7 @@ private final class Box: @unchecked Sendable {
         var plans = [Int]()
         var acts = [Int]()
         for f in files {
-            var there = away
-            if !there { there = await inFront(app.processIdentifier) }
-            guard there else {
+            guard away || inFront(app.processIdentifier) else {
                 print("voice stopped, another app came to the front")
                 return false
             }
@@ -567,24 +594,32 @@ private final class Box: @unchecked Sendable {
         )
         return !plans.isEmpty
     }
-    /// Speaks through the loudspeaker into the microphone, which a test machine has joined by a virtual cable.
-    /// Everything takes the way it takes for a person: the mouse on the button, the sound, the words, the plan
-    /// and the action. Ends with the other two ways to listen.
+    /// Speaks through the loudspeaker of this Mac into its microphone. Everything takes the way it takes for
+    /// a person: the mouse on the button, the sound through the room, the words, the plan and the action.
+    /// Ends with the other two ways to listen.
     func listen() async -> Bool {
         let url = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Lab.app")
-        guard ProcessInfo.processInfo.environment["CI"] != nil, let hand = Hand(), AXIsProcessTrusted(),
-            let app = await open(url)
-        else { return false }
+        let (calculator, chrome) = ("com.apple.calculator", "com.google.Chrome")
+        let (mine, browser) = (!running(calculator), running(chrome))
+        guard let hand = Hand(), AXIsProcessTrusted(), let app = await open(url) else { return false }
         defer { app.terminate() }
+        defer { if mine { quit(calculator) } }
+        let lab = app.bundleIdentifier ?? ""
         s.hands.only = nil
         hand.panel.orderFrontRegardless()
-        var failed = 0
+        var (failed, stopped) = (0, false)
         var times = [Int]()
         func expect(_ what: String, _ ok: Bool, _ more: String = "") {
+            guard !stopped else { return }
             if !ok { failed += 1 }
             print("\(ok ? "ok  " : "FAIL") listen \(what) → [\(flow.message)] \(more)")
         }
         func voice(_ text: String) async {
+            // Any other app in front means that somebody is using the Mac.
+            guard !stopped, [lab, calculator, chrome].contains(front) else {
+                stopped = true
+                return
+            }
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/say")
             p.arguments = ["-v", "Tingting", text]
@@ -593,28 +628,41 @@ private final class Box: @unchecked Sendable {
                 do { try p.run() } catch { c.resume() }
             }
         }
-        /// Speaks, and waits until the panel says what was expected.
-        func tell(_ text: String, _ want: String, _ then: String = "", soft: Bool = false) async {
+        /// Speaks, and waits until the panel says what was expected, the target reports it and the right app
+        /// is in front.
+        @discardableResult func tell(
+            _ text: String, _ want: String, _ then: String = "", at id: String? = nil,
+            or question: String? = nil,
+            acts: Bool = false, soft: Bool = false
+        ) async -> Bool {
             let (planned, acted) = (flow.planned, flow.acted)
-            await voice((soft ? "[[volm 0.03]] " : "") + text)
+            await voice((soft ? "[[volm 0.2]] " : "") + text)
             var got = ""
-            for _ in 0..<150 {
+            func right() -> Bool {
+                if let question, flow.phase == .preview, flow.message.hasSuffix(question) { return true }
+                return flow.message.hasPrefix(want) && got == then && (id == nil || front == id)
+                    && (flow.acted > acted || id == nil && !acts)
+            }
+            for _ in 0..<150 where !stopped {
                 got = then.isEmpty ? "" : status(app.processIdentifier).flatMap(line) ?? "nothing"
-                if flow.message.hasPrefix(want), got == then, flow.heard.isEmpty { break }
+                if right(), flow.heard.isEmpty { break }
                 await Check.pause(0.05)
             }
             let last = max(flow.planned > planned ? flow.planned : 0, flow.acted > acted ? flow.acted : 0)
             if last > 0 { times.append(Int((last - s.lastVoice) * 1000)) }
             expect(
-                text, flow.message.hasPrefix(want) && got == then,
-                "\(got) heard=\(s.last) ms=\(times.last ?? 0)\(soft ? " soft" : "")")
+                text, right(),
+                "\(got) heard=\(right() ? s.last : s.versions.joined(separator: "/")) ms=\(times.last ?? 0)\(soft ? " soft" : "")"
+            )
+            return !stopped && right()
         }
         await hand.click(31, 31)
         expect("button", s.listening)
         // The first time the Chinese language pack is downloaded.
         for _ in 0..<240 where s.listening && !s.mic.running { await Check.pause(0.5) }
         expect("microphone", s.mic.running)
-        await Check.pause(1)
+        await Check.pause(2)
+        print("room \(s.mic.report())")
         for (text, want, then) in [
             ("往下滚", "向下滚一页 ✓", ""), ("回到顶部", "滚到最上面 ✓", ""), ("点分享", "点击「分享」", ""),
             ("确定", "点击「分享」 ✓", "pressed 分享 0"), ("点收藏", "有 2 个", ""), ("左边的", "点击「收藏」 ✓", "pressed 收藏 1"),
@@ -628,16 +676,29 @@ private final class Box: @unchecked Sendable {
         for (text, want) in [("往下翻半页", "向下滚半页 ✓"), ("点保存为模板", "点击「保存为模板」"), ("取消", "已取消")] {
             await tell(text, want, soft: true)
         }
-        for (text, want) in [
-            ("打开计算器", "打开「Calculator」 ✓"), ("切回去", "打开「Lab」 ✓"), ("打开 Chrome", "打开「Google Chrome」 ✓"),
-            ("切换到计算器", "打开「Calculator」 ✓"), ("关闭 Chrome", "退出「Google Chrome」"), ("确定", "退出「Google Chrome」 ✓"),
-        ] { await tell(text, want) }
+        await tell("打开计算器", "打开「", at: calculator)
+        await tell("切回去", "打开「", at: lab)
+        if browser {
+            await tell("打开 Chrome", "打开「", at: chrome)
+            await tell("切回去", "打开「", at: lab)
+            // The voice of macOS says Chrome so that it often comes out as pro or 所有. A question is fine then.
+            _ = await tell("切换到 Chrome", "", at: chrome, or: "吗？")
+            if flow.phase == .preview { await tell("确定", "打开「", at: chrome) }
+        }
+        await tell("切换到计算器", "打开「", at: calculator)
+        if mine {
+            // 确定 only to this question, never to one about a window of the person.
+            if await tell("退出计算器", "退出「") { await tell("确定", "退出「", acts: true) } else { flow.cancel() }
+            for _ in 0..<40 where running(calculator) { await Check.pause(0.05) }
+            expect("it is gone", !running(calculator))
+        }
         app.activate()
         await Check.pause(1)
         // Holding the right Option key.
         s.mode = .hold
         s.sleep()
-        for (text, want) in [("往下滚", "向下滚一页 ✓"), ("点分享", "点击「分享」"), ("确定", "点击「分享」 ✓")] {
+        for (text, want) in [("往下滚", "向下滚一页 ✓"), ("点分享", "点击「分享」"), ("确定", "点击「分享」 ✓")]
+        where !stopped {
             hand.hold(61, true, .maskAlternate)
             await Check.pause(0.3)
             await voice(text)
@@ -649,21 +710,24 @@ private final class Box: @unchecked Sendable {
         s.mode = .wake
         await hand.click(31, 31)
         await Check.pause(1)
-        await tell("往下滚", "")
-        expect("without the name", !flow.message.hasSuffix("✓"))
+        await voice("往下滚")
+        await Check.pause(1.5)
+        expect("往下滚, without the name", !flow.message.hasSuffix("✓"))
         await tell("小糖，往下滚", "向下滚一页 ✓")
         await tell("回到顶部", "滚到最上面 ✓")
         s.mode = .always
-        await tell("停止听", "已停止听")
+        await tell("停止听", "已停止")
         expect("stopped", !s.listening)
         let before = flow.acted
         await voice("往下滚")
         await Check.pause(1.5)
         expect("off means off", flow.acted == before)
+        s.sleep()
+        if stopped { print("listen stopped, another app came to the front") }
         print(
-            "listen failed=\(failed) from the last sound to the answer ms median=\(median(times)) max=\(times.max() ?? 0)"
+            "listen failed=\(failed) from the last sound to the answer ms median=\(median(times)) max=\(times.max() ?? 0) \(s.mic.report())"
         )
-        return failed == 0
+        return failed == 0 && !stopped
     }
     func calculator() async -> Bool {
         guard NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.calculator").isEmpty,
@@ -686,72 +750,123 @@ private final class Box: @unchecked Sendable {
         print("calculator shows \(digits.filter { $0.contains("39") })")
         return digits.contains("739")
     }
+    private var front: String { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "" }
+    private func running(_ id: String) -> Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
+    }
+    private func quit(_ id: String) {
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: id) { app.terminate() }
+    }
     /// A day at the desk with a system app: start it by its Chinese name, type with an input method on,
-    /// use its menus, switch away and back. Only for a test machine, because it uses the clipboard.
+    /// use its menus, switch away and back. 复制 is left out, because the clipboard belongs to the person.
     func text() async -> Bool {
-        guard ProcessInfo.processInfo.environment["CI"] != nil else { return false }
+        let (editor, calculator) = ("com.apple.TextEdit", "com.apple.calculator")
+        guard !running(editor), !running(calculator),
+            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: editor)
+        else {
+            print("TextEdit or Calculator is already open")
+            return true
+        }
+        defer { for id in [editor, calculator] { quit(id) } }
         var failed = 0
-        func front() -> String { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "" }
-        func body() -> String {
-            guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                let e = attribute(AXUIElementCreateApplication(pid), "AXFocusedUIElement")
-            else { return "" }
-            return attribute(e as! AXUIElement, "AXValue") as? String ?? ""
-        }
-        func windows() -> Int {
-            NSWorkspace.shared.frontmostApplication.map {
-                (attribute(AXUIElementCreateApplication($0.processIdentifier), "AXWindows") as? [AXUIElement]
-                    ?? []).count
-            } ?? 0
-        }
-        func area() -> Double {
-            guard let app = NSWorkspace.shared.frontmostApplication,
-                let w = attribute(AXUIElementCreateApplication(app.processIdentifier), "AXFocusedWindow"),
-                let raw = attribute(w as! AXUIElement, "AXSize")
-            else { return 0 }
+        func focused() -> (title: String, body: String, area: Double) {
+            guard let app = NSWorkspace.shared.frontmostApplication else { return ("", "", 0) }
+            let e = AXUIElementCreateApplication(app.processIdentifier)
+            let window = attribute(e, "AXFocusedWindow").map { $0 as! AXUIElement }
             var size = CGSize.zero
-            AXValueGetValue(raw as! AXValue, .cgSize, &size)
-            return size.width * size.height
+            if let raw = window.flatMap({ attribute($0, "AXSize") }) {
+                AXValueGetValue(raw as! AXValue, .cgSize, &size)
+            }
+            return (
+                window.flatMap { attribute($0, "AXTitle") } as? String ?? "",
+                attribute(e, "AXFocusedUIElement").flatMap { attribute($0 as! AXUIElement, "AXValue") }
+                    as? String ?? "", size.width * size.height
+            )
         }
-        func expect(_ q: String, _ test: () -> Bool, _ got: () -> String) async {
+        func expect(_ q: String, _ test: () -> Bool) async {
             let t = await say(q)
             var ok = false
             for _ in 0..<30 {
                 ok = test()
                 if ok { break }
-                try? await Task.sleep(nanoseconds: 100_000_000)
+                await Check.pause(0.1)
             }
             if !ok { failed += 1 }
             print(
-                "\(ok ? "ok  " : "FAIL") text \(q) planMS=\(t.plan) actMS=\(t.act) [\(flow.message)] \(ok ? "" : "got \(got()), trace: \(await s.hands.desktop.trace)")"
+                "\(ok ? "ok  " : "FAIL") text \(q) planMS=\(t.plan) actMS=\(t.act) [\(flow.message)]\(ok ? "" : " \(front) \(focused()), trace: \(await s.hands.desktop.trace)")"
             )
         }
-        await expect("打开文本编辑", { front() == "com.apple.TextEdit" }, front)
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        await expect("新建", { windows() > 0 && !(body() != "") }, { "\(windows()) windows" })
-        print("input method on: \(Keyboard.pinyin())")
-        await expect("输入Hello 你好，world", { body() == "Hello 你好，world" }, body)
-        await expect("全选", { true }, body)
-        await expect(
-            "复制", { NSPasteboard.general.string(forType: .string) == "Hello 你好，world" },
-            { NSPasteboard.general.string(forType: .string) ?? "" })
-        await expect("按右箭头", { true }, body)
-        await expect("粘贴", { body() == "Hello 你好，worldHello 你好，world" }, body)
-        await expect("撤销", { body() == "Hello 你好，world" }, body)
-        await expect("按退格三次", { body() == "Hello 你好，wo" }, body)
-        await expect("打开计算器", { front() == "com.apple.calculator" }, front)
-        await expect("切回去", { front() == "com.apple.TextEdit" }, front)
-        await expect("输入 again", { body().hasSuffix("again") }, body)
-        await expect("切换到计算器", { front() == "com.apple.calculator" }, front)
-        await expect("退出计算器", { front() != "com.apple.calculator" }, front)
-        await expect("打开文本编辑", { front() == "com.apple.TextEdit" }, front)
-        let before = windows()
-        await expect("最小化窗口", { true }, front)
-        await expect("新建窗口", { windows() > before }, { "\(windows()) windows" })
-        let small = area()
-        await expect("最大化窗口", { area() > small * 1.5 }, { "\(small) \(area())" })
-        await expect("打开文件菜单", { true }, front)
-        await expect("按 esc", { true }, front)
+        func at(_ id: String) -> () -> Bool { { front == id } }
+        await expect("打开文本编辑", at(editor))
+        await Check.pause(1.5)
+        // Everything is typed into this file, so nothing of the person is touched and nothing asks to be saved.
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("SugarDive check.txt")
+        try? Data().write(to: file)
+        _ = try? await NSWorkspace.shared.open([file], withApplicationAt: url, configuration: .init())
+        func mine() -> Bool { front == editor && focused().title.contains("SugarDive check") }
+        for _ in 0..<50 where !mine() { await Check.pause(0.1) }
+        await expect("新建") { front == editor && !mine() && focused().body.isEmpty }
+        await expect("关闭窗口", mine)
+        let restore = Keyboard.current()
+        defer { restore() }
+        func type(_ steps: [(String, String?)]) async -> Bool {
+            for (q, want) in steps {
+                guard mine() else {
+                    print("FAIL text stopped before \(q), \(front) \(focused().title)")
+                    return false
+                }
+                await expect(q) { want == nil || focused().body == want }
+            }
+            return true
+        }
+        guard
+            await type([
+                ("输入Hello 你好，world", "Hello 你好，world"), ("按退格三次", "Hello 你好，wo"), ("全选", nil),
+                ("输入二二得四", "二二得四"), ("撤销", nil), ("输入 again", nil),
+            ])
+        else { return false }
+        // The same with each input method that the person uses. It has to work as before afterwards.
+        func nihao() async -> Bool {
+            let before = focused().body
+            for code: CGKeyCode in [45, 34, 4, 0, 31, 49] where mine() {
+                for down in [true, false] {
+                    CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)?.post(
+                        tap: .cghidEventTap)
+                }
+                await Check.pause(0.08)
+            }
+            await Check.pause(0.4)
+            let after = focused().body
+            print("     typing nihao by hand: \(before) → \(after)")
+            return after.dropFirst(before.count).contains("你好")
+        }
+        for method in Keyboard.methods() {
+            guard mine(), method.use() else { continue }
+            await Check.pause(0.5)
+            print("input method \(method.name)")
+            guard await nihao() else {
+                print("     it does not start from here")
+                continue
+            }
+            guard
+                await type([
+                    ("全选", nil), ("输入二二得四", "二二得四"), ("输入Hello 你好，world", "二二得四Hello 你好，world"),
+                ])
+            else { return false }
+            let works = await nihao()
+            print("\(works ? "ok  " : "FAIL") text the input method still works")
+            if !works { failed += 1 }
+        }
+        restore()
+        await expect("打开计算器", at(calculator))
+        await expect("切回去", mine)
+        await expect("切换到计算器", at(calculator))
+        await expect("退出计算器") { front != calculator }
+        await expect("打开文本编辑", at(editor))
+        await expect("最小化窗口") { !mine() }
+        await expect("新建窗口") { focused().area > 0 && !mine() }
+        let small = focused().area
+        await expect("最大化窗口") { focused().area > small * 1.5 }
         print("text failed=\(failed)")
         return failed == 0
     }
@@ -780,10 +895,6 @@ private final class Box: @unchecked Sendable {
             default: expect(q, !needed, "not here")
             }
         }
-        func running(_ id: String) -> Bool {
-            !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
-        }
-        func front() -> String { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "" }
         let calculator = "com.apple.calculator"
         let mine = running(calculator)
         var steps = [("打开计算器", calculator), ("切回去", lab.bundleIdentifier ?? "")]
@@ -801,7 +912,7 @@ private final class Box: @unchecked Sendable {
             // It has to stay there, too.
             await Check.pause(0.4)
             expect(
-                q, front() == id && flow.message.hasSuffix("✓"),
+                q, front == id && flow.message.hasSuffix("✓"),
                 "[\(flow.message)] planMS=\(t.plan) allMS=\(ms)")
         }
         if !mine {
@@ -835,21 +946,31 @@ private final class Box: @unchecked Sendable {
         print("apps failed=\(failed)")
         return failed == 0
     }
-    /// The test page in a browser that is already showing it, given by bundle identifier.
+    /// The test page in a browser that is already showing it, given by its process.
     func web(_ id: String) async -> Bool {
-        let all = NSRunningApplication.runningApplications(withBundleIdentifier: id)
-        guard let app = all.max(by: { ($0.launchDate ?? .distantPast) < ($1.launchDate ?? .distantPast) })
-        else { return false }
-        for _ in 0..<50
-        where NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier {
+        guard let app = pid_t(id).flatMap(NSRunningApplication.init(processIdentifier:)) else { return false }
+        for _ in 0..<50 where NSWorkspace.shared.frontmostApplication != app {
             app.activate()
-            try? await Task.sleep(nanoseconds: 100_000_000)
+            await Check.pause(0.1)
+        }
+        // Never another page, which could be anything.
+        func here() -> Bool {
+            guard let w = attribute(AXUIElementCreateApplication(app.processIdentifier), "AXFocusedWindow")
+            else {
+                return false
+            }
+            return (attribute(w as! AXUIElement, "AXTitle") as? String)?.contains("SugarDive check") == true
+        }
+        for _ in 0..<100 where !here() { await Check.pause(0.1) }
+        guard here() else {
+            print("web \(app.bundleIdentifier ?? id) does not show the test page")
+            return false
         }
         s.hands.only = app.processIdentifier
         await s.hands.arrived(app)
-        print("web \(id) after arriving: \(await s.hands.desktop.trace)")
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        return await table(
+        print("web \(app.bundleIdentifier ?? id) after arriving: \(await s.hands.desktop.trace)")
+        await Check.pause(1.5)
+        let passed = await table(
             "web", app.processIdentifier,
             [
                 ("点分享", "pressed share"), ("点右边的收藏", "pressed right"), ("左边的", "pressed left"),
@@ -858,7 +979,12 @@ private final class Box: @unchecked Sendable {
                 ("点选项二", "picked 选项二"),
                 ("滚到底部", "scrolled bottom"), ("点底部按钮", "pressed bottom"), ("回到顶部", "scrolled top"),
                 ("往下翻半页", "scrolled middle"),
-            ])
+            ], while: here)
+        guard here(), inFront(app.processIdentifier) else { return false }
+        _ = await say("关闭标签页")
+        for _ in 0..<20 where here() { await Check.pause(0.1) }
+        print("\(here() ? "FAIL" : "ok  ") web 关闭标签页 [\(flow.message)]")
+        return passed && !here()
     }
     /// Reads an app without touching it: how much has a name, and whether saying a name leads back to it.
     /// One that is already open stays open.
@@ -899,13 +1025,6 @@ private final class Box: @unchecked Sendable {
             print(
                 "read \(id) round=\(round) ms=\(ms) \(await s.hands.desktop.trace) active=\(active.count) named=\(named.count) unique=\(once.count) found=\(found.count) menu=\(w.menu.elements.count) apps=\(w.apps.elements.count)"
             )
-            // Names can be personal, so they are only listed on a test machine.
-            if round == 3, ProcessInfo.processInfo.environment["CI"] != nil {
-                let missed = once.filter { a in !found.contains { $0.id == a.id } }
-                for a in missed {
-                    print("  missed \(a.role) \(a.names) → \(Finder(w).resolve("点" + a.label))".prefix(400))
-                }
-            }
             if round == 3 { return !e.isEmpty && found.count * 10 >= once.count * 9 }
             try? await Task.sleep(nanoseconds: 700_000_000)
         }

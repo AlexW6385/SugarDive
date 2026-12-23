@@ -42,6 +42,8 @@ public enum Echo: Equatable, Sendable {
     public var phraseEnded: () -> Void = {}
     /// The person asked to stop listening.
     public var sleep: () -> Void = {}
+    /// Whether the last phrase was much softer than the request it seems to answer.
+    public var faint: () -> Bool = { false }
     public private(set) var job: Task<Void, Never>?
     /// When the last request came in, was understood and was carried out. For measuring.
     public private(set) var received = 0.0, planned = 0.0, acted = 0.0
@@ -65,6 +67,12 @@ public enum Echo: Equatable, Sendable {
     public func hearing(_ versions: [String], settled: Bool = false, at t: Double = now()) {
         self.settled = settled
         guard let text = versions.first else { return }
+        if Reply.noise(text) {
+            guard !heard.isEmpty else { return }
+            (heard, others, draft) = ("", [], nil)
+            changed()
+            return
+        }
         if text == heard {
             others = Array(versions.dropFirst())
             return
@@ -95,10 +103,11 @@ public enum Echo: Equatable, Sendable {
                 labels = Array(Set(names).sorted().prefix(70))
                 // People say Chrome, not Google Chrome.
                 let list = world.apps.elements
+                var seen = Set<String>()
                 apps = (list.filter { $0.state == "running" } + list.filter { $0.state != "running" }).flatMap
                 {
                     $0.names.prefix(2).map { $0.split(separator: " ").last.map(String.init) ?? $0 }
-                }
+                }.filter { seen.insert(key($0)).inserted }
             }
             if !heard.isEmpty {
                 predict()
@@ -205,7 +214,8 @@ public enum Echo: Equatable, Sendable {
         guard !text.isEmpty else { return }
         switch Reply.of(text) {
         case .confirm where ticket != nil:
-            confirm(spoken: spoken)
+            // From somewhere else in the room, or from a video.
+            if spoken, faint() { changed() } else { confirm(spoken: spoken) }
             return
         case .stop, .cancel:
             // The first stop ends what is going on, a second one ends listening.
@@ -239,7 +249,9 @@ public enum Echo: Equatable, Sendable {
             return
         default: break
         }
-        if gate.phase == .preview || gate.phase == .executing, let more = Reply.next(text) {
+        if gate.phase == .preview || gate.phase == .executing,
+            let more = Reply.next(text) ?? (spoken ? slurred(versions) : nil)
+        {
             rest = rest.map { "\($0)，然后\(more)" } ?? more
             since = now()
             if let t = ticket, gate.phase == .preview { ask(t.plan) }
@@ -321,6 +333,13 @@ public enum Echo: Equatable, Sendable {
                     guard retry(outcome), now() < deadline else { break }
                     try await Task.sleep(nanoseconds: 150_000_000)
                 }
+                // 切换到 can only mean an app, so the pixels of the window do not help.
+                if case .unknown = outcome, let open = Finder(w).others(for: spoken ? versions : [text]) {
+                    (world, lastPhrase) = (w, text)
+                    present(open.count == 1 ? .act(open[0]) : .choose(open), w)
+                    if !choices.isEmpty { say("没听清是哪个应用，说编号，或再说一次") }
+                    return
+                }
                 // Some apps draw their text themselves. An exact match there beats a guess.
                 if phrase == text, guessing(outcome), !Reply.negated(text),
                     let seen = try await desk.readText(w)
@@ -353,8 +372,14 @@ public enum Echo: Equatable, Sendable {
             }
         }
     }
+    /// 然后连左边的收藏 was 然后点左边的收藏.
+    private func slurred(_ versions: [String]) -> String? {
+        let steps = versions.compactMap(Reply.after)
+        return steps.isEmpty ? nil : world.flatMap { sounding(steps, $0)?.0 }
+    }
     /// What was probably said, going by the sound. Always a question.
     private func sounding(_ versions: [String], _ w: World) -> (String, Outcome, Ask?)? {
+        let versions = versions.map { Reply.after($0) ?? $0 }
         var phrases = [Finder(w, last: last?.target).sounding(versions, follow: asked != nil)].compactMap {
             $0
         }

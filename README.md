@@ -59,7 +59,7 @@ Recognition, reading and translation happen on the Mac, and nothing is sent anyw
 
 ```bash
 swift test       # Scripts/swift test when only the Command Line Tools are installed
-Scripts/check    # on the screen, about three minutes. Keep hands off the Mac meanwhile
+Scripts/check    # on the screen and aloud, about eight minutes. Keep hands off the Mac meanwhile
 ```
 
-`Scripts/check` works in Lab.app and Calculator, and opens System Settings and Font Book to read them. Every push runs the same on a test machine, and more: TextEdit, Chrome, Firefox and Safari, and a conversation through the microphone, which is connected to the loudspeaker there.
+`Scripts/check` works in Lab.app, Calculator, TextEdit and a test page in the browsers that are installed, reads System Settings and Font Book, and speaks to the microphone through the loudspeaker. It closes what it has opened, and leaves the settings, the clipboard and the volume as they were. One part alone: `Scripts/check listen`, or any other name listed at its top.

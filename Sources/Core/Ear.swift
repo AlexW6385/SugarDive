@@ -14,18 +14,21 @@ struct Ear {
         let text: String, sounds: [Int]
     }
     private var syllables = [String](), numbers = [String: Int]()
-    private var openers = [Part](), pointers = [Part](), whole = [Part](), names = [Part](),
-        elsewhere = [Part]()
+    private var openers = [Part](), pointers = [Part](), launchers = [Part](), whole = [Part]()
+    private var names = [Part](), menus = [Part](), apps = [Part]()
 
-    /// `names` are in the window, where a position can come before them. `elsewhere` are menus and apps.
-    /// `short` are answers that make sense right now, such as 左边的 or 确定.
-    init(names: [String], elsewhere: [String], short: [String]) {
-        openers = Words.openers.map { part($0) }
+    /// `names` are in the window, where a position can come before them. `short` are answers that make sense
+    /// right now, such as 左边的 or 确定.
+    init(names: [String], menus: [String], apps: [String], short: [String]) {
+        let plain = Words.openers.filter { !Words.launchers.contains($0) }
+        openers = plain.map { part($0) }
         // 点左边的 and 点第二个 are said in one breath, so both together are one beginning.
-        pointers = Words.openers.flatMap { o in Words.pointers.map { part(o + $0) } }
+        pointers = plain.flatMap { o in Words.pointers.map { part(o + $0) } }
+        launchers = (Words.launchers + ["打开", "关闭", "关掉"]).map { part($0) }
         whole = (Ear.commands + short).map { part($0) }
         self.names = names.map { part($0) }
-        self.elsewhere = elsewhere.map { part($0) }
+        self.menus = menus.map { part($0) }
+        self.apps = apps.map { part($0) }
     }
     private static let commands =
         Words.whole + Command.named.keys.filter { $0.count > 1 && $0.allSatisfy(\.han) }
@@ -70,7 +73,13 @@ struct Ear {
             if share < best?.share ?? .infinity { best = (cost, share, phrase(), sure) }
         }
         for w in whole {
-            let cost: Double = edits(w.sounds.count, n) { apart[w.sounds[$0]][$1] }
+            var cost: Double = edits(w.sounds.count, n) { apart[w.sounds[$0]][$1] }
+            // A soft first syllable gets lost between the mouth and the microphone: 回去 was 切回去.
+            if w.sounds.count == n + 1, n > 1,
+                zip(w.sounds.dropFirst(), 0...).allSatisfy({ apart[$0][$1] == 0 })
+            {
+                cost = 0.5
+            }
             offer(cost, w.sounds.count, w.text, cost == 0 || (cost < 0.35 && w.sounds.count > 3))
         }
         // The best beginning for every place where the name could start.
@@ -84,9 +93,13 @@ struct Ear {
         }
         let plain = beginnings(openers)
         let placed = beginnings(pointers)
+        // 切换到所有 was an app, never the button 搜索.
+        let launch = beginnings(launchers)
         // What is on screen is few and in sight. A menu item or an app has to sound more like itself, which a
         // long and well heard beginning such as 切换到 would hide.
-        for (list, starts, limit) in [(names, [plain, placed], 1), (elsewhere, [plain], 0.4)] {
+        for (list, starts, limit) in [
+            (names, [plain, placed], 1), (menus, [plain], 0.4), (apps, [launch], 0.4),
+        ] {
             for name in list {
                 let m = name.sounds.count
                 // From the end, so that the row holds every part of the phrase the name could fill.

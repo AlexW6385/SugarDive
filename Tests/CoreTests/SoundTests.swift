@@ -37,12 +37,65 @@ import Testing
         let (f, done) = await say([heard])
         #expect(result(f, done) == want, "\(heard): \(f.message)")
     }
-    // 所有 only sounds a little like 缩放. A well heard 切换到 must not hide that.
-    let (g, _) = await say(["切换到所有", "切换到"])
-    #expect(g.ticket == nil, "\(g.message)")
+    // 所有 sounds a little like 缩放 and 搜索, but only an app can be meant. One other app is open.
+    let (g, _) = await say(["切换到所有", "切换到锁", "切换到"])
+    #expect(result(g, []) == "open Safari ?", "\(g.message)")
     // A real word that sounds like it keeps its meaning.
     let (f, done) = await say(["连接"], [Element(1, "AXButton", ["连接"], box(10, 10))])
     #expect(result(f, done) == "press 1")
+}
+@MainActor @Test func anAppThatWasNotUnderstoodCanBeChosen() async {
+    let desk = FakeDesk(world())
+    desk.world.apps = Index(
+        apps.map { Element($0.id, "app", $0.names, state: "running", place: .app) }, names)
+    let flow = Flow(desk)
+    func hear(_ versions: [String]) async {
+        flow.finish(versions)
+        for _ in 0..<4 {
+            await flow.job?.value
+            await Task.yield()
+        }
+    }
+    await hear(["切换到所有"])
+    #expect(flow.choices.map { $0.target!.label } == ["Safari", "微信", "系统设置", "备忘录", "Visual Studio Code"])
+    #expect(flow.message.hasPrefix("没听清是哪个应用"))
+    await hear(["第二个"])
+    #expect(desk.done == ["open 微信"])
+    // One that comes much closer than the others is the one.
+    desk.world.front = apps[0]
+    await hear(["切换到pro", "切换到from", "切换到Prom"])
+    #expect(desk.done.last == "open Google Chrome")
+    // 打开 can mean anything, so it is not answered with a list.
+    await hear(["打开所有"])
+    #expect(flow.choices.isEmpty && flow.message.hasPrefix("没"))
+}
+@MainActor @Test func theGuessWhileSpeakingCounts() async {
+    func f(_ final: String, _ guess: String?) -> [String] {
+        Transcript.final(final.components(separatedBy: "/"), after: guess)
+    }
+    #expect(f("切换到处用/切换到用", "切换到Chrome") == ["切换到处用", "切换到用", "切换到Chrome"])
+    // Only the beginning, the same, a verb alone, or far too short.
+    for (final, guess) in [
+        ("退出计算器", "退出计算"), ("往下滚/往下拐", "往下拐"), ("打卡备忘录", "打开"), ("在备注里输入你好", "在被"), ("点分享", nil), ("点分享", ""),
+    ] as [(String, String?)] {
+        #expect(f(final, guess) == final.components(separatedBy: "/"), "\(final)")
+    }
+    let (g, done) = await say(f("切换到处用/切换到所有/切换到", "切换到Safari"))
+    #expect(done == ["open Safari"], "\(g.message)")
+}
+@MainActor @Test func aLostFirstSyllableIsAskedAbout() async {
+    let plain = [Element(1, "AXButton", ["分享"], box(10, 10))]
+    for (heard, want) in [("回去/去", "open Safari ?"), ("建标签页", "press New Tab ?"), ("示编号", "nothing")] {
+        let (f, done) = await say(heard.components(separatedBy: "/"), plain)
+        #expect(result(f, done) == want, "\(heard): \(f.message)")
+    }
+}
+@MainActor @Test func aMisheardStepIsStillAStep() async {
+    let (f, done) = await say(["然后连左边的收藏"], after: "点分享")
+    #expect(f.message == "点击「分享」，然后点左边的收藏" && done.isEmpty)
+    // Alone it is that step, and nothing is made of the 然后.
+    let (g, _) = await say(["然后连左边的收藏"])
+    #expect(result(g, []) == "press 6 ?", "\(g.message)")
 }
 @MainActor @Test func unclearCommandsAreAskedAbout() async {
     for (heard, want) in [

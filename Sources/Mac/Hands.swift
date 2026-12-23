@@ -88,6 +88,14 @@ import CoreAudio
         list += running.filter { !known.contains($0.key) }.map {
             Library.App(id: $0.key, names: Library.names($0.value), url: $0.value)
         }
+        // The ones used last are the likeliest to be asked for.
+        var used = [String]()
+        for pid in recent {
+            guard let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier, !used.contains(id)
+            else { continue }
+            used.append(id)
+        }
+        list = used.compactMap { id in list.first { $0.id == id } } + list.filter { !used.contains($0.id) }
         var urls = [Int: URL]()
         var items = [Element]()
         for app in list {
@@ -247,23 +255,22 @@ import CoreAudio
 }
 
 @MainActor public enum Keyboard {
-    /// For checks: turns on the pinyin input method that comes with macOS.
-    public static func pinyin() -> Bool {
-        let all = TISCreateInputSourceList(nil, true)?.takeRetainedValue() as? [TISInputSource] ?? []
-        let mine = all.filter { s in
-            guard let raw = TISGetInputSourceProperty(s, kTISPropertyInputSourceID) else { return false }
-            return (Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String).hasPrefix(
-                "com.apple.inputmethod.SCIM")
+    /// For checks: the input methods that the person has turned on, and how to switch to each.
+    public static func methods() -> [(name: String, use: () -> Bool)] {
+        let all = TISCreateInputSourceList(nil, false)?.takeRetainedValue() as? [TISInputSource] ?? []
+        return all.compactMap { s in
+            func text(_ key: CFString) -> String {
+                guard let raw = TISGetInputSourceProperty(s, key) else { return "" }
+                return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+            }
+            guard text(kTISPropertyInputSourceType) == kTISTypeKeyboardInputMode as String else { return nil }
+            return (text(kTISPropertyInputSourceID), { TISSelectInputSource(s) == noErr })
         }
-        for s in mine { TISEnableInputSource(s) }
-        return mine.contains { TISSelectInputSource($0) == noErr } && plainNeeded
     }
-    private static var plainNeeded: Bool {
-        guard let now = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
-            let raw = TISGetInputSourceProperty(now, kTISPropertyInputSourceType)
-        else { return false }
-        return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String != kTISTypeKeyboardLayout
-            as String
+    /// For checks: the way back to what is selected now.
+    public static func current() -> () -> Void {
+        let old = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+        return { if let old { TISSelectInputSource(old) } }
     }
     /// Switches to a plain layout when an input method is active. Returns what to restore.
     static func plain() -> TISInputSource? {

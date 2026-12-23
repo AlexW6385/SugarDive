@@ -360,6 +360,33 @@ extension Flow {
     await f.tell("确定")
     #expect(f.message == "现在没有要确认的")
 }
+@MainActor @Test func aNoiseIsNoAnswer() async {
+    let (f, d) = make()
+    f.warm()
+    for _ in 0..<5 { await Task.yield() }
+    var ended = false
+    f.phraseEnded = { ended = true }
+    // What the recognizer makes of a chair or of typing.
+    f.hearing(["嗯", "滚", "是", "对"], settled: true, at: 100)
+    f.tick(103)
+    #expect(!ended && f.heard.isEmpty && f.message.isEmpty)
+    // It also comes right before what somebody says, and must not cut that off.
+    f.hearing(["嗯"], at: 104)
+    f.hearing(["嗯点分享"], at: 104.4)
+    f.finish()
+    await f.job?.value
+    #expect(f.ticket.map { short($0.plan) } == "press 8")
+    f.hearing(["嗯嗯"], settled: true, at: now())
+    f.tick(now() + 2)
+    #expect(f.ticket != nil && d.done.isEmpty)
+    // 好的 from the other end of the room does not count, from the person it does.
+    f.faint = { true }
+    await f.tell("好的")
+    #expect(f.ticket != nil && d.done.isEmpty)
+    f.faint = { false }
+    await f.tell("好的")
+    #expect(d.done == ["press 8"])
+}
 @MainActor @Test func repeating() async {
     let (f, d) = make()
     await f.tell("下翻半页")

@@ -177,6 +177,10 @@ final class Host: NSHostingView<Control> {
 }
 
 MainActor.assumeIsolated {
+    if CommandLine.arguments.last == "--check-page" {
+        print(Check.page)
+        exit(0)
+    }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     let delegate = Delegate()

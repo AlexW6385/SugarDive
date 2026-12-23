@@ -107,7 +107,7 @@ public enum Reply: Equatable, Sendable {
         for (reply, words) in [
             (
                 Reply.confirm,
-                "确定 确认 好 好的 好啊 好吧 对 对的 对对 是 是的 没错 可以 行 执行 就这个 就它 就是它 就是这个 点吧 嗯 ok okay yes yep sure confirm"
+                "确定 确认 好 好的 好啊 好吧 对 对的 对对 是 是的 没错 可以 行 执行 就这个 就它 就是它 就是这个 点吧 ok okay yes yep sure confirm"
             ), (.cancel, "取消 算了 不要 不要了 不用了 不用 别 别点 放弃 不点了 隐藏编号 关闭编号 隐藏网格 关闭网格 cancel nevermind"),
             (.wrong, "不 不对 不是 错了 说错了 不是这个 不对不对 不不不 no wrong"), (.stop, "停 停下 停止 停一下 别动 住手 stop"),
             (
@@ -153,6 +153,11 @@ public enum Reply: Equatable, Sendable {
         }
         return .request
     }
+    /// A chair, a cough or the keyboard often comes back from the recognizer as 嗯. It never means yes here.
+    public static func noise(_ text: String) -> Bool {
+        let k = key(text)
+        return k.allSatisfy { "嗯呃额啊哦噢喔唔哎诶欸哼嘿 ".contains($0) } || ["um", "uh", "hm", "hmm", "mm"].contains(k)
+    }
     /// 点右边，不，左边的: what was said before the correction, and what replaces it.
     public static func correction(_ text: String) -> (before: String, after: String)? {
         let k = key(text)
@@ -189,14 +194,15 @@ public enum Reply: Equatable, Sendable {
     private static let verbs =
         "(?=点|按|选|双击|右键|右击|输入|打字|搜|查|打开|启动|切|关|退出|往|向|滚|翻|拖|把|回|复制|粘贴|全选|保存|撤销|删|新建)"
     /// 然后点评论, said after a pause, goes on from what was asked before.
-    static func next(_ text: String) -> String? {
+    static func next(_ text: String) -> String? { after(text).flatMap { asks($0) ? $0 : nil } }
+    /// What follows a 然后 at the beginning, whatever it is.
+    static func after(_ text: String) -> String? {
         guard
             let r = text.range(
                 of: "^[ ,，。]*((然后再|然后|接着再|接着|随后|之后再)[ ,，]*|再" + verbs + "|(and )?then )",
                 options: [.regularExpression, .caseInsensitive]), r.upperBound < text.endIndex
         else { return nil }
-        let step = String(text[r.upperBound...])
-        return asks(step) ? step : nil
+        return String(text[r.upperBound...])
     }
     /// 然后呢 and 然后他说 ask for nothing, and 按钮 is a thing although it begins with 按.
     private static func asks(_ step: String) -> Bool {

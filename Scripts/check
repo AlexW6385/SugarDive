@@ -1,24 +1,20 @@
 #!/bin/bash
-# On-screen checks. They operate the test window, Calculator and a test page, and compare what the app
-# reports with what was asked for. Keep hands off the mouse and keyboard meanwhile.
-# Usage: Scripts/check [lab|calculator|apps|panel|microphone|speech|voice|soak|read <bundle id>|text|web|listen]
-# Without a name it runs everything that is safe on a personal Mac and keeps a log in Runs.
-# text, web and listen change settings or start their own browsers, so they only run on a test machine.
+# On-screen checks. They operate the test window, Calculator, TextEdit and a test page, and compare what
+# the app reports with what was asked for. Keep hands off the mouse and keyboard meanwhile.
+# Usage: Scripts/check [panel|lab|calculator|apps|text|web|read <bundle id>|microphone|speech|voice|listen|soak]
+# Without a name it runs everything but soak and keeps a log in Runs. listen speaks aloud.
 set -u
 cd "$(dirname "$0")/.."
 app="$PWD/SugarDive.app"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 run() {
-  local pid guard status
-  # Started from a terminal the app would use the permissions of the terminal. A test machine has none of
-  # its own and gives them to the shell.
-  if [[ -n ${CI:-} ]]; then "$app/Contents/MacOS/SugarDive" "$@" & pid=$!
-  else : > "$work/out"; open -n -W --stdout "$work/out" "$app" --args "$@" & pid=$!; fi
+  local pid guard
+  # Started directly it would use the permissions of the terminal instead of its own.
+  : > "$work/out"; open -n -W --stdout "$work/out" "$app" --args "$@" & pid=$!
   ( sleep "${LIMIT:-180}"; kill -9 $pid; pkill -f 'SugarDive --check' ) 2> /dev/null & guard=$!
-  wait $pid; status=$?
+  wait $pid
   pkill -P $guard; kill $guard 2> /dev/null; wait $guard 2> /dev/null
-  [[ -n ${CI:-} ]] && return $status
   cat "$work/out"; grep -q "^PASSED" "$work/out"
 }
 # Sentences read by a voice of macOS, one file each.
@@ -32,6 +28,7 @@ case ${1:-all} in
   calculator) run --check-calculator ;;
   apps) run --check-apps ;;
   microphone) run --check-microphone ;;
+  text) run --check-text ;;
   panel) mkdir -p Runs; run --check-panel "$PWD/Runs/panel.png" ;;
   read) run --check-read "$2" ;;
   speech)
@@ -49,53 +46,53 @@ case ${1:-all} in
     say_all apps 打开计算器 切回去 ${browser[@]+"${browser[@]}"}
     run --check-voice "$work/talk" && run --check-voice "$work/quiet" && run --check-voice "$work/apps"
     ;;
-  text) [[ -n ${CI:-} ]] && run --check-text ;;
   listen)
-    [[ -n ${CI:-} ]] || exit 1
-    # A virtual cable carries what the loudspeaker plays to the microphone.
-    (brew install --cask blackhole-2ch; brew install switchaudio-osx) > /dev/null 2>&1
-    sudo killall coreaudiod; sleep 3
-    for end in output input; do SwitchAudioSource -t $end -s "BlackHole 2ch"; done
-    osascript -e 'set volume output volume 80 input volume 80'
-    # The machine comes without dictation and without permission to recognize speech, and nobody is there to click.
-    defaults write com.apple.assistant.support "Dictation Enabled" -int 1
-    for db in {"$HOME",}"/Library/Application Support/com.apple.TCC/TCC.db"; do
-      sudo sqlite3 "$db" "create temp table t as select * from access where service = 'kTCCServiceMicrophone';
-        update t set service = 'kTCCServiceSpeechRecognition'; insert or replace into access select * from t;"
-    done
-    sudo killall tccd; sleep 1
-    sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app"
-    LIMIT=500 run --check-listen
+    # Aloud, so that the microphone hears it through the room. The volume is set back in any case.
+    read -r volume muted < <(osascript -e 'set v to get volume settings' -e '(output volume of v as text) & " " & (output muted of v as text)')
+    trap '[[ $volume == [0-9]* ]] && osascript -e "set volume output volume $volume output muted $muted"; rm -rf "$work"' EXIT
+    osascript -e 'set volume output volume 50 output muted false'
+    LIMIT=400 run --check-listen
     ;;
   web)
-    [[ -n ${CI:-} ]] || exit 1
     page="$work/check.html"
-    "$app/Contents/MacOS/SugarDive" --check-page | grep -v '^PASSED' > "$page"
+    "$app/Contents/MacOS/SugarDive" --check-page > "$page"
     status=0
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --no-first-run --no-default-browser-check \
-      --user-data-dir="$work/chrome" "file://$page" > /dev/null 2>&1 &
-    sleep 10; run --check-web com.google.Chrome || status=1; pkill -f 'Google Chrome'
-    mkdir -p "$work/firefox"
-    printf 'user_pref("%s",%s);\n' browser.aboutwelcome.enabled false datareporting.policy.dataSubmissionEnabled false \
-      termsofuse.bypassNotification true > "$work/firefox/user.js"
-    /Applications/Firefox.app/Contents/MacOS/firefox -no-remote -profile "$work/firefox" "file://$page" > /dev/null 2>&1 &
-    sleep 12; run --check-web org.mozilla.firefox || status=1; pkill -f firefox
-    open -a Safari "$page"; sleep 6; run --check-web com.apple.Safari || status=1; pkill Safari
+    # Browsers with an empty profile of their own, next to the one that may be open.
+    chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    if [[ -x $chrome ]]; then
+      "$chrome" --user-data-dir="$work/chrome" --no-first-run --no-default-browser-check --use-mock-keychain "file://$page" > /dev/null 2>&1 & browser=$!
+      sleep 5; run --check-web $browser || status=1; kill $browser
+    fi
+    firefox=/Applications/Firefox.app/Contents/MacOS/firefox
+    if [[ -x $firefox ]]; then
+      mkdir -p "$work/firefox"
+      printf 'user_pref("%s",%s);\n' browser.aboutwelcome.enabled false datareporting.policy.dataSubmissionEnabled false \
+        termsofuse.bypassNotification true > "$work/firefox/user.js"
+      "$firefox" -no-remote -profile "$work/firefox" "file://$page" > /dev/null 2>&1 & browser=$!
+      sleep 8; run --check-web $browser || status=1; kill $browser
+    fi
+    # Safari has only one profile, so it gets one more page, which is closed again.
+    before=$(pgrep -x Safari)
+    open -a Safari "$page"; sleep 4; run --check-web "$(pgrep -x Safari)" || status=1
+    [[ -n $before ]] || kill "$(pgrep -x Safari)"
     exit $status
     ;;
   all)
     mkdir -p Runs
     log="Runs/check-$(date +%s).log"
+    # The checks close an open SugarDive, because it would hear the same words.
+    was=$(pgrep -f "^$app/Contents/MacOS/SugarDive")
     { sw_vers -productVersion; git describe --always --dirty; } > "$log"
     run --request | tee -a "$log"
-    for name in panel lab calculator apps microphone speech voice "read com.apple.systempreferences" "read com.apple.FontBook"; do
+    for name in panel lab calculator apps text web "read com.apple.systempreferences" "read com.apple.FontBook" microphone speech voice listen; do
       echo "== $name" | tee -a "$log"
       # shellcheck disable=SC2086
       Scripts/check $name | tee -a "$log"
     done
+    [[ -z $was ]] || open "$app"
     grep -E '^(PASSED|FAILED)' "$log" | sort | uniq -c
     echo "Saved $log"
     ! grep -q '^FAILED' "$log"
     ;;
-  *) sed -n '2,6p' "$0"; exit 2 ;;
+  *) sed -n '2,5p' "$0"; exit 2 ;;
 esac

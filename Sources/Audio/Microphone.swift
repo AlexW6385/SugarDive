@@ -19,7 +19,11 @@ public final class Microphone {
     /// Something the person should know while listening goes on.
     public var hint: (String) -> Void = { _ in }
     /// What happens in here, step by step. Only set to find a problem.
-    public var note: ((String) -> Void)?
+    public var note: ((String) -> Void)? { didSet { gate.tracing = note != nil } }
+    /// While a key is held somebody wants to speak, so the softest sound is enough to begin.
+    public var eager = false { didSet { gate.eager = eager } }
+    /// The loudest moment of the words that were heard last. Zero when unknown.
+    public private(set) var strength: Float = 0
     /// Names on screen and command words. They bias the on-device recognizer and are not stored.
     public var vocabulary: () -> [String] = { [] }
     public private(set) var active = false
@@ -36,8 +40,8 @@ public final class Microphone {
     private struct Part {
         let id: Int, task: SFSpeechRecognitionTask, opened: Double, versions: [String], done: Bool
     }
-    /// Of the current phrase, in the order they were spoken.
-    private var parts = [Int: Part](), serial = 0
+    /// Of the current phrase, in the order they were spoken, and how loud each one was.
+    private var parts = [Int: Part](), serial = 0, tops = [Int: Float]()
     private var observer: NSObjectProtocol?, sink: AVAudioSinkNode?, failures = [Double]()
     private var started = 0, opened = 0, retried = false
 
@@ -123,7 +127,7 @@ public final class Microphone {
         guard format.sampleRate > 0, format.channelCount > 0,
             let mono = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 1)
         else { throw Missing() }
-        gate.close()
+        _ = gate.close()
         gate.reset()
         // A tap hands over sound in pieces of 100 ms, which is too coarse to notice a pause quickly. A sink
         // gets it as the hardware does, about every 10 ms. It runs on the audio thread, so it only copies.
@@ -168,7 +172,7 @@ public final class Microphone {
     /// How often the microphone was opened, and what arrived since the last question.
     public func report() -> String {
         defer { gate.count = .init() }
-        return "opened \(opened) times, \(gate.count), floor \(gate.background)"
+        return "opened \(opened) times, \(gate.count), floor \(gate.background) \(gate.trace())"
     }
     /// For checks: opens the microphone for a moment, without recognizing anything.
     public func probe(_ seconds: Double) async -> String {
@@ -198,7 +202,7 @@ public final class Microphone {
         case .pause:
             DispatchQueue.main.async {
                 self.note?("pause")
-                self.gate.close()?.endAudio()
+                self.finish()
             }
         }
     }
@@ -207,43 +211,53 @@ public final class Microphone {
         active = true
         take(buffer)
     }
-    private func begin() {
+    /// Usually the sound comes from the gate while somebody speaks. `again` is a part that was kept.
+    private func begin(again: (id: Int, sound: [AVAudioPCMBuffer])? = nil) {
         guard active, let recognizer else { return }
-        serial += 1
-        let id = serial
+        if again == nil { serial += 1 }
+        let id = again?.id ?? serial
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = true
         request.addsPunctuation = false
-        request.contextualStrings = vocabulary()
+        request.contextualStrings = again == nil ? vocabulary() : []
         let task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             DispatchQueue.main.async {
                 guard let self, self.active else { return }
+                let over = error != nil || result?.isFinal == true
                 // A request that has ended hears nothing more, so the next word needs a new one.
-                if error != nil || result?.isFinal == true { self.gate.drop(request) }
+                if over { self.gate.drop(request) }
+                let sound = over ? self.gate.kept(request) : nil
                 self.note?(
                     "part \(id) final \(result?.isFinal == true) \(result?.transcriptions.map(\.formattedString) ?? []) \(error.map { "\(($0 as NSError).domain) \(($0 as NSError).code)" } ?? "")"
                 )
                 guard let part = self.parts[id] else { return }
-                if let result {
-                    var seen = Set<String>()
-                    let versions = result.transcriptions.map(\.formattedString).filter {
-                        !$0.isEmpty && seen.insert($0).inserted
-                    }
-                    self.update(id, versions.isEmpty ? part.versions : versions, result.isFinal)
-                } else if let error {
-                    if part.versions.isEmpty {
-                        self.parts[id] = nil
-                        if self.gate.voiced { self.hint("听到了声音，但没听出字，再说一次") }
-                    }
-                    self.update(id, part.versions, true)
-                    self.judge(error as NSError)
+                var versions = [String]()
+                for t in result?.transcriptions ?? [] where !t.formattedString.isEmpty {
+                    if !versions.contains(t.formattedString) { versions.append(t.formattedString) }
                 }
+                if versions.isEmpty { versions = part.versions }
+                self.update(id, versions, over)
+                if over, versions.isEmpty {
+                    // Now and then the recognizer finds nothing in a clear phrase, but does the second time.
+                    if let sound, again == nil, error.map({ ($0 as NSError).code == 1110 }) ?? true {
+                        self.begin(again: (id, sound))
+                    } else if sound != nil || again != nil {
+                        self.hint("听到了声音，但没听出字，再说一次")
+                    }
+                }
+                if let error { self.judge(error as NSError) }
             }
         }
         parts[id] = Part(id: id, task: task, opened: now(), versions: [], done: false)
-        gate.open(request)
-        began()
+        if let again {
+            note?("part \(id) once more")
+            for b in again.sound { request.append(b) }
+            request.endAudio()
+        } else {
+            gate.open(request)
+            began()
+        }
     }
     /// Most errors only mean that there were no words, as after a cough. The others must not pass in
     /// silence, because then nothing that is said has any effect.
@@ -259,7 +273,10 @@ public final class Microphone {
         }
     }
     private func update(_ id: Int, _ versions: [String], _ done: Bool) {
-        if let p = parts[id] {
+        if done, Reply.noise(versions.first ?? "") {
+            parts[id] = nil
+        } else if let p = parts[id] {
+            let versions = done ? Transcript.final(versions, after: p.versions.first) : versions
             parts[id] = Part(id: id, task: p.task, opened: p.opened, versions: versions, done: done)
         }
         let list = parts.values.sorted { $0.id < $1.id }
@@ -268,13 +285,20 @@ public final class Microphone {
     }
     /// The phrase is over. Whatever is said from now on belongs to the next one.
     public func next() {
+        finish()
+        strength = parts.values.filter { !$0.versions.isEmpty }.compactMap { tops[$0.id] }.max() ?? 0
+        tops = [:]
         let old = parts
         parts = [:]
-        gate.close()?.endAudio()
         for p in old.values where !p.done { p.task.cancel() }
     }
-    /// Asks for the final transcript of the current phrase.
-    public func finish() { gate.close()?.endAudio() }
+    /// Asks for the final transcript of what was said so far.
+    public func finish() {
+        let (request, top) = gate.close()
+        guard let request else { return }
+        tops[serial] = top
+        request.endAudio()
+    }
     private func close() {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
@@ -299,9 +323,11 @@ final class VoiceGate: @unchecked Sendable {
     /// What arrived so far, for checks.
     struct Count { var buffers = 0, steps = 0, loud = 0, power: Float = 0 }
     var count = Count()
+    var eager = false
     var background: Float { lock.withLock { floor } }
     /// The part that ended last was loud for long enough and without gaps, as speech is. Typing is not.
-    var voiced: Bool { lock.withLock { total >= 15 && total * 5 >= length * 3 } }
+    var voiced: Bool { lock.withLock { spoken } }
+    private var spoken: Bool { total >= 15 && total * 5 >= length * 3 }
     /// Pieces of sound since the microphone was opened, and the loudest moment.
     var sofar: (pieces: Int, peak: Float) { lock.withLock { (pieces, peak) } }
     private var pieces = 0, peak: Float = 0
@@ -309,28 +335,50 @@ final class VoiceGate: @unchecked Sendable {
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recent = [AVAudioPCMBuffer](), waiting = false, floor: Float = 1e-5
+    /// The sound of the open part, and of the one before it if that was speech. In memory, for seconds.
+    private var said = [AVAudioPCMBuffer]()
+    private var ended: (request: SFSpeechAudioBufferRecognitionRequest, sound: [AVAudioPCMBuffer])?
     /// Loudness is judged in steps of 20 ms, however long the buffers are. These count steps.
-    private var run = 0, silence = 0, spoke = 0, total = 0, length = 0
+    private var silence = 0, spoke = 0, total = 0, length = 0
+    /// Before somebody speaks: how clearly, for how many steps, and which of the last ones were loud.
+    private var evidence: Float = 0, run = 0, window: UInt32 = 0
+    /// The loudest step of this part.
+    private var top: Float = 0
     private var latest: Float?
     private var sum: Float = 0, samples = 0
+    /// To find a problem: the loudness of every step from 0 (-70 dB) to 9, as a letter where it was taken for
+    /// speech.
+    var tracing = false
+    private var steps = [UInt8]()
+    func trace() -> String {
+        lock.withLock {
+            defer { steps = [] }
+            return String(decoding: steps, as: UTF8.self)
+        }
+    }
 
     func open(_ new: SFSpeechAudioBufferRecognitionRequest) {
         lock.withLock {
             for b in recent { new.append(b) }
-            recent = []
+            // A quarter of a second before the first loud step is enough for listening again.
+            let short = Int(
+                0.45 * (recent.last?.format.sampleRate ?? 0) / Double(recent.last?.frameLength ?? 1))
+            (said, recent) = (recent.suffix(short), [])
             request = new
             waiting = false
-            (silence, spoke, total, length) = (0, 0, 0, 0)
+            (silence, spoke, total, length, top) = (0, 0, 0, 0, 0)
         }
     }
     /// The request has ended by itself.
     func drop(_ old: SFSpeechAudioBufferRecognitionRequest) {
+        lock.withLock { if request === old { clear() } }
+    }
+    /// What was said in a part, if it was speech.
+    func kept(_ part: SFSpeechAudioBufferRecognitionRequest) -> [AVAudioPCMBuffer]? {
         lock.withLock {
-            guard request === old else { return }
-            request = nil
-            recent = []
-            waiting = false
-            run = 0
+            guard let e = ended, e.request === part else { return nil }
+            ended = nil
+            return e.sound
         }
     }
     /// The loudness of the last step, for every fourth one.
@@ -340,22 +388,31 @@ final class VoiceGate: @unchecked Sendable {
             return latest
         }
     }
-    @discardableResult func close() -> SFSpeechAudioBufferRecognitionRequest? {
+    /// The request that was open, and the loudest moment in it.
+    func close() -> (SFSpeechAudioBufferRecognitionRequest?, Float) {
         lock.withLock {
-            defer {
-                request = nil
-                recent = []
-                waiting = false
-                run = 0
-            }
-            return request
+            defer { clear() }
+            return (request, top)
         }
+    }
+    private func clear() {
+        // Longer than any phrase would be a video or a conversation.
+        if let request, spoken, length < 400 { ended = (request, said) }
+        request = nil
+        (recent, said) = ([], [])
+        waiting = false
+        (evidence, run, window) = (0, 0, 0)
     }
     func take(_ buffer: AVAudioPCMBuffer) -> Event? {
         guard let data = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return nil }
         let step = max(1, Int(buffer.format.sampleRate / 50))
         return lock.withLock {
-            if let request { request.append(buffer) } else { keep(buffer) }
+            if let request {
+                request.append(buffer)
+                if length < 400 { said.append(buffer) }
+            } else {
+                keep(buffer)
+            }
             count.buffers += 1
             pieces += 1
             var out: Event?
@@ -363,28 +420,33 @@ final class VoiceGate: @unchecked Sendable {
                 sum += data[i] * data[i]
                 samples += 1
                 guard samples == step else { continue }
-                let loud = level(sum / Float(step))
-                peak = max(peak, sum / Float(step))
+                let power = sum / Float(step)
+                let bar = bar(power)
+                peak = max(peak, power)
                 count.steps += 1
-                count.loud += loud ? 1 : 0
-                count.power = max(count.power, sum / Float(step))
-                if count.steps % 4 == 0 { latest = sum / Float(step) }
+                count.loud += power > bar ? 1 : 0
+                count.power = max(count.power, power)
+                if count.steps % 4 == 0 { latest = power }
+                if tracing {
+                    let level = power > 1e-9 ? max(0, min(9, Int((10 * log10(power) + 70) / 5))) : 0
+                    steps.append(UInt8(level) + (power > bar ? 97 : 48))
+                }
                 (sum, samples) = (0, 0)
-                if let e = hear(loud), e != .loud || out == nil { out = e }
+                if let e = hear(power, bar), e != .loud || out == nil { out = e }
             }
             return out
         }
     }
-    private func hear(_ loud: Bool) -> Event? {
+    private func hear(_ power: Float, _ bar: Float) -> Event? {
         guard request != nil else {
-            // A click of the mouse is shorter than any syllable.
-            run = loud ? run + 1 : 0
-            guard run >= 3, !waiting else { return nil }
+            guard begins(power, bar), !waiting else { return nil }
             waiting = true
             return .onset
         }
         length += 1
-        if loud {
+        top = max(top, power)
+        // 25 dB below the voice is the room or the end of an echo, even where that is not quiet.
+        if power > max(bar, top * 0.003) {
             (silence, spoke, total) = (0, spoke + 1, total + 1)
             return .loud
         }
@@ -394,19 +456,34 @@ final class VoiceGate: @unchecked Sendable {
         (silence, spoke) = (0, 0)
         return .pause
     }
-    /// The first syllable is over before anybody knows that it was one, so half a second is kept.
+    /// A tenth of a second of clear sound, or soft sound during most of half a second. A key or the mouse is
+    /// over before that. Nothing is lost by waiting, because the sound before is kept.
+    private func begins(_ power: Float, _ bar: Float) -> Bool {
+        let loud = power > bar
+        window = (window << 1 | (loud ? 1 : 0)) & 0x1FF_FFFF
+        if eager { return window & 7 == 7 }
+        if loud {
+            evidence += min(15, 10 * log10(power / bar))
+            run += 1
+        } else {
+            evidence = max(0, evidence - 6)
+            if evidence == 0 { run = 0 }
+        }
+        return (evidence >= 60 && run >= 5) || window.nonzeroBitCount >= 14
+    }
+    /// The first syllable is over before anybody knows that it was one, so most of a second is kept.
     private func keep(_ buffer: AVAudioPCMBuffer) {
         recent.append(buffer)
-        let limit = Int(0.5 * buffer.format.sampleRate / Double(buffer.frameLength)) + 1
+        let limit = Int(0.8 * buffer.format.sampleRate / Double(buffer.frameLength)) + 1
         // Once a request is on its way nothing may be dropped any more.
         if !waiting, recent.count > limit { recent.removeFirst(recent.count - limit) }
     }
-    /// Compares with a background level that follows quiet sound quickly and loud sound slowly. A soft
-    /// voice in front of a laptop can be as low as 0.002, so in a quiet room little is enough. In a loud one
-    /// people raise their voice, but not by as much.
-    func level(_ power: Float) -> Bool {
+    /// What counts as loud: a background level that follows quiet sound quickly and loud sound slowly, and
+    /// some distance. A soft voice in front of a laptop can be as low as 0.002, so in a quiet room little is
+    /// enough. In a loud one people raise their voice, but not by as much.
+    func bar(_ power: Float) -> Float {
         // Some devices send exact zeros while nobody speaks, from which nothing could grow.
         floor = power < floor ? max(floor * 0.8 + power * 0.2, 1e-7) : min(floor * 1.004, 1e-3)
-        return power > min(max(floor * 6, 2e-6), max(4e-4, floor * 2.5))
+        return min(max(floor * 6, 2e-6), max(4e-4, floor * 2.5))
     }
 }
