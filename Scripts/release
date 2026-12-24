@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 Scripts/package
-if strings -a SugarDive.app/Contents/MacOS/SugarDive | grep -F "$HOME"; then echo 'The app names folders of this Mac'; exit 1; fi
+if grep -aqF "$HOME" SugarDive.app/Contents/MacOS/SugarDive; then echo 'The app names folders of this Mac'; exit 1; fi
 rm -f SugarDive.zip
 ditto -c -k --keepParent SugarDive.app SugarDive.zip
 shasum -a 256 SugarDive.zip

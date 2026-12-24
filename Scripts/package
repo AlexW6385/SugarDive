@@ -17,6 +17,9 @@ for product in SugarDive Lab; do
   cp "$out/$product" "$target/MacOS/$product.new"
   # Debugging symbols name the folders of this Mac.
   strip -S -x "$target/MacOS/$product.new"
+  otool -l "$target/MacOS/$product.new" | awk '/LC_RPATH/ { getline; getline; print $2 }' | sort -u | while read -r path; do
+    case $path in "$PWD"*) install_name_tool -delete_rpath "$path" "$target/MacOS/$product.new" 2> /dev/null ;; esac
+  done
   mv -f "$target/MacOS/$product.new" "$target/MacOS/$product"
   cat > "$target/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
