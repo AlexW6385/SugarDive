@@ -359,6 +359,26 @@ public enum Prompt {
         + examples.map { turn("user", $0.0) + turn("assistant", $0.1) }.joined()
     /// Neither the screen nor the words can end a turn and write an answer themselves.
     private static func plain(_ text: String) -> String { text.replacingOccurrences(of: "<|", with: "< |") }
+    /// The first of two steps: one sentence out of the Chinese and the English transcript, before anything is
+    /// decided. `names` are apps and controls that could have been meant.
+    public static func joining(_ both: String, names: [String]) -> String {
+        let rule = """
+            你负责还原用户说的一句话。同一段声音有中文和英文两种识别结果，用户可能说中文、英文，或中文夹英文。听错的部分是读音相近的乱字。
+            选对的部分，拼成用户真正说的那一句，保持原来的语言，不翻译，不回答，不添加。英文名字优先从「可能提到的名字」里选。只写这一句。
+            """
+        func turn(_ zh: String, _ en: String, _ names: String) -> String {
+            "中文识别：\(zh)\n英文识别：\(en)\n可能提到的名字：\(names)"
+        }
+        let examples = [
+            (turn("打开思珀提费", "dark eye Spotify", "Spotify、Mail"), "打开Spotify"),
+            (turn("往下翻一点", "one shot from Eden", "Mail、Notes"), "往下翻一点"),
+            (turn("普利斯克漏斯贼斯", "please close this", "Mail、Notes"), "please close this"),
+            (turn("把那个瑞德密点开", "but not a read me again", "README、Issues"), "把那个README点开"),
+        ]
+        return self.turn("system", rule) + examples.map { self.turn("user", $0.0) + self.turn("assistant", $0.1) }.joined()
+            + self.turn("user", plain(both) + "\n可能提到的名字：" + plain(names.prefix(30).joined(separator: "、")))
+            + "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+    }
     /// Everything up to the words of the person. It can be read before they are spoken.
     public static func beginning(_ s: Scene) -> String {
         if s.question {

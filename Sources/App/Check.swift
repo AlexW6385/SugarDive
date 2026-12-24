@@ -72,19 +72,22 @@ import Speech
         let scene = Scene(World(shot, apps: apps, front: apps.elements[0]))
         s.engine.start()
         for _ in 0..<600 where s.engine.state != .ready { await pause(0.1) }
-        var right = [0, 0], spent = [0.0, 0.0]
+        let names = apps.elements.map(\.label) + window.map(\.label).filter { $0.allSatisfy(\.isASCII) }
+        var right = [0, 0, 0], spent = [0.0, 0.0, 0.0]
         for p in list {
             let e = English(p.en, surer: p.enScore > p.zhScore + 0.05, score: p.enScore, chinese: p.zhScore)
-            for (i, words) in [e.surer ? p.en : p.zh, e.both(p.zh) ?? p.zh].enumerated() {
+            for (i, given) in [e.surer ? p.en : p.zh, e.both(p.zh) ?? p.zh, "中文识别：\(p.zh)\n英文识别：\(p.en)"].enumerated() {
                 let start = now()
+                // Two steps: first one sentence out of both, then what to do.
+                let words = i == 2 ? (try? await s.engine.join(given, names: names)) ?? p.zh : given
                 let answer = (try? await s.engine.think(scene, words)) ?? "failed"
                 spent[i] += now() - start
                 let ok = p.want.contains { answer.lowercased().hasPrefix($0.lowercased()) }
                 right[i] += ok ? 1 : 0
-                print("\(i == 0 ? "one " : "both") \(ok ? "ok  " : "MISS") \(p.zh) | \(p.en) → \(answer.replacingOccurrences(of: "\n", with: " / "))")
+                print("\(["one ", "both", "join"][i]) \(ok ? "ok  " : "MISS") \(p.zh) | \(p.en) \(i == 2 ? "= \(words) " : "")→ \(answer.replacingOccurrences(of: "\n", with: " / "))")
             }
         }
-        print("one \(right[0]) both \(right[1]) of \(list.count), \(spent.map { String(format: "%.2f s", $0 / Double(list.count)) })")
+        print("one \(right[0]) both \(right[1]) join \(right[2]) of \(list.count), \(spent.map { String(format: "%.2f s", $0 / Double(list.count)) })")
         return true
     }
     /// Downloads the model as a new Mac would, into the folder of -modelFolder, and keeps pictures of the card.

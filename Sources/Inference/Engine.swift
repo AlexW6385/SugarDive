@@ -218,6 +218,22 @@ import Foundation
         }
         return text
     }
+    /// One sentence out of two transcripts, see `Prompt.joining`.
+    public func join(_ both: String, names: [String]) async throws -> String {
+        if state == .off { start() }
+        guard let starting else { throw Problem.unavailable }
+        try await starting.value
+        used = now()
+        let start = now()
+        let answer = try await completion(
+            [
+                "stream": true, "prompt": Prompt.joining(both, names: names), "n_predict": 60, "temperature": 0,
+                "cache_prompt": true, "grammar": #"root ::= [^\n]{1,120}"#, "stop": ["<|im_end|>"],
+            ], start: start)
+        guard let text = answer["content"] as? String, !text.isEmpty else { throw Problem.invalid }
+        note("joined → \(text), \(Engine.spent(answer, since: start))")
+        return text
+    }
     // Measure first content separately. Only a complete, validated response may reach the executor.
     private func completion(_ body: [String: Any], start: Double) async throws -> [String: Any] {
         let (bytes, response) = try await session.bytes(for: request("completion", body, timeout: 14))

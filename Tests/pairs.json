@@ -14,5 +14,9 @@
   {"zh": "先别放了停一下", "en": "she and be a fan", "zhScore": 0.87, "enScore": 0.15, "want": ["click Pause", "key space", "key pause"]},
   {"zh": "换下一个视频", "en": "fun shy ego", "zhScore": 0.9, "enScore": 0.14, "want": ["click Next"]},
   {"zh": "帮我把这个存到收藏里", "en": "bomb what should go soon", "zhScore": 0.86, "enScore": 0.18, "want": ["click 收藏"]},
-  {"zh": "切到微信看看", "en": "cheat our way sheen", "zhScore": 0.9, "enScore": 0.16, "want": ["open WeChat"]}
+  {"zh": "切到微信看看", "en": "cheat our way sheen", "zhScore": 0.9, "enScore": 0.16, "want": ["open WeChat"]},
+  {"zh": "在搜索框里输入海楼卧的", "en": "is I saw what can you should hello world", "zhScore": 0.55, "enScore": 0.4, "want": ["type hello world"]},
+  {"zh": "帮我搜一下泰勒斯威夫特的new album", "en": "bomb who so easy ha Taylor Swift the new album", "zhScore": 0.5, "enScore": 0.45, "want": ["search "]},
+  {"zh": "帮我打开克肉木然后搜一下天气", "en": "bang what a kite Chrome run how so easy Santa", "zhScore": 0.6, "enScore": 0.35, "want": ["open Google Chrome"]},
+  {"zh": "可以帮我把那个扫饿打开吗", "en": "could you bang what an a Safari die came up", "zhScore": 0.5, "enScore": 0.4, "want": ["open Safari"]}
 ]
