@@ -62,6 +62,10 @@ extension Desk { public var report: String { get async { "" } } }
     public var changed: () -> Void = {}
     /// The phrase is complete. The microphone should start a new one.
     public var transcribed: (String) -> Void = { _ in }
+    /// The same sound is still being heard as English.
+    public var alsoHearing: () -> Bool = { false }
+    private var english: English?
+    public func hearingEnglish(_ e: English) { english = e }
     public var recognizing: () -> Bool = { false }
     public var phraseEnded: () -> Void = {}
     /// The person asked to stop listening.
@@ -215,6 +219,8 @@ extension Desk { public var report: String { get async { "" } } }
                         phraseEnded()
                         cancel("没能听完整句，请再说一次")
                     }
+                } else if !complete, alsoHearing() {
+                    // It is given up after a moment by the microphone.
                 } else if settled || steady >= 0.5 {
                     finish()
                 }
@@ -241,6 +247,7 @@ extension Desk { public var report: String { get async { "" } } }
         ahead = (words, scene, answer)
     }
     public func discardSpeech() {
+        english = nil
         heard = ""
         others = []
         draft = nil
@@ -350,27 +357,39 @@ extension Desk { public var report: String { get async { "" } } }
             others = Array(final.dropFirst())
         }
         guard !heard.isEmpty else { return }
-        let versions = Transcript.alternatives([heard] + others, apps: apps)
+        var versions = Transcript.alternatives([heard] + others, apps: apps)
+        let foreign = english
+        english = nil
+        if let foreign {
+            trace("ENGLISH「\(foreign.text)」 surer=\(foreign.surer) request=\(foreign.request)")
+            versions = foreign.joining(versions, names: apps + labels)
+        }
         // Recognition is less sure than the screen. Take the first version that makes sense here.
-        let text = world.map { sensible(versions, $0) } ?? heard
+        var text = world.map { sensible(versions, $0) } ?? heard
+        // Neither means anything exact here. A whole English request is then for the model to understand.
+        if text == heard, let foreign, foreign.request, let world, !fits(text, world) { text = foreign.text }
         trace("HEARD「\(text)」 of \(versions.count) versions: \(versions.joined(separator: " / "))")
+        let shown = foreign != nil && versions.contains(text) ? text : versions.first ?? text
         heard = ""
         others = []
         settled = false
         draft = nil
-        transcribed(versions.first ?? text)
+        transcribed(shown)
         phraseEnded()
         submit(text, spoken: true, versions: versions)
     }
     private func sensible(_ versions: [String], _ w: World) -> String {
         if let first = versions.first, Reader.question(first) || !Reader.search(first).isEmpty || Reader.searchPrefix(first) { return first }
         return Finder(w, last: last?.target).sensible(versions, follow: asked != nil) { text in
-            if self.answers(text) || !Reader.typing(text).isEmpty { return true }
-            switch self.answer(text, w, guesses: false).0 {
-            case .act(let p): return p.sure
-            case .choose: return true
-            default: return false
-            }
+            self.fits(text, w)
+        }
+    }
+    private func fits(_ text: String, _ w: World) -> Bool {
+        if answers(text) || !Reader.typing(text).isEmpty { return true }
+        switch answer(text, w, guesses: false).0 {
+        case .act(let p): return p.sure
+        case .choose: return true
+        default: return false
         }
     }
     /// A short answer. A number only is one while there are numbers to choose from.

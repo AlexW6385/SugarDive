@@ -85,6 +85,15 @@ import SwiftUI
             guard let flow = self?.flow else { return [] }
             return Transcript.expected(flow.labels, apps: flow.apps, after: flow.heard)
         }
+        mic.englishVocabulary = { [weak self] in
+            guard let flow = self?.flow else { return [] }
+            return English.expected(flow.labels, apps: flow.apps)
+        }
+        mic.heardEnglish = { [weak self] english in
+            guard let self, listening else { return }
+            flow.hearingEnglish(english)
+        }
+        flow.alsoHearing = { [weak self] in self?.mic.hearingEnglish == true }
         mic.failed = { [weak self] why in
             self?.flow.discardSpeech()
             self?.listening = false

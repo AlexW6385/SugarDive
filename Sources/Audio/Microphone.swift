@@ -24,6 +24,12 @@ public final class Microphone {
     public private(set) var strength: Float = 0
     /// Names on screen and command words. They bias the on-device recognizer and are not stored.
     public var vocabulary: () -> [String] = { [] }
+    /// The same for the English one.
+    public var englishVocabulary: () -> [String] = { [] }
+    /// What the English recognizer makes of the current phrase. Comes shortly after the Chinese transcript.
+    public var heardEnglish: (English) -> Void = { _ in }
+    /// It still listens to a part of this phrase.
+    public var hearingEnglish: Bool { !translating.isEmpty }
     public private(set) var active = false
     /// Sound is coming in. Right after `start` it can still be missing permissions or a language pack.
     public var recognizing: Bool { parts.values.contains { !$0.done } }
@@ -41,6 +47,11 @@ public final class Microphone {
     /// Chinese hears English names as well.
     private static let chinese = Locale(identifier: "zh-CN")
     private var recognizer = SFSpeechRecognizer(locale: chinese)
+    /// A recognizer knows one language. Each part of a phrase goes to this one as well when it is over.
+    private static let american = Locale(identifier: "en-US")
+    private var second = SFSpeechRecognizer(locale: american), asked = false
+    private var translating = [Int: SFSpeechRecognitionTask]()
+    private var foreign = [Int: (text: String, surer: Bool)]()
     private struct Part {
         let id: Int, task: SFSpeechRecognitionTask, opened: Double, versions: [String], done: Bool
     }
@@ -74,7 +85,72 @@ public final class Microphone {
             guard allowed else { return fail("需要麦克风和语音识别权限") }
             if !ready { await install() }
             if active, turn == started { open() }
+            // Chinese works without it, so nobody waits for this.
+            if !secondReady, !asked {
+                asked = true
+                await installSecond()
+            }
         }
+    }
+    private var secondReady: Bool {
+        second?.supportsOnDeviceRecognition == true && second?.isAvailable == true
+    }
+    private func installSecond() async {
+        #if compiler(>=6.2)
+            if #available(macOS 26, *) {
+                let module = DictationTranscriber(locale: Microphone.american, preset: .shortDictation)
+                do {
+                    try await AssetInventory.assetInstallationRequest(supporting: [module])?.downloadAndInstall()
+                } catch { note?("english download \(error)") }
+                second = SFSpeechRecognizer(locale: Microphone.american)
+            }
+        #endif
+        note?("english ready \(secondReady)")
+        if !secondReady { hint("英文听写包没装好，现在只听中文。可在「系统设置 › 键盘 › 听写」里添加英文") }
+    }
+    private static func sureness(_ t: SFTranscription?) -> Float {
+        guard let s = t?.segments, !s.isEmpty else { return 0 }
+        return s.map(\.confidence).reduce(0, +) / Float(s.count)
+    }
+    /// Has the sound of one part heard as English. Whatever goes wrong here only means that there is no English.
+    private func translate(_ id: Int, _ sound: [AVAudioPCMBuffer], against chinese: Float) {
+        guard secondReady, let second, translating[id] == nil else { return }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = false
+        request.addsPunctuation = false
+        request.contextualStrings = englishVocabulary()
+        let begun = now()
+        let task = second.recognitionTask(with: request) { [weak self] result, error in
+            DispatchQueue.main.async {
+                guard let self, self.translating[id] != nil, error != nil || result?.isFinal == true else { return }
+                self.translating[id] = nil
+                let text = result?.bestTranscription.formattedString ?? ""
+                let sure = Microphone.sureness(result?.bestTranscription)
+                self.note?(
+                    "part \(id) english「\(text)」 \(String(format: "%.2f", sure)), chinese \(String(format: "%.2f", chinese)), \(Int((now() - begun) * 1000)) ms \(error.map { "\(($0 as NSError).domain) \(($0 as NSError).code)" } ?? "")"
+                )
+                guard !text.isEmpty else { return }
+                self.foreign[id] = (text, sure > chinese && chinese > 0)
+                self.tellEnglish()
+            }
+        }
+        translating[id] = task
+        for b in sound { request.append(b) }
+        request.endAudio()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+            guard let self, self.translating[id] === task else { return }
+            self.translating[id] = nil
+            self.note?("part \(id) english took too long")
+            task.cancel()
+        }
+    }
+    private func tellEnglish() {
+        let list = foreign.sorted { $0.key < $1.key }.map(\.value)
+        let english = English(list.map(\.text).joined(separator: " "), surer: list.allSatisfy(\.surer))
+        heardEnglish(english)
+        // The Chinese recognizer can find no words at all in English.
+        if english.request, parts.values.allSatisfy({ $0.versions.isEmpty }) { heard([english.text], true) }
     }
     private var ready: Bool {
         recognizer?.supportsOnDeviceRecognition == true && recognizer?.isAvailable == true
@@ -254,6 +330,10 @@ public final class Microphone {
                     if !versions.contains(t.formattedString) { versions.append(t.formattedString) }
                 }
                 if versions.isEmpty { versions = part.versions }
+                // Before the update, which can end the phrase.
+                if over, again == nil, let sound, versions.isEmpty || !Reply.noise(versions[0]) {
+                    self.translate(id, sound, against: Microphone.sureness(result?.bestTranscription))
+                }
                 self.update(id, versions, over)
                 if over, versions.isEmpty {
                     // Now and then the recognizer finds nothing in a clear phrase, but does the second time.
@@ -308,6 +388,10 @@ public final class Microphone {
         let old = parts
         parts = [:]
         for p in old.values where !p.done { p.task.cancel() }
+        let late = translating
+        translating = [:]
+        foreign = [:]
+        for task in late.values { task.cancel() }
     }
     /// Asks for the final transcript of what was said so far.
     private func finish() {
