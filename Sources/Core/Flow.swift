@@ -252,6 +252,10 @@ public enum Echo: Equatable, Sendable {
             answer = try await mind.think(scene, text)
         }
         let step = try Step(answer)
+        if step.action == "scroll",
+           !["滑", "滚", "翻", "往下", "往上", "向下", "向上", "往左", "往右", "下面", "上面", "顶部", "底部", "最底", "下一页", "上一页", "scroll", "page up", "page down"].contains(where: text.lowercased().contains) {
+            return (.blocked("没听清滚动方向，已停下"), nil)
+        }
         if step.action == "say" { return (.say(Reader.checkedReply(step.text)), nil) }
         if step.action == "type", Reader.typing(text).isEmpty,
            !["输入","填入","打字","写入","键入","type ","enter "].contains(where: text.lowercased().contains) {
@@ -554,12 +558,24 @@ public enum Echo: Equatable, Sendable {
                     guard let mind else { cancel("本地问答模型不可用"); return }
                     progressing("正在组织回答")
                     do {
-                        let scene = Scene(w, past: past.suffix(3).map { $0.words + " → " + $0.done } + context.dialogue, query: text, question: true)
+                        let screenQuestion = Reader.aboutScreen(text)
+                        var input = w
+                        if screenQuestion {
+                            let supplemented = try? await desk.readText(w)
+                            try check(epoch)
+                            if let supplemented, !supplemented.snapshot.secret,
+                               supplemented.snapshot.pid == screen.pid, supplemented.snapshot.window == screen.window {
+                                input = supplemented
+                            }
+                        }
+                        let scene = Scene(input, past: past.suffix(3).map { $0.words + " → " + $0.done } + context.dialogue, query: text, question: true)
+                        let ocrCount = input.snapshot.elements.filter { $0.role == "OCR" }.count
+                        diagnostic("question elements=\(screen.elements.count) partial=\(screen.partial) ocr=\(ocrCount) selected=\(scene.targets.count) text=\(scene.targets.filter { $0.element.kind == .text }.count)")
                         let reply = try await mind.think(scene, text)
                         try check(epoch)
                         let step = try Step(reply)
                         guard step.action == "say", step.rest == nil else { throw Problem.invalid }
-                        let replyText = Reader.checkedReply(step.text)
+                        let replyText = Reader.limitScreenClaim(text, reply: Reader.checkedReply(step.text))
                         context.remember(text, replyText)
                         cancel(replyText)
                         answering = true

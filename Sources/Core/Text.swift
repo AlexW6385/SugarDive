@@ -231,7 +231,18 @@ public enum Transcript {
                 name.allSatisfy({ $0.isASCII && ($0.isLetter || $0 == " ") }) else { continue }
             let joined = name.lowercased().filter { $0 != " " }
             guard joined.count >= 3 else { continue }
-            let matches = Set(apps.filter { $0.lowercased().filter { $0 != " " } == joined })
+            var matches = Set(apps.filter { $0.lowercased().filter { $0 != " " } == joined })
+            // A single missing internal letter in a spoken Latin name. Never rewrite free text.
+            if matches.isEmpty, joined.count >= 4 {
+                matches = Set(apps.filter { app in
+                    let label = app.lowercased().filter { $0 != " " }
+                    guard label.count == joined.count + 1, label.first == joined.first, label.last == joined.last,
+                        label.allSatisfy({ $0.isASCII && $0.isLetter }) else { return false }
+                    var rest = joined[...]
+                    for c in label where rest.first == c { rest = rest.dropFirst() }
+                    return rest.isEmpty
+                })
+            }
             guard matches.count == 1, let app = matches.first, app.lowercased() != name.lowercased()
             else { continue }
             let candidate = verb + app

@@ -6,16 +6,8 @@ import SwiftUI
 /// Keep the spoken request visible while the lower card follows the execution gate.
 struct Control: View {
     @ObservedObject var s: Session
-    @State private var expanded = false
+    @State private var pulse = false
     private var flow: Flow { s.flow }
-    private var working: Bool {
-        flow.phase != .idle && flow.phase != .asking && !flow.needsConfirmation
-    }
-    private var inputLabel: String {
-        if s.listeningNow { return "正在听…" }
-        if !flow.heard.isEmpty { return "识别中" }
-        return s.listening ? "你说" : "麦克风已关"
-    }
 
     var body: some View {
         VStack(spacing: 5) {
@@ -26,55 +18,32 @@ struct Control: View {
                         .background(s.listening ? Color.red : .gray, in: Circle())
                         .background { Circle().fill(Color.red.opacity(0.25)).scaleEffect(1 + s.level * 0.45) }
                 }.buttonStyle(.plain).accessibilityLabel(s.listening ? "停止听" : "开始听")
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(inputLabel).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                    bounded(s.inputLine, height: 78, weight: .medium)
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                bounded(s.inputLine, height: 78, weight: .medium)
+                if flow.phase != .idle {
+                    Button(action: s.stopTask) {
+                        Image(systemName: "stop.circle.fill").font(.title2)
+                            .foregroundStyle(.secondary).frame(width: 26, height: 30)
+                    }.buttonStyle(.plain).help("停止当前任务").accessibilityLabel("停止当前任务")
+                }
             }.cardSurface()
-            if flow.phase != .idle || !s.detail.isEmpty || !flow.recentActions.isEmpty {
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack(spacing: 6) {
-                        if working {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: flow.phase == .idle ? "text.bubble" : "questionmark.circle")
-                                .foregroundStyle(Color.accentColor)
-                        }
-                        Text(flow.activity).font(.callout.weight(.semibold))
-                        if working {
-                            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                                Text("\(Int(flow.age)) 秒").monospacedDigit().font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                        if flow.needsConfirmation {
-                            Button("确定") { flow.confirm() }.controlSize(.small)
-                        }
-                        if flow.phase != .idle {
-                            Button("停止", action: s.stopTask).controlSize(.small).help("停止任务，保留麦克风")
-                        }
+            if !s.detail.isEmpty {
+                HStack(spacing: 8) {
+                    bounded(s.detail, height: 165).id(s.detail)
+                    if flow.needsConfirmation {
+                        Button("确定") { flow.confirm() }.controlSize(.small)
                     }
-                    if !s.detail.isEmpty { bounded(s.detail, height: 145) }
-                    if !flow.recentActions.isEmpty {
-                        Divider()
-                        Button { expanded.toggle() } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "clock.arrow.circlepath")
-                                Text("最近操作")
-                                Text("\(flow.recentActions.count)").monospacedDigit()
-                                Spacer()
-                                Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                            }.font(.caption).foregroundStyle(.secondary).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                        let actions = Array(flow.recentActions.reversed())
-                        if expanded {
-                            bounded(actions.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"), height: 145)
-                        } else {
-                            Text(actions[0]).font(.callout).lineLimit(2).help(actions[0])
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                }.cardSurface()
+                }
+                .cardSurface()
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.accentColor.opacity(pulse ? 0.12 : 0)).allowsHitTesting(false)
+                }
+                .task(id: s.detail) {
+                    pulse = true
+                    try? await Task.sleep(nanoseconds: 90_000_000)
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeOut(duration: 0.32)) { pulse = false }
+                }
             }
         }
         .frame(width: 324).fixedSize(horizontal: false, vertical: true)

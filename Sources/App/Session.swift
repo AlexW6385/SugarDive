@@ -30,11 +30,15 @@ import SwiftUI
     var inputLine: String {
         if !flow.heard.isEmpty { return flow.heard }
         if !transcript.isEmpty { return transcript }
+        if listeningNow { return "正在听…" }
         return listening ? "请说出你的指令" : "点麦克风开始说话"
     }
     var detail: String {
         if !AXIsProcessTrusted() { return "需要辅助功能权限，点麦克风打开设置" }
-        if flow.phase != .idle { return flow.message == inputLine ? "" : flow.message }
+        if flow.phase == .planning {
+            return flow.message.hasPrefix("第") && flow.message.contains("步 · ") ? flow.message : flow.activity + "…"
+        }
+        if flow.phase != .idle { return flow.message }
         if !flow.message.isEmpty { return flow.message }
         switch engine.state {
         case .missing: return "还没有装模型，先运行 Scripts/model"

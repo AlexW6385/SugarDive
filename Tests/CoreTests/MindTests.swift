@@ -465,3 +465,27 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     #expect(f.ticket == nil && d.done.isEmpty && f.message.contains("没能回答"))
     #expect(!Reader.question("搜索怎么打开设置"))
 }
+
+@Test func questionsReserveRoomForVisibleTextAndOCR() {
+    var elements = (1...85).map { Element($0, "AXButton", ["工具按钮\($0)"], box(1, 20)) }
+    for i in 1...8 {
+        elements.append(Element(100+i, "AXStaticText", ["可见正文第\(i)行"], box(120, Double(i)*50), active: false))
+    }
+    elements.append(Element(7001, "OCR", ["补充文字"], box(180, 130), active: false))
+    elements.append(Element(7002, "OCR", ["可见正文第2行"], box(120, 100), active: false))
+    elements.append(Element(7003, "AXStaticText", ["屏外文字"], box(140, 2200), active: false))
+    let s = Scene(world(elements), limit: 12, query: "页面上有哪些内容", question: true)
+    #expect(s.text.contains("补充文字") && !s.text.contains("屏外文字"))
+    for i in 1...8 { #expect(s.text.components(separatedBy: "可见正文第\(i)行").count == 2) }
+}
+
+@MainActor @Test func screenClaimsStayLimitedAndUnclearSpeechCannotScroll() async {
+    let q = "一共只有这些评论吗"
+    let (f, d, _) = make([q:"say 确实只有两条评论。", "一个目这个到":"scroll down"])
+    await f.tell(q)
+    #expect(f.message.contains("无法确定总数"))
+    await f.tell("一个目这个到")
+    #expect(d.done.isEmpty)
+    #expect(Transcript.alternatives(["打开Crome"], apps: ["Chrome"]).contains("打开Chrome"))
+    #expect(Transcript.alternatives(["打开Crome"], apps: ["Chrome","Cromex","Crome"]) == ["打开Crome"])
+}

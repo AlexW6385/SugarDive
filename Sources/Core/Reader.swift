@@ -313,10 +313,27 @@ public enum Reader {
         return reply.range(of: claim, options: .regularExpression) == nil ? reply : "这次没有执行操作，请说明目标"
     }
 
+    static func aboutScreen(_ text: String) -> Bool {
+        let q = key(text)
+        return ["页面","屏幕","界面","窗口","看到","看见","评论","列举","这些","显示","可见","列表","这页","这里","这条","这段"].contains(where: q.contains)
+    }
+
+    static func limitScreenClaim(_ text: String, reply: String) -> String {
+        let q = key(text)
+        guard aboutScreen(text) else { return reply }
+        let exhaustive = ["只有","仅有","仅剩","一共","总共","全部","没有其他","没有更多","就是这些"]
+        if exhaustive.contains(where: reply.contains) {
+            let excerpts = reply.components(separatedBy: CharacterSet(charactersIn: "“”「」")).enumerated().compactMap { $0.offset % 2 == 1 ? $0.element : nil }
+            return "我只能确认读到的部分，无法确定总数。" + excerpts.joined(separator: "；")
+        }
+        if exhaustive.contains(where: q.contains) { return "无法确认是否完整。" + reply }
+        return reply
+    }
+
     static func question(_ text: String) -> Bool {
         let k = key(text)
         if Sum.said(text) != nil { return false }
-        if ["看不见吗","看得到吗","看到了吗","能看到吗","在哪儿","你看得到","你能看见"].contains(where: k.contains) { return true }
+        if ["列举一下", "给我列出", "能读到", "看得见", "看不见吗","看得到吗","看到了吗","能看到吗","在哪儿","你看得到","你能看见"].contains(where: k.contains) { return true }
         if ["你打开哪","你点了哪","你刚才做了什么"].contains(where: k.hasPrefix) { return true }
         if ["请问", "我想问", "回答我", "告诉我", "为什么", "怎么", "如何", "什么是", "你能看到",
             "你知道", "你会什么", "你能做什么", "你是谁", "现在几点", "what ", "why ", "how ", "where ", "who "].contains(where: k.hasPrefix) { return true }
