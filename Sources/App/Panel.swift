@@ -6,48 +6,34 @@ import SwiftUI
 /// Keep the spoken request visible while the lower card follows the execution gate.
 struct Control: View {
     @ObservedObject var s: Session
-    @State private var pulse = false
-    private var flow: Flow { s.flow }
-
     var body: some View {
-        VStack(spacing: 5) {
-            HStack(spacing: 12) {
-                Button(action: s.toggle) {
-                    Image(systemName: s.listening ? "mic.fill" : "mic.slash.fill").font(.title3)
-                        .foregroundStyle(.white).frame(width: 34, height: 34)
-                        .background(s.listening ? Color.red : .gray, in: Circle())
-                        .background { Circle().fill(Color.red.opacity(0.25)).scaleEffect(1 + s.level * 0.45) }
-                }.buttonStyle(.plain).accessibilityLabel(s.listening ? "停止听" : "开始听")
-                bounded(s.inputLine, height: 78, weight: .medium)
-                if flow.phase != .idle {
-                    Button(action: s.stopTask) {
-                        Image(systemName: "stop.circle.fill").font(.title2)
-                            .foregroundStyle(.secondary).frame(width: 26, height: 30)
-                    }.buttonStyle(.plain).help("停止当前任务").accessibilityLabel("停止当前任务")
-                }
-            }.cardSurface()
-            if !s.detail.isEmpty {
-                HStack(spacing: 8) {
-                    bounded(s.detail, height: 165).id(s.detail)
-                    if flow.needsConfirmation {
-                        Button("确定") { flow.confirm() }.controlSize(.small)
-                    }
-                }
-                .cardSurface()
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color.accentColor.opacity(pulse ? 0.12 : 0)).allowsHitTesting(false)
-                }
-                .task(id: s.detail) {
-                    pulse = true
-                    try? await Task.sleep(nanoseconds: 90_000_000)
-                    guard !Task.isCancelled else { return }
-                    withAnimation(.easeOut(duration: 0.32)) { pulse = false }
+        let compact = s.inputLine.isEmpty && s.detail.isEmpty
+        VStack(spacing: 4) {
+            Group {
+                if s.inputLine.isEmpty {
+                    Color.clear.frame(height: 4).allowsHitTesting(false)
+                } else {
+                    bounded(s.inputLine, height: 78, weight: .medium)
                 }
             }
+            .cardSurface(listening: s.listening, action: s.toggle)
+            .accessibilityAction { s.toggle() }
+
+            if !s.detail.isEmpty {
+                bounded(s.detail, height: 165)
+                    .id(s.detail)
+                    .cardSurface {
+                        if s.flow.phase != .idle { s.stopTask() }
+                    }
+            }
         }
-        .frame(width: 324).fixedSize(horizontal: false, vertical: true)
-        .contextMenu { Button("退出 SugarDive") { NSApp.terminate(nil) } }
+        .frame(width: compact ? 72 : 312).fixedSize(horizontal: false, vertical: true)
+        .contextMenu {
+            Button(s.listening ? "暂停监听" : "开始监听", action: s.toggle)
+            if s.flow.needsConfirmation { Button("确定") { s.flow.confirm() } }
+            if s.flow.phase != .idle { Button("停止当前任务", action: s.stopTask) }
+            Button("退出 SugarDive") { NSApp.terminate(nil) }
+        }
     }
 
     private func bounded(_ value: String, height: CGFloat, weight: Font.Weight = .regular) -> some View {
@@ -61,21 +47,43 @@ struct Control: View {
 }
 
 private extension View {
-    func cardSurface() -> some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        return padding(12).background(Handle()).background(Color(nsColor: .windowBackgroundColor))
-            .clipShape(shape).overlay(shape.strokeBorder(.separator).allowsHitTesting(false))
+    func cardSurface(listening: Bool = false, action: @escaping () -> Void) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        return padding(.horizontal, 12).padding(.vertical, 9)
+            .background(Handle(action: action))
+            .background(Color(nsColor: .windowBackgroundColor))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(listening ? Color.accentColor : Color(nsColor: .separatorColor),
+                                       lineWidth: listening ? 1.5 : 0.5).allowsHitTesting(false))
     }
 }
 
-/// Whatever is not a control moves the panel.
+/// A drag moves the panel without triggering either card's click action.
 private struct Handle: NSViewRepresentable {
+    let action: () -> Void
     final class Grip: NSView {
-        override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+        var action: (() -> Void)?
+        private var down = NSPoint.zero, origin = NSPoint.zero
+        private var dragged = false
+        override func mouseDown(with event: NSEvent) {
+            down = NSEvent.mouseLocation
+            origin = window?.frame.origin ?? .zero
+            dragged = false
+        }
+        override func mouseDragged(with event: NSEvent) {
+            let point = NSEvent.mouseLocation
+            let dx = point.x - down.x, dy = point.y - down.y
+            guard dragged || hypot(dx, dy) > 3 else { return }
+            dragged = true
+            window?.setFrameOrigin(NSPoint(x: origin.x + dx, y: origin.y + dy))
+        }
+        override func mouseUp(with event: NSEvent) {
+            if !dragged && bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+        }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     }
     func makeNSView(context: Context) -> Grip { Grip() }
-    func updateNSView(_ view: Grip, context: Context) {}
+    func updateNSView(_ view: Grip, context: Context) { view.action = action }
 }
 
 /// Outlines on the real screen: what will be used, or which number belongs to what.

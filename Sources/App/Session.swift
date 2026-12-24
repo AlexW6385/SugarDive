@@ -9,8 +9,6 @@ import SwiftUI
 /// Connects the microphone and the panel with the flow. Decisions are made in the flow.
 @MainActor final class Session: ObservableObject {
     @Published private(set) var listening = false
-    /// How loud it is, so that the person can see that the microphone hears them.
-    @Published private(set) var level = 0.0
     let hands = Hands()
     let flow: Flow
     let mic = Microphone()
@@ -25,32 +23,16 @@ import SwiftUI
     /// Something can happen soon, so the clock has to run fast.
     var busy: Bool { listening || flow.phase != .idle }
     @Published private(set) var transcript = ""
-    @Published private(set) var listeningNow = false
-
-    var inputLine: String {
-        if !flow.heard.isEmpty { return flow.heard }
-        if !transcript.isEmpty { return transcript }
-        if listeningNow { return "正在听…" }
-        return listening ? "请说出你的指令" : "点麦克风开始说话"
-    }
+    var inputLine: String { flow.heard.isEmpty ? transcript : flow.heard }
     var detail: String {
-        if !AXIsProcessTrusted() { return "需要辅助功能权限，点麦克风打开设置" }
         if flow.phase == .planning {
             return flow.message.hasPrefix("第") && flow.message.contains("步 · ") ? flow.message : flow.activity + "…"
         }
-        if flow.phase != .idle { return flow.message }
-        if !flow.message.isEmpty { return flow.message }
-        switch engine.state {
-        case .missing: return "还没有装模型，先运行 Scripts/model"
-        case .failed(let why): return why
-        case .loading: return "正在准备本地模型…"
-        case .off, .ready: return ""
-        }
+        return flow.message
     }
     func stopTask() {
         flow.discardSpeech()
         mic.next()
-        listeningNow = false
         flow.cancel("已停止当前任务")
     }
 
@@ -72,7 +54,6 @@ import SwiftUI
             return mic.strength < asked.strength * 0.03
         }
         mic.began = { [weak self] in
-            self?.listeningNow = true
             self?.flow.warm()
         }
         mic.voice = { [weak self] in
@@ -81,22 +62,15 @@ import SwiftUI
         }
         mic.heard = { [weak self] versions, final in
             guard let self, listening else { return }
-            listeningNow = false
             self.versions = versions
             flow.hearing(versions, settled: final)
         }
         mic.failed = { [weak self] why in
             self?.flow.discardSpeech()
-            self?.listeningNow = false
             self?.listening = false
             self?.flow.say(why)
         }
-        mic.loudness = { [weak self] l in
-            guard let self, abs(l - level) > 0.04 else { return }
-            level = l
-        }
         mic.hint = { [weak self] text in
-            self?.listeningNow = false
             guard let flow = self?.flow, flow.heard.isEmpty, flow.phase == .idle else { return }
             if !flow.message.isEmpty && text.hasPrefix("没听清") { return }
             flow.say(text)
@@ -176,9 +150,7 @@ import SwiftUI
     func sleep() {
         write("listening off")
         flow.discardSpeech()
-        listeningNow = false
         listening = false
-        level = 0
         mic.stop()
         objectWillChange.send()
     }
@@ -186,7 +158,6 @@ import SwiftUI
     // MARK: Events
 
     func tick() {
-        if listeningNow && !mic.recognizing { listeningNow = false }
         if !listening { engine.rest() }
         if log != nil {
             // Nothing can be heard or clicked while the main thread is busy.

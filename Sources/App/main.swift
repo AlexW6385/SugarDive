@@ -30,7 +30,7 @@ final class Host: NSHostingView<Control> {
         let host = Host(rootView: Control(s: session))
         host.sizingOptions = [.preferredContentSize, .minSize, .maxSize]
         panel.contentView = host
-        panel.setContentSize(NSSize(width: 324, height: 64))
+        panel.setContentSize(NSSize(width: 72, height: 22))
         if let frame = NSScreen.main?.visibleFrame {
             panel.setFrameTopLeftPoint(NSPoint(x: frame.maxX - 348, y: frame.maxY - 24))
         }
