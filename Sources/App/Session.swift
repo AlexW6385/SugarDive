@@ -18,6 +18,10 @@ import SwiftUI
     /// The last transcript, for tests.
     private(set) var last = ""
     /// The question that is open, and how loud the request for it was.
+    private var trackingSpeech = false
+    private var readingChanges = false
+    private var observedVersion = -1
+    private var nextCheck = 0.0, nextScan = 0.0
     private var asked = (question: UUID?.none, strength: Float(0))
     /// The last moment somebody spoke, for tests.
     private(set) var lastVoice = 0.0
@@ -70,6 +74,7 @@ import SwiftUI
 
     init() {
         flow = Flow(hands)
+        engine.preloading = false
         flow.mind = engine
         flow.changed = { [weak self] in self?.refresh() }
         flow.diagnostic = { [weak self] in self?.write($0) }
@@ -78,7 +83,10 @@ import SwiftUI
             self?.write("user " + text)
         }
         flow.recognizing = { [weak self] in self?.mic.recognizing == true }
-        flow.phraseEnded = { [weak self] in self?.mic.next() }
+        flow.phraseEnded = { [weak self] in
+            self?.trackingSpeech = false
+            self?.mic.next()
+        }
         flow.sleep = { [weak self] in self?.sleep() }
         // 15 dB softer than the request.
         flow.faint = { [weak self] in
@@ -86,7 +94,12 @@ import SwiftUI
             return mic.strength < asked.strength * 0.03
         }
         mic.began = { [weak self] in
-            self?.flow.warm()
+            guard let self, listening else { return }
+            if !trackingSpeech {
+                trackingSpeech = true
+                timeline?.add("开始说话", "")
+            }
+            flow.warm()
         }
         mic.voice = { [weak self] in
             self?.lastVoice = now()
@@ -108,6 +121,7 @@ import SwiftUI
         mic.failed = { [weak self] why in
             self?.flow.discardSpeech()
             self?.listening = false
+            self?.engine.preloading = false
             self?.level = 0
             self?.flow.say(why)
         }
@@ -130,7 +144,7 @@ import SwiftUI
             }
             if downloading { fresh = true }
             // What is on screen now is the first thing that it reads.
-            if engine.state == .ready { flow.warm() }
+            if listening, engine.state == .ready { flow.warm() }
         }
     }
     private func refresh() {
@@ -169,7 +183,7 @@ import SwiftUI
                     attributes: [.posixPermissions: 0o700])
             }
             let file = path.map { URL(fileURLWithPath: $0) }
-                ?? directory.appendingPathComponent("session-\(stamp)-\(ProcessInfo.processInfo.processIdentifier).log")
+                ?? directory.appendingPathComponent("history.log")
             if !fm.fileExists(atPath: file.path) {
                 guard fm.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600])
                 else { throw CocoaError(.fileWriteUnknown) }
@@ -179,9 +193,10 @@ import SwiftUI
             log = handle
             mic.note = { [weak self] in self?.write("mic " + $0) }
             write("start " + stamp)
+            let report = LogReport(file)
+            timeline = report
+            report.add("服务启动", stamp)
             if detail {
-                let report = LogReport(file)
-                timeline = report
                 engine.timeline = report
                 debugLog = file
                 Task { try? await report.save() }
@@ -194,7 +209,11 @@ import SwiftUI
     func write(_ line: String) {
         guard let log, line != written || (debugLog != nil && !line.hasPrefix("flow ")) else { return }
         written = line
-        timeline?.record(line)
+        if debugLog == nil && line.hasPrefix("user ") {
+            timeline?.add("输入", String(line.dropFirst(5)))
+        } else if debugLog == nil && line.hasPrefix("flow idle heard「」 says「") && !flow.message.isEmpty {
+            timeline?.add("返回", flow.message)
+        } else { timeline?.record(line) }
         do { try log.write(contentsOf: Data("\(String(format: "%.2f", now())) \(line)\n".utf8)) }
         catch {
             self.log = nil
@@ -217,9 +236,12 @@ import SwiftUI
         }
     }
     func listen() {
+        trackingSpeech = false
+        observedVersion = -1
         write("listening on")
         transcript = ""
         listening = true
+        engine.preloading = true
         engine.start()
         flow.say("")
         mic.start()
@@ -227,9 +249,11 @@ import SwiftUI
         flow.warm()
     }
     func sleep() {
+        trackingSpeech = false
         write("listening off")
         flow.discardSpeech()
         listening = false
+        engine.preloading = false
         level = 0
         mic.stop()
         objectWillChange.send()
@@ -254,12 +278,28 @@ import SwiftUI
         }
         updateSpeechStatus()
         flow.tick()
+        if listening, trackingSpeech, flow.heard.isEmpty, now() - lastVoice > 2, !mic.recognizing {
+            trackingSpeech = false
+        }
+        // AX notifications are cheap; also rescan periodically for apps missing notifications.
+        if listening, flow.phase == .idle, !readingChanges, now() >= nextCheck {
+            nextCheck = now() + 0.25
+            readingChanges = true
+            Task {
+                defer { readingChanges = false }
+                let version = await hands.desktop.changes
+                guard listening, flow.phase == .idle, version != observedVersion || now() >= nextScan else { return }
+                observedVersion = version
+                nextScan = now() + 2
+                flow.warm()
+            }
+        }
     }
     func arrived(_ app: NSRunningApplication) {
         flow.frontChanged()
         Task {
             await hands.arrived(app)
-            flow.warm()
+            if listening { flow.warm() }
         }
     }
 }

@@ -12,8 +12,8 @@ import Testing
         asked.append(words)
         scenes.append(s)
         if slow > 0 { try await Task.sleep(nanoseconds: UInt64(slow * 1e9)) }
-        // Earlier requests and their marks may come before the words.
-        guard let a = answers[words] ?? answers.filter({ words.hasSuffix($0.key) }).max(by: { $0.key.count < $1.key.count })?.value
+        let step = ([words] + s.progress).joined(separator: "|")
+        guard let a = answers[step] ?? answers[words]
         else { throw Problem.unavailable }
         return a
     }
@@ -140,7 +140,8 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 @MainActor @Test func theModelKnowsWhatWasJustDone() async {
     let (f, _, m) = make(["把刚才那个关掉": "click 分享"])
     for q in ["打开 Safari", "把刚才那个关掉"] { await f.tell(q) }
-    #expect(m.asked.last == "打开 Safari【已做完：open Safari，画面变了】把刚才那个关掉")
+    #expect(m.asked.last == "把刚才那个关掉")
+    #expect(m.scenes.last?.historyForLog.joined().contains("已执行 open Safari") == true)
 }
 @Test func aPieceOfATitleIsEnough() {
     let w = world([
@@ -312,8 +313,8 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 @MainActor @Test func theRestComesAfterTheFirstStep() async {
     let (f, d, m) = make([
         "到浏览器里瞅瞅有没有新消息": "open Safari\nmore",
-        "到浏览器里瞅瞅有没有新消息【已做完：open Safari，画面变了】": "key cmd+r\nmore",
-        "到浏览器里瞅瞅有没有新消息【已做完：open Safari，画面变了】【已做完：key cmd+r，画面变了】": "none",
+        "到浏览器里瞅瞅有没有新消息|已执行 open Safari，画面变了": "key cmd+r\nmore",
+        "到浏览器里瞅瞅有没有新消息|已执行 open Safari，画面变了|已执行 key cmd+r，画面变了": "none",
     ])
     await f.tell("到浏览器里瞅瞅有没有新消息")
     #expect(d.done == ["open Safari", "key ⌘R"])
@@ -349,8 +350,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     await f.tell("点分想")
     #expect(d.done == ["press 8 ?"])
 }
-/// The model starts while the person is still speaking, and its answer is used when the words stay the same.
-@MainActor @Test func thinkingStartsBeforeThePhraseEnds() async {
+@MainActor @Test func prefillDoesNotGenerateBeforeThePause() async {
     let (f, d, m) = make(["那个再来一页空白的": "key cmd+t"])
     f.warm()
     try? await Task.sleep(nanoseconds: 30_000_000)
@@ -359,7 +359,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     f.hearing(["那个再来一页空白的"], settled: true, at: t)
     f.tick(t + 0.3)
     try? await Task.sleep(nanoseconds: 30_000_000)
-    #expect(m.asked == ["那个再来一页空白的"])
+    #expect(m.asked.isEmpty && m.seen > 0)
     f.tick(t + 0.45)
     #expect(d.done.isEmpty)
     f.tick(t + 1.2)
@@ -510,21 +510,17 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     #expect(asked.targets.contains { $0.element.label == "第 187 篇讲黑洞的文章" })
 }
 @Test func marksTellWhatWasReallyDone() {
-    var t = Talk()
-    t.begin("先收藏再分享", at: 0)
-    t.did("click 收藏", at: 1)
+    var t = Talk(), stream = SpeechWindow()
+    stream.commit("先收藏再分享")
+    t.begin("先收藏再分享", id: stream.latest)
+    t.did("click 收藏")
     t.saw("画面没变")
-    #expect(t.text == "先收藏再分享【已做完：click 收藏，画面没变】")
-    t.failed("click ?分享", "没找到", at: 2)
-    #expect(t.text(adding: "再试一下", at: 3).hasSuffix("【没做成：click ?分享，没找到】再试一下"))
-    // Half a sentence is only kept for a moment, and nothing for longer than ten minutes.
-    t.begin("帮我把那个", at: 4)
-    #expect(t.text(adding: "关了", at: 6) == "帮我把那个关了")
-    #expect(t.text(adding: "再试试", at: 60) == "先收藏再分享【已做完：click 收藏，画面没变】【没做成：click ?分享，没找到】再试试")
-    #expect(t.text(adding: "再试试", at: 700) == "再试试")
+    t.failed("click ?分享", "没找到")
+    stream.remember(t)
+    #expect(stream.history().first == "「先收藏再分享」【已执行 click 收藏，画面没变；未完成 click ?分享，没找到】")
 }
 @MainActor @Test func speakingAgainStopsTheThinkingAndKeepsTheWords() async {
-    let (f, d, m) = make(["帮我把那个弄一下": "click \(name(6))", "帮我把那个弄一下还有分享": "click 分享"])
+    let (f, d, m) = make(["帮我把那个弄一下": "click \(name(6))", "还有分享": "click 分享"])
     m.slow = 0.2
     f.hearing(["帮我把那个弄一下"], settled: true)
     f.finish()
@@ -548,22 +544,26 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     await f.tell("输入你好")
     #expect(d.done.last?.contains(" 你好") == true, "\(d.done) \(f.message)")
 }
-@Test func onlyTheLastRequestsAreRemembered() {
-    var t = Talk()
-    for (i, words) in ["点一", "点二", "点三", "点四"].enumerated() {
-        t.begin(words, at: Double(i))
-        t.did("click \(i)", at: Double(i))
-    }
-    #expect(t.text(adding: "再点一下", at: 5) == "点三【已做完：click 2，画面变了】点四【已做完：click 3，画面变了】再点一下")
-    // A request of its own does not need them.
-    #expect(t.text(adding: "搜索天气", at: 5) == "搜索天气")
+@Test func speechWindowCountsCharactersNotAnnotations() {
+    var stream = SpeechWindow()
+    stream.commit(String(repeating: "甲", count: 96))
+    stream.mark(stream.latest, "已完成")
+    stream.update("十三")
+    stream.update("十三杠五那一局")
+    #expect(stream.live.count == 100 && stream.live.hasSuffix("甲十三杠五那一局"))
+    stream.commit("十三杠五那一局")
+    #expect(stream.history().count == 2)
+    #expect(stream.history(excluding: stream.latest).first?.contains("已完成") == true)
+    stream.commit(String(repeating: "新", count: 110))
+    #expect(stream.live == String(repeating: "新", count: 100))
+    #expect(stream.history().count == 1)
 }
 @MainActor @Test func nothingIsClosedUnlessSomebodySaysSo() async {
     for (q, answer, done) in [
         ("那个注销的给我弄一下", "click 关闭窗口", 0), ("那个注销的给我弄一下", "key cmd+w", 0), ("那个注销的给我弄一下", "quit Safari", 0),
         ("这个玩意给我关了", "key cmd+w", 1),
     ] {
-        let (f, d, _) = make([q: answer, q + "【没做成：\(answer)，没有听到要关掉什么】": answer])
+        let (f, d, _) = make([q: answer, q + "|未完成 \(answer)，没有听到要关掉什么": answer])
         await f.tell(q)
         #expect(d.done.count == done, "\(q) \(answer) \(d.done)")
     }
@@ -627,7 +627,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 
 @MainActor @Test func failedLaunchDoesNotRefreshThePreviousWindow() async {
     let words = "到浏览器里瞅瞅有没有新消息"
-    let (f, d, m) = make([words: "open Safari\nmore", words + "【已做完：open Safari，画面没变】": "key cmd+r"])
+    let (f, d, m) = make([words: "open Safari\nmore", words + "|已执行 open Safari，画面没变": "key cmd+r"])
     d.echo = .silent
     await f.tell(words)
     #expect(d.done == ["open Safari"] && m.asked.count == 1)
@@ -682,7 +682,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 
 @MainActor @Test func repeatedAppOpenStopsAndQuitAddressesTheApp() async {
     let q = "瞅瞅有没有新的"
-    let (f, d, _) = make([q: "open Safari\nmore", q + "【已做完：open Safari，画面变了】": "open Safari\nmore",
+    let (f, d, _) = make([q: "open Safari\nmore", q + "|已执行 open Safari，画面变了": "open Safari\nmore",
                           "不是这个App把这个App关掉": "key cmd+w x4"])
     await f.tell(q)
     #expect(d.done == ["open Safari"])
@@ -717,7 +717,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 
 @MainActor @Test func unchangedScreenDoesNotGetTheSameClickTwice() async {
     let q = "帮我把那个弄一下"
-    let (f, d, _) = make([q: "click 分享\nmore", q + "【已做完：click 分享，画面变了】": "click 分享\nmore"])
+    let (f, d, _) = make([q: "click 分享\nmore", q + "|已执行 click 分享，画面变了": "click 分享\nmore"])
     await f.tell(q)
     #expect(d.done == ["press 8"] && f.message.contains("重复"))
 }
@@ -743,7 +743,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     await f.tell("搜索fish on bush")
     d.world.snapshot.focus = 2
     await f.tell("就是这个搜索框能看到吗")
-    #expect(m.scenes.last?.text.contains("fish on bush") == true)
+    #expect(m.scenes.last?.historyForLog.joined().contains("fish on bush") == true)
     await f.tell("不是搜我刚才说的那个名字")
     #expect(d.done.last == "type 2 fish on bush ↩", "\(d.done) \(f.message)")
 }
@@ -762,4 +762,47 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     let (f,d,_) = make([q:"type 生日快乐！"])
     await f.tell(q)
     #expect(d.done == ["type 4 生日快乐！"], "\(f.message)")
+}
+
+@MainActor @Test func replayFollowUpWithoutPronoun() async {
+    let (f,_,m) = make(["打开第二局的结果": "click 分享", "十三杠五那一局": "say 确认这一局？"])
+    await f.tell("打开第二局的结果")
+    await f.tell("十三杠五那一局")
+    let history = m.scenes.last?.historyForLog.joined() ?? ""
+    #expect(history.contains("打开第二局的结果") && !history.contains("十三杠五那一局"))
+    #expect(m.asked.last == "十三杠五那一局")
+}
+
+@Test func replayUnlabelledSearchAndPrefix() {
+    let w = world([Element(1,"AXTextField",[],box(50,300,230)),
+                   Element(2,"AXButton",["搜索召唤师"],box(290,300,80))], focus: 1)
+    let a = Scene(w, past: ["音量小一点"])
+    let b = Scene(w, past: ["音量小一点"], query: "再小一点")
+    #expect(Prompt.whole(b,"再小一点").hasPrefix(Prompt.beginning(a)))
+    #expect(Prompt.whole(b,"再小一点").hasSuffix("<|im_start|>user\n再小一点<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"))
+    let q = Scene(w, query: "搜索框能看到吗", question: true)
+    #expect(q.text.contains("已聚焦，旁边按钮「搜索召唤师」"))
+    #expect(Reader.volume("音量调到百分百") == 100)
+    #expect(Reader.volume("音量调到百分之百") == 100)
+    #expect(Reply.of("十六啊") == .number(16))
+    #expect(Reply.of("点击编号十六") == .number(16))
+}
+
+@MainActor @Test func persistentTimelineReopens() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("history.log")
+    let first = LogReport(url)
+    first.record("listening on")
+    first.add("模型原始输出 #1","</script><script>alert(1234)</script>")
+    first.finish()
+    let old = try Data(contentsOf: first.url)
+    let next = LogReport(url)
+    next.record("listening off")
+    try await next.save()
+    let all = try Data(contentsOf: next.url)
+    #expect(all.starts(with: old) && all.count > old.count)
+    #expect(!String(decoding: all, as: UTF8.self).contains("alert(1234)"))
+    #expect(FileManager.default.fileExists(atPath: next.url.appendingPathExtension("live.html").path))
 }

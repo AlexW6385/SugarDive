@@ -4,7 +4,7 @@ import Foundation
 @MainActor public final class LogReport {
     public let url: URL
     private let queue = DispatchQueue(label: "SugarDive.log-report", qos: .utility)
-    private let token = UUID().uuidString
+    private let store: Store
     private var entries = [Entry]()
     private var plan = "", checked = "", heard = ""
     private var closed = false
@@ -16,6 +16,7 @@ import Foundation
 
     public init(_ log: URL) {
         url = log.appendingPathExtension("html")
+        store = Store(url)
     }
 
     public func record(_ line: String, at time: Date = Date()) {
@@ -24,58 +25,41 @@ import Foundation
                   a.upperBound <= b.lowerBound else { return "" }
             return String(line[a.upperBound..<b.lowerBound])
         }
-        if line.hasPrefix("HEARD「") { heard = line; return }
-        if line.hasPrefix("PLAN ") { plan = line; checked = ""; return }
-        if line.hasPrefix("CHECKED ") { checked = line; return }
-        if line.hasPrefix("==== REQUEST「") {
-            let request = between("REQUEST「", "」 as heard")
-            let original = between("as heard「", "」 while")
+        switch line {
+        case "listening on": add("开始监听", "", at: time)
+        case "listening off": add("停止监听", "", at: time)
+        case "stop": add("服务停止", "", at: time)
+        case _ where line.hasPrefix("HISTORY "):
+            add("上下文", String(line.dropFirst(8)), at: time)
+        case _ where line.hasPrefix("INTERRUPTED"):
+            add("打断", String(line.dropFirst(12)), line, at: time)
+        case _ where line.hasPrefix("HEARD「"): heard = line
+        case _ where line.hasPrefix("PLAN "):
+            plan = line
+            checked = ""
+            let action = line.components(separatedBy: " target #")[0].components(separatedBy: ", chosen by")[0]
+            add("计划", String(action.dropFirst(5)), line, at: time)
+        case _ where line.hasPrefix("CHECKED "): checked = line
+        case _ where line.hasPrefix("==== REQUEST「"):
             let reason = line.components(separatedBy: " · ").last ?? ""
-            let label = reason.hasPrefix("停顿") || reason == "立即停止" ? reason : "提交指令"
-            add(label, request, "识别原文　" + original + "\n\n" + heard + "\n" + line, at: time)
+            let label = reason.hasPrefix("停顿") || reason == "立即停止" ? reason : "输入"
+            add(label, between("as heard「", "」 while"), heard + "\n" + line, at: time)
             heard = ""
-        } else if line.hasPrefix("MODEL uses the answer") {
-            add("处理方式", "复用提前发起的模型请求", line, at: time)
-        } else if line.hasPrefix("DONE「") {
-            let method = plan.contains("chosen by the model") ? "模型选择" : "直接执行"
-            let raw = [plan,checked,line].filter { !$0.isEmpty }.joined(separator: "\n")
-            add(method, between("DONE「","」 in "), raw, at: time)
-        } else if line.hasPrefix("WINDOW ") {
-            let status: String
-            if line.hasPrefix("WINDOW changed") { status = "窗口内容已变化" }
-            else if line.hasPrefix("WINDOW responded") { status = "窗口有响应，未确认目标是否达成" }
-            else if line.hasPrefix("WINDOW silent") { status = "未检测到窗口响应" }
-            else { status = "需要你确认或继续操作" }
-            add("操作后检查", status, line, at: time)
-        } else if line.hasPrefix("VERIFY tabs=") {
-            let actual = between("tabs=", " expected="), expected = between("expected=", " attempt=")
-            let status = actual == "-1" ? "暂时无法读取标签页数量" : "当前 \(actual) 个标签页，预期 \(expected) 个"
-            add("标签页检查", status, line, at: time)
-        } else if line.hasPrefix("END ") {
-            let message = String(line.dropFirst(4))
-            guard !entries.isEmpty, entries.last?.body != "say " + message else { return }
-            add("结果", message, line, at: time)
-        } else if line.hasPrefix("FAILED "), !line.hasPrefix("FAILED model ") {
-            add("未完成", "操作失败，展开查看原因", plan + "\n" + line, at: time)
+        case _ where line.hasPrefix("DONE「"):
+            add("执行", between("DONE「", "」 in "), [plan,checked,line].filter { !$0.isEmpty }.joined(separator: "\n"), at: time)
+        case _ where line.hasPrefix("WINDOW "):
+            add("核验", String(line.dropFirst(7)).replacingOccurrences(of: " after the action", with: ""), line, at: time)
+        case _ where line.hasPrefix("VERIFY "): add("核验", String(line.dropFirst(7)), at: time)
+        case _ where line.hasPrefix("END "): add("返回", String(line.dropFirst(4)), at: time)
+        case _ where line.hasPrefix("FAILED ") && !line.hasPrefix("FAILED model "):
+            add("失败", String(line.dropFirst(7).prefix(100)), line, at: time)
+        default: break
         }
     }
 
     public func add(_ kind: String, _ title: String, _ body: String = "", history: [String]? = nil, words: String? = nil, at time: Date = Date()) {
         entries.append(Entry(time: time.timeIntervalSince1970 * 1000, kind: kind, title: title, body: body, history: history, words: words))
         publish()
-    }
-
-    public static func explain(_ output: String) -> String {
-        let parts = output.components(separatedBy: "\n")
-        let step = parts[0].split(separator: " ", maxSplits: 1)
-        guard let verb = step.first else { return "未返回内容" }
-        let labels = ["click":"点击","double":"双击","right":"右键点击","drag":"拖动","slide":"调整滑块",
-                      "scroll":"滚动","type":"输入文字","key":"按键","search":"搜索","go":"访问网址",
-                      "calc":"计算","open":"打开应用","quit":"退出应用","say":"回答","none":"不执行操作",
-                      "done":"判断已完成","ask":"询问"]
-        guard let label = labels[String(verb)] else { return output }
-        let value = step.count > 1 ? " " + step[1] : ""
-        return label + value + (parts.dropFirst().first == "more" ? "，随后继续" : "")
     }
 
     private func publish() {
@@ -102,20 +86,67 @@ import Foundation
     }
 
     private func writer() -> @Sendable () throws -> Void {
-        { [entries, url, token, closed] in
-            let json = try JSONEncoder().encode(entries)
-            let html = Self.page.replacingOccurrences(of: "__TOKEN__", with: token)
-                .replacingOccurrences(of: "__CLOSED__", with: String(closed))
-                .replacingOccurrences(of: "__EVENTS__", with: json.base64EncodedString())
-            let tmp = url.deletingLastPathComponent().appendingPathComponent("." + UUID().uuidString)
+        let batch = entries
+        entries.removeAll(keepingCapacity: true)
+        return { [store] in try store.append(batch) }
+    }
+
+    /// Accessed only on queue. Each block is inert JSON encoded as base64. The small
+    /// update file lets an open page poll without loading the full archive on each tick.
+    private final class Store: @unchecked Sendable {
+        let url: URL
+        private var token = ""
+        private var pending: [Entry] = []
+        private var cursor = ""
+        private var live = [(id: String, data: String)]()
+        init(_ url: URL) { self.url = url }
+        func append(_ batch: [Entry]) throws {
+            pending += batch
             let fm = FileManager.default
-            guard fm.createFile(atPath: tmp.path, contents: nil, attributes: [.posixPermissions: 0o600])
-            else { throw CocoaError(.fileWriteUnknown) }
+            if token.isEmpty {
+                if fm.fileExists(atPath: url.path) {
+                    let file = try FileHandle(forReadingFrom: url)
+                    defer { try? file.close() }
+                    let header = String(decoding: try file.read(upToCount: 128) ?? Data(), as: UTF8.self)
+                    guard let key = header.components(separatedBy: "\n").first?.dropFirst(5).prefix(36),
+                          UUID(uuidString: String(key)) != nil else { throw CocoaError(.fileReadCorruptFile) }
+                    token = String(key)
+                } else {
+                    let key = UUID().uuidString
+                    let content = "<!-- \(key) -->\n" + LogReport.page.replacingOccurrences(of: "__TOKEN__", with: key)
+                    guard fm.createFile(atPath: url.path, contents: Data(content.utf8), attributes: [.posixPermissions: 0o600])
+                    else { throw CocoaError(.fileWriteUnknown) }
+                    token = key
+                }
+            }
+            if !pending.isEmpty {
+                let id = UUID().uuidString
+                let data = try JSONEncoder().encode(pending).base64EncodedString()
+                let block = "\n<script type=\"application/octet-stream\" id=\"\(id)\">\(data)</script>\n"
+                let file = try FileHandle(forWritingTo: url)
+                defer { try? file.close() }
+                let offset = try file.seekToEnd()
+                do { try file.write(contentsOf: Data(block.utf8)) }
+                catch { try? file.truncate(atOffset: offset); throw error }
+                pending.removeAll()
+                live.append((id,data))
+                if live.count > 16 { live.removeFirst() }
+                cursor = id
+            }
+            guard !cursor.isEmpty else { return }
+            let blocks = live.map { "['\($0.id)','\($0.data)']" }.joined(separator: ",")
+            let html = """
+            <!doctype html><meta charset="utf-8"><script>
+            if(self!==top&&location.hash==='#\(token)'){
+              const blocks=[\(blocks)],i=blocks.findIndex(b=>b[0]===location.search.slice(1).split('&')[0])
+              parent.postMessage({token:'\(token)',gap:i<0,blocks:i<0?[]:blocks.slice(i+1)},'*')
+            }
+            </script>
+            """
+            let tmp = url.deletingLastPathComponent().appendingPathComponent("." + UUID().uuidString)
             defer { try? fm.removeItem(at: tmp) }
-            let file = try FileHandle(forWritingTo: tmp)
-            try file.write(contentsOf: Data(html.utf8))
-            try file.close()
-            guard rename(tmp.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+            guard fm.createFile(atPath: tmp.path, contents: Data(html.utf8), attributes: [.posixPermissions: 0o600]),
+                  rename(tmp.path, url.appendingPathExtension("live.html").path) == 0 else { throw CocoaError(.fileWriteUnknown) }
         }
     }
 
@@ -132,75 +163,98 @@ header{position:sticky;top:0;background:var(--bg);padding:22px 0 15px;z-index:1;
 h1{font-size:20px;margin:0 auto 0 0}small,time{color:var(--sub)}time{font:13px/26px ui-monospace,monospace}
 button,input{font:inherit;border:1px solid var(--line);color:inherit;background:var(--card);border-radius:9px;padding:6px 12px}
 input{width:160px}button,summary{cursor:pointer}button:hover,summary:hover,b{color:var(--accent)}
-article{display:grid;grid-template-columns:108px 1fr;align-items:baseline}
+article{display:grid;grid-template-columns:145px 1fr;align-items:baseline}
 section{border-left:1px solid var(--line);padding:10px 0 10px 20px;min-width:0;position:relative}
 section:before{content:'';position:absolute;left:-4px;top:19px;width:7px;height:7px;border-radius:50%;background:var(--accent)}
 b{font-size:13px;display:inline-block;margin-right:14px}
 summary,section{overflow-wrap:anywhere;white-space:pre-wrap}
 pre{background:var(--card);border:1px solid var(--line);border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 ui-monospace,monospace;padding:16px;max-height:55vh;overflow:auto}
 [hidden]{display:none}#latest{position:fixed;bottom:16px;right:24px;color:var(--accent)}
-@media(max-width:600px){article{grid-template-columns:87px 1fr}time{font-size:11px}section{padding-left:13px}}
+@media(max-width:600px){article{grid-template-columns:112px 1fr}time{font-size:11px}section{padding-left:13px}}
 </style>
 <header><h1>SugarDive　时间轴</h1><small id="state"></small><input type="search" placeholder="搜索输入和输出"><button id="refresh">刷新</button></header>
-<small id="info"></small><main></main><button id="latest" hidden>查看最新 ↑</button>
+<small id="info"></small><main></main><button id="older" hidden>更早记录</button><button id="latest" hidden>查看最新 ↑</button>
 <script>
-const token='__TOKEN__', closed=__CLOSED__
-function data(){return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob('__EVENTS__'),c=>c.charCodeAt(0))))}
+const token='__TOKEN__'
+function blocks(){return [...document.querySelectorAll('script[type="application/octet-stream"]')].map(s=>[s.id,s.textContent])}
+function decode(pair){return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(pair[1]),c=>c.charCodeAt(0))))}
+document.addEventListener('DOMContentLoaded',()=>{
 // file: documents have opaque origins. A private fragment authenticates the hidden reader.
 // Only the parent that knows this file's random token can request new rows.
 if(self!==top){
- if(location.hash==='#'+token)parent.postMessage({token,closed,rows:data().slice(parseInt(location.search.slice(1),10))},'*')
+ if(location.hash==='#'+token){
+  const all=blocks(),i=all.findIndex(b=>b[0]===location.search.slice(1).split('&')[0])
+  parent.postMessage({token,blocks:all.slice(i+1)},'*')
+ }
 }else{
  const $=s=>document.querySelector(s),main=$('main'),q=$('input'),latest=$('#latest'),state=$('#state')
  const rows=[]
- let ended=closed,reader,timer
+ let cursor="",reader,timer
  function make(p,t,x){const e=document.createElement(t);if(x)e.textContent=x;p.append(e);return e}
- function filter(){
-  const text=q.value.trim().toLowerCase()
-  for(const [i,e] of rows.entries())main.children[rows.length-1-i].hidden=!!text&&!(e.kind+e.title+e.body).toLowerCase().includes(text)
+ let remaining=0
+ const older=$('#older')
+ function match(e){
+  const term=q.value.trim().toLowerCase()
+  return !term||(e.kind+e.title+e.body).toLowerCase().includes(term)
  }
+ function loadOlder(){
+  const batch=[]
+  while(remaining>0&&batch.length<100){
+   const e=rows[--remaining]
+   if(match(e))batch.push(e)
+  }
+  main.append(render(batch.reverse()))
+  older.hidden=!remaining
+ }
+ function filter(){
+  main.replaceChildren()
+  remaining=rows.length
+  loadOlder()
+ }
+ older.onclick=loadOlder
  function reveal(detail,e){
   if(!detail.open||detail.childElementCount>1)return
-  if(!e.kind.includes('输入')){make(detail,'pre',e.body);return}
+  if(!e.kind.startsWith('模型输入')){make(detail,'pre',e.body);return}
   const marker='\n\n── 可选指令与参数 ──\n',end=e.body.lastIndexOf(marker)
   const prompt=end<0?e.body:e.body.slice(0,end)
   const user='<|im_start|>user\n',pos=prompt.lastIndexOf(user)
   const turn=pos<0?'':prompt.slice(pos+user.length).split('<|im_end|>')[0]
   make(detail,'small','本轮指令')
   make(detail,'pre',e.title)
-  const history=[...(e.history||[])]
-  if(e.words&&e.words!==e.title){
-   if(e.title&&e.words.endsWith(e.title))history.push('拼在指令前的记录\n'+e.words.slice(0,-e.title.length))
-   else history.push('合并后的指令与步骤记录\n'+e.words)
+  if(e.history){
+   make(detail,'small','上下文')
+   make(detail,'pre',e.history.join('\n')||'∅')
   }
-  make(detail,'small','传给模型的上下文')
-  make(detail,'pre',history.length?history.join('\n'):e.history?'本次没有附带历史记录':'旧版记录，请核对下方原文')
   function part(label,text){
    const box=make(detail,'details')
    make(box,'summary',label+' · '+text.length+' 字符')
    box.ontoggle=()=>{if(box.open&&box.childElementCount===1)make(box,'pre',text)}
   }
-  if(turn)part('最后一轮用户消息原文',turn)
-  part('模型收到的完整提示词与屏幕内容',prompt)
-  if(end>=0)part('独立的输出格式约束',e.body.slice(end+marker.length))
+  if(turn)part('用户消息',turn)
+  part('完整模型输入',prompt)
+  if(end>=0)part('输出格式',e.body.slice(end+marker.length))
  }
- function append(batch){
-  const atTop=scrollY<4,oldTop=scrollY,oldHeight=main.offsetHeight
+ function render(batch){
   const fragment=document.createDocumentFragment()
   for(const e of batch){
    const a=document.createElement('article'),d=new Date(e.time)
    fragment.prepend(a)
-   make(a,'time',d.toTimeString().slice(0,8)+'.'+String(d.getMilliseconds()).padStart(3,'0')).title=d.toLocaleString()
+   make(a,'time',String(d.getMonth()+1).padStart(2,'0')+'/'+String(d.getDate()).padStart(2,'0')+' '+d.toTimeString().slice(0,8)+'.'+String(d.getMilliseconds()).padStart(3,'0')).title=d.toLocaleString()
    const s=make(a,'section'),detail=e.body?make(s,'details'):null,h=detail?make(detail,'summary'):s
    make(h,'b',e.kind);h.append(document.createTextNode(e.title))
+   if(detail)h.setAttribute('aria-label','展开事件详情 '+e.kind)
    if(detail)detail.ontoggle=()=>reveal(detail,e)
-   rows.push(e)
   }
-  state.textContent=ended?'会话已结束':'自动更新中'
-  $('#info').textContent=rows.length?new Date(rows.at(-1).time).toLocaleDateString()+'　·　最新在前　·　本地时间　·　展开查看原文':'等待第一条指令…'
+  return fragment
+ }
+ function append(batch){
+  const initial=!rows.length,atTop=scrollY<4,oldTop=scrollY,oldHeight=main.offsetHeight
+  for(const e of batch)rows.push(e)
+  state.textContent='自动更新'
+  $('#info').textContent=rows.length?new Date(rows.at(-1).time).toLocaleDateString()+'　·　最新在前':'等待第一条指令…'
   if(!batch.length)return
-  main.prepend(fragment)
-  filter()
+  if(initial)filter()
+  else main.prepend(render(batch.filter(match)))
   if(!atTop){
    window.scrollTo(0,oldTop+main.offsetHeight-oldHeight)
    latest.hidden=false
@@ -212,19 +266,26 @@ if(self!==top){
  function clear(){clearTimeout(timer);reader?.remove();reader=null}
  window.addEventListener('message',e=>{
   if(!reader||e.source!==reader.contentWindow||e.data?.token!==token)return
-  clear();ended=e.data.closed;append(e.data.rows)
+  clear();if(e.data.gap){update(true);return}receive(e.data.blocks)
  })
- function update(){
-  if(reader||document.hidden||ended)return
+ function receive(batch){
+  if(!batch.length)return
+  const events=batch.flatMap(decode)
+  cursor=batch.at(-1)[0]
+  append(events)
+ }
+ function update(full=false){
+  if(reader||document.hidden)return
   reader=document.createElement('iframe');reader.hidden=true
-  reader.src=location.href.split(/[?#]/)[0]+'?'+rows.length+'&'+Date.now()+'#'+token
+  reader.src=location.href.split(/[?#]/)[0]+(full===true?'':'.live.html')+'?'+cursor+'&'+Date.now()+'#'+token
   timer=setTimeout(()=>{clear();state.textContent='自动更新不可用，请刷新'},4000)
   document.body.append(reader)
  }
  $('#refresh').onclick=()=>location.reload()
  document.addEventListener('visibilitychange',update)
- append(data());setInterval(update,1800)
+ receive(blocks());setInterval(update,1600)
 }
-</script></html>
+})
+</script>
 """#
 }

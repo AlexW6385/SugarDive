@@ -83,7 +83,6 @@ extension Desk {
     /// Understands what the plain commands do not cover. Without it only those work.
     public var mind: Mind?
     /// An answer that was asked for while the person was still speaking.
-    private var ahead: (words: String, scene: Scene, answer: Task<String, Error>)?
     /// What was said and done lately, for the model.
     private var talk = Talk()
     /// The step the model asked for, in its own words, and whether it wants to see the screen again after it.
@@ -94,7 +93,12 @@ extension Desk {
     private var fromLastTab = false
     private var tabSequenceInterrupted = false
     /// Words whose request was stopped because the person went on speaking.
-    private var held: (words: String, at: Double)?
+    private var speech = SpeechWindow()
+    public var recentSpeech: String { speech.live }
+    public func clearSpeechHistory() {
+        speech = SpeechWindow()
+        context = TurnContext()
+    }
     /// More steps than this are a loop and not a request.
     private static let longest = 20
     private let lock = Interlock()
@@ -131,6 +135,7 @@ extension Desk {
             warm()
             if Reply.of(text) == .request, !Reader.stopTask(text) { interrupt(t) }
         }
+        speech.update(text)
         heard = text
         others = Array(versions.dropFirst())
         lastText = t
@@ -148,11 +153,9 @@ extension Desk {
     private func interrupt(_ t: Double) {
         switch gate.phase {
         case .planning:
-            let first = goal == nil && stepNumber == 0 ? said : ""
-            talk.drop()
-            trace("INTERRUPTED, somebody speaks again")
+            speech.mark(talk.id, "已打断")
+            trace("INTERRUPTED " + talk.request)
             cancel("")
-            if !first.isEmpty { held = (first, t) }
         case .executing, .verifying:
             tabSequenceInterrupted = true
             (rest, more) = (nil, false)
@@ -177,13 +180,16 @@ extension Desk {
     private var goal: Goal?
     private var paused: Goal?
     private var said = ""
-    private func scene(_ w: World, query: String? = nil) -> Scene {
+    private func history(_ s: Snapshot, current: Bool = true) -> [String] {
+        guard !s.secret else { return [] }
+        return speech.history(excluding: current ? speech.latest : nil) + context.searchHistory(for: s)
+    }
+    private func scene(_ w: World, query: String? = nil, current: Bool = true) -> Scene {
+        let past = history(w.snapshot, current: current)
         if let goal {
-            return Scene(w, limit: w.snapshot.elements.count > 80 ? 110 : 70, past: Array(goal.history.suffix(5)), goal: goal.request)
+            return Scene(w, limit: 40, past: past, goal: goal.request, progress: Array(goal.history.suffix(5)))
         }
-        let history = query.map { TurnContext.contextual($0) || $0.hasPrefix("再") || $0.hasPrefix("继续") } == true
-            ? context.history(for: w.snapshot) : []
-        return Scene(w, past: history, query: query)
+        return Scene(w, limit: 26, past: past, query: query, progress: current ? talk.steps : [])
     }
     /// What is on screen, for the speech recognizer. Knowing the names makes them much easier to hear.
     public private(set) var labels = [String](), apps = [String]()
@@ -203,7 +209,8 @@ extension Desk {
                 {
                     $0.names.prefix(2).flatMap { [$0, $0.split(separator: " ").last.map(String.init) ?? $0] }
                 }.filter { seen.insert(key($0)).inserted }
-                if !world.snapshot.secret && goal == nil { mind?.look(scene(world)) }
+                if world.snapshot.secret { clearSpeechHistory() }
+                else if goal == nil && gate.phase == .idle { mind?.look(scene(world, current: false)) }
             }
             if !heard.isEmpty {
                 predict()
@@ -243,7 +250,6 @@ extension Desk {
             let typing = !Reader.typing(heard).isEmpty || !Reader.search(heard).isEmpty
             // An ASR segment or a successful prediction is not an end-of-turn signal.
             // Before the pause its last words are still missing.
-            if settled, !complete, !Reader.question(heard) { think(ahead: heard) }
             let wait = Reader.searchPrefix(heard) ? 2.0 : typing || Reader.bare(heard) ? 1.35 : complete ? 0.85 : 1.1
             if quiet >= wait, steady >= 0.25 {
                 if recognizing() {
@@ -267,39 +273,19 @@ extension Desk {
         case .idle: break
         }
     }
-    private func think(ahead words: String) {
-        guard let mind, let world, !world.snapshot.secret, !Reader.bare(words), held == nil,
-            !Reply.noise(words), [.idle, .verifying].contains(gate.phase)
-        else { return }
-        let command = Reader.command(words)
-        guard !Reader.openCopiedLink(command), !Reader.feedback(command), Reader.tabCount(command) == nil, Reader.volume(command) == nil,
-              !Reader.quitFront(command), !Reader.question(command) else { return }
-        let whole = talk.text(adding: command)
-        guard ahead?.words != whole else { return }
-        ahead?.answer.cancel()
-        let scene = self.scene(world, query: words)
-        trace("AHEAD the model is asked about「\(whole)」before the phrase is over")
-        let answer = Task {
-            try await ModelCall.$speculative.withValue(true) { try await mind.think(scene, whole) }
-        }
-        ahead = (whole, scene, answer)
-    }
     public func discardSpeech() {
-        held = nil
+        speech.update("")
         heard = ""
         others = []
         draft = nil
         settled = false
         complete = false
-        ahead?.answer.cancel()
-        ahead = nil
         changed()
     }
     private struct Judged { let outcome: Outcome?, step: String, more: Bool }
-    /// What the model makes of the words. `whole` is what it reads: the words with what came before them.
-    private func decide(_ text: String, _ w: World, _ whole: String) async throws -> Judged {
+    private func decide(_ text: String, _ w: World, current: Bool = true) async throws -> Judged {
         do {
-            let result = try await interpret(text, w, whole)
+            let result = try await interpret(text, w, current: current)
             trace("JUDGED the model's answer → \(Trace.outcome(result.outcome))\(result.more ? "\n  and another look after it" : "")")
             return result
         } catch {
@@ -307,25 +293,12 @@ extension Desk {
             throw error
         }
     }
-    private func interpret(_ text: String, _ w: World, _ whole: String) async throws -> Judged {
+    private func interpret(_ text: String, _ w: World, current: Bool = true) async throws -> Judged {
         guard let mind else { throw Problem.unavailable }
-        // The page may have moved on a little since the question was asked, which does not matter as long as the
-        // chosen thing is still there. That is checked before it is used.
-        let current = self.scene(w, query: text)
-        // In a later step the words are those of the whole request.
-        let spoken = (whole == talk.text ? talk.request : text).lowercased().replacingOccurrences(of: "输入法", with: "")
-        let early = ahead?.words == whole && ahead?.scene == current ? ahead : nil
-        if early == nil { ahead?.answer.cancel() }
-        ahead = nil
-        var scene = current
+        let spoken = text.lowercased().replacingOccurrences(of: "输入法", with: "")
+        var scene = self.scene(w, query: text, current: current)
         trace(Trace.offered(scene, w))
-        trace(early == nil ? "MODEL asked now" : "MODEL uses the answer that was asked for ahead")
-        let answer: String
-        if let early {
-            answer = try await early.answer.value
-        } else {
-            answer = try await mind.think(scene, whole)
-        }
+        let answer = try await mind.think(scene, text)
         var step = try Step(answer)
         // The model confuses these two more than any others, and the words tell them apart.
         if step.action == "type", !Reader.search(text).isEmpty || ["搜索", "搜一", "搜搜", "search for "].contains(where: spoken.contains),
@@ -382,12 +355,12 @@ extension Desk {
     private func giveUp() {
         let next = queued
         cancel("等了太久没有反应，请再说一次")
-        if let next { submit(next) }
+        if let next { dispatch(next, queuedRequest: true) }
     }
     private func goOn(_ next: String) {
         queued = nil
         reset(.idle)
-        submit(next)
+        dispatch(next, queuedRequest: true)
     }
     /// The phrase is over, by silence, by the recognizer or by letting go of the key.
     public func finish(_ final: [String]? = nil, reason: String = "") {
@@ -398,23 +371,15 @@ extension Desk {
         guard !heard.isEmpty else { return }
         let versions = Transcript.alternatives([heard] + others, apps: apps)
         // Recognition is less sure than the screen. Take the first version that makes sense here.
-        var text = Reader.openCopiedLink(heard) ? heard : (world.map { sensible(versions, $0) } ?? heard)
+        let text = Reader.openCopiedLink(heard) ? heard : (world.map { sensible(versions, $0) } ?? heard)
         trace("HEARD「\(text)」 of \(versions.count) versions: \(versions.joined(separator: " / "))")
-        // They went on speaking before the first half was done, so both halves are one request.
-        var whole = false
-        if let first = held, now() - first.at < 20, Reply.of(text) == .request,
-           !Reader.feedback(Reader.command(text)), !Reader.stopTask(text), !Reader.question(text) {
-            text = Transcript.join([[first.words], [text]])[0]
-            whole = true
-        }
-        held = nil
         heard = ""
         others = []
         settled = false
         draft = nil
         transcribed(text)
         phraseEnded()
-        submit(text, spoken: true, versions: whole ? [text] : versions, reason: reason)
+        submit(text, spoken: true, versions: versions, reason: reason)
     }
     private func sensible(_ versions: [String], _ w: World) -> String {
         if let first = versions.first, Reader.question(first) || !Reader.search(first).isEmpty || Reader.searchPrefix(first) { return first }
@@ -443,10 +408,17 @@ extension Desk {
 
     /// `versions` are the other transcripts of the same phrase.
     public func submit(_ text: String, spoken: Bool = false, versions: [String] = [], reason: String = "") {
+        dispatch(text, spoken: spoken, versions: versions, reason: reason, queuedRequest: false)
+    }
+    private func dispatch(_ text: String, spoken: Bool = false, versions: [String] = [], reason: String = "", queuedRequest: Bool) {
         let original = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = spoken ? Reader.command(original) : original
         guard !text.isEmpty else { return }
-        trace("==== REQUEST「\(text)」 as heard「\(original)」 while \(gate.phase) · \(reason)")
+        if !queuedRequest {
+            speech.commit(original)
+            trace("==== REQUEST「\(text)」 as heard「\(original)」 while \(gate.phase) · \(reason)")
+            trace("HISTORY " + speech.history().joined(separator: " ｜ "))
+        }
         if key(text).range(of: #"^(不是)?(买)?(刚才那步回撤|回撤刚才那一步.*|撤回刚才那一步.*)$"#, options: .regularExpression) != nil {
             cancel("已停下。要返回上一页、恢复标签页还是撤销编辑？")
             return
@@ -481,6 +453,8 @@ extension Desk {
         if Reader.question(text) {
             repeatTabPID = nil
             cancel("")
+            stepNumber = 0
+            talk.begin(text, id: speech.latest)
             start(text)
             return
         }
@@ -543,7 +517,7 @@ extension Desk {
             previousModelAction = nil
             openedApps.removeAll()
             (goal, rest, more, stepNumber) = (nil, nil, false, 0)
-            talk.begin(lastPhrase)
+            talk.begin(lastPhrase, id: speech.latest)
             start(lastPhrase, times: n)
             return
         case .numbers:
@@ -551,6 +525,9 @@ extension Desk {
             return
         case .grid:
             divide()
+            return
+        case .number where choices.isEmpty && key(text).contains("编号"):
+            number()
             return
         case .number(let n) where !choices.isEmpty:
             choose(n - 1)
@@ -572,7 +549,7 @@ extension Desk {
             since = now()
             let epoch = gate.epoch
             Task {
-                let step = try? await self.decide(text, world, self.talk.text(adding: text))
+                let step = try? await self.decide(text, world, current: false)
                 guard epoch == self.gate.epoch else { return }
                 if step?.outcome != nil {
                     self.begin(text, spoken: true, versions: versions)
@@ -611,7 +588,7 @@ extension Desk {
         openedApps.removeAll()
         paused = nil
         goal = nil
-        talk.begin(text)
+        talk.begin(text, id: speech.latest)
         var (first, tail) = Reply.steps(text)
         // Steps that need no thought are done one after the other. Anything else is one request for the model, which
         // looks at the screen after every step.
@@ -621,8 +598,6 @@ extension Desk {
         if mind != nil, tail == nil, !Reader.openCopiedLink(first), Reader.siteSearch(first) == nil, Goal.matches(first) {
             goal = Goal(request: first)
             trace("ROUTE a goal: the model picks one step after the other")
-            ahead?.answer.cancel()
-            ahead = nil
         }
         (rest, more) = (tail, false)
         stepNumber = 0
@@ -664,8 +639,9 @@ extension Desk {
                     try check(epoch)
                 }
                 let screen = w.snapshot
+                if screen.secret { clearSpeechHistory() }
                 context.observe(screen)
-                trace("CONTEXT window=\(screen.window) full=\(screen.full) tabTopic=\(context.tabTopic) search=\(context.lastSearch ?? "-") actions=\(context.actions) dialogue=\(context.dialogue)")
+                trace("CONTEXT window=\(screen.window) full=\(screen.full) tabTopic=\(context.tabTopic) search=\(context.lastSearch ?? "-") history=\(history(screen))")
                 traceScreen(w)
                 if again {
                     guard !screen.secret else { return cancel("密码输入中，已停下") }
@@ -831,7 +807,7 @@ extension Desk {
                                 input = supplemented
                             }
                         }
-                        let scene = Scene(input, past: context.history(for: screen), query: text, question: true)
+                        let scene = Scene(input, past: history(screen), query: text, question: true)
                         let ocrCount = input.snapshot.elements.filter { $0.role == "OCR" }.count
                         diagnostic("question elements=\(screen.elements.count) partial=\(screen.partial) ocr=\(ocrCount) selected=\(scene.targets.count) text=\(scene.targets.filter { $0.element.kind == .text }.count)")
                         trace(Trace.offered(scene, input))
@@ -840,8 +816,6 @@ extension Desk {
                         let step = try Step(reply)
                         guard step.action == "say" else { throw Problem.invalid }
                         let replyText = Reader.limitScreenClaim(text, reply: Reader.checkedReply(step.text))
-                        context.remember(text, replyText)
-                        talk.drop()
                         cancel(replyText)
                         answering = true
                         changed()
@@ -1051,7 +1025,7 @@ extension Desk {
                 trace("RETRY on a fresh copy of the screen")
                 traceScreen(w)
             }
-            guard let judged = try? await decide(text, w, talk.text) else {
+            guard let judged = try? await decide(text, w) else {
                 try check(epoch)
                 return kept
             }
@@ -1071,8 +1045,6 @@ extension Desk {
             case .say where !again && judged.step.contains(" ?") && !judged.step.hasPrefix("say"):
                 talk.failed(judged.step, "没找到")
                 continue
-            // It was answered, so the words are done with.
-            case .say: talk.drop()
             default: break
             }
             // An app that has just come up may not show its search field yet.
@@ -1302,7 +1274,6 @@ extension Desk {
                 trace("DONE「\(plan.words)」 in \(Int((now() - begun) * 1000)) ms")
                 try check(t.epoch)
                 acted = now()
-                context.performed(plan.words)
                 if plan.action.submit, let value = plan.action.text, plan.action.harmless, context.lastSearch != nil {
                     context.lastSearch = value
                 }
@@ -1313,7 +1284,8 @@ extension Desk {
                 previousModelAction = proposedByModel ? modelAction(plan, t.snapshot) : nil
                 if plan.action.op == .open, let app = plan.target { openedApps.insert(app.label) }
                 world = nil
-                if goal == nil { talk.did(chosen ?? plan.step) }
+                talk.did(plan.step)
+                speech.remember(talk)
 
                 let opening = plan.action.op == .open
                 say(opening ? "正在\(plan.words)…" : plan.words)
@@ -1357,7 +1329,9 @@ extension Desk {
                         return closeTab(remaining - 1, after)
                     }
                 }
-                if goal == nil { talk.saw(plan.effect(echo)) }
+                talk.saw(plan.effect(echo))
+                speech.remember(talk)
+                trace("HISTORY " + speech.history().joined(separator: " ｜ "))
                 if echo == .silent, queued == nil, plan.action.op == .volume {
                     return cancel("未能核实系统音量，请检查输出设备")
                 }
@@ -1496,12 +1470,16 @@ extension Desk {
     // MARK: Ending
 
     public func cancel(_ note: String = "已取消") {
-        if !note.isEmpty { trace("END " + note) }
+        if !note.isEmpty {
+            trace("END " + note)
+            if gate.phase == .planning || gate.phase == .verifying {
+                speech.remember(talk, result: note)
+                trace("HISTORY " + speech.history().joined(separator: " ｜ "))
+            }
+        }
         reset(.idle)
         goal = nil
         paused = nil
-        ahead?.answer.cancel()
-        ahead = nil
         (rest, more) = (nil, false)
         queued = nil
         say(note)

@@ -5,29 +5,21 @@ struct TurnContext {
     private var pid: Int32 = 0, window = 0, title = "", expires = 0.0
     var lastSearch: String?
     var tabTopic = false
-    func history(for snapshot: Snapshot) -> [String] {
-        guard snapshot.pid == pid, snapshot.window == window, !snapshot.secret, now() <= expires else { return [] }
-        var lines = Array(dialogue.suffix(2)) + actions.suffix(2).map { "已执行：" + $0 }
-        if title == snapshot.title, let lastSearch { lines.append("最近搜索词：" + lastSearch) }
-        return Array(lines.suffix(4))
+    func searchHistory(for snapshot: Snapshot) -> [String] {
+        guard snapshot.pid == pid, snapshot.window == window, !snapshot.secret, now() <= expires,
+              title == snapshot.title, let lastSearch else { return [] }
+        return ["最近搜索词：" + lastSearch.prefix(80)]
     }
-    private(set) var actions = [String]()
-    mutating func performed(_ words: String) {
-        actions = Array(actions.suffix(2)) + [String(words.prefix(100))]
-    }
+
     private var anchor = "", firstNumber = "", scopedAction = ""
-    private(set) var dialogue = [String]()
 
     mutating func observe(_ s: Snapshot) {
-        if s.secret || s.pid != pid || s.window != window || now() > expires {
+        if s.secret { self = TurnContext(); return }
+        if s.pid != pid || s.window != window || now() > expires {
             self = TurnContext()
         }
         if title != s.title { lastSearch = nil; anchor = ""; scopedAction = "" }
         (pid, window, title, expires) = (s.pid, s.window, s.title, now() + 120)
-    }
-
-    mutating func remember(_ input: String, _ result: String) {
-        dialogue = dialogue.suffix(3) + ["「\(input.prefix(66))」→ \(result.prefix(72))"]
     }
 
     static func contextual(_ text: String) -> Bool {

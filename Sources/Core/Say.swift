@@ -167,11 +167,12 @@ public enum Reply: Equatable, Sendable {
         for tail in ["吧", "了", "啊", "呀"] where k.hasSuffix(tail) {
             if let r = table[String(k.dropLast())] { return r }
         }
-        for lead in ["第", "选第", "选择第", "点第", "选", "选择", "数字", "编号", "number ", "点", ""]
-        where k.hasPrefix(lead) {
+        let selection = k.replacingOccurrences(of: "[吧啊呀]$", with: "", options: .regularExpression)
+        for lead in ["点击编号", "点编号", "选择编号", "点击", "第", "选第", "选择第", "点第", "选", "选择", "数字", "编号", "number ", "点", ""]
+        where selection.hasPrefix(lead) {
             // 第一个 is a number, 一个 is not.
             let tails = lead.contains("第") ? ["", "个", "号", "项"] : ["", "号"]
-            guard let (n, rest) = numeral(k.dropFirst(lead.count)), (1...99).contains(n),
+            guard let (n, rest) = numeral(selection.dropFirst(lead.count)), (1...99).contains(n),
                 tails.contains(String(rest))
             else { continue }
             return .number(n)

@@ -1,76 +1,69 @@
 import Foundation
 
-/// What was said lately, and what was really done about it, in the form that the model reads:
-/// 打开地图然后搜一下医院【已做完：open Maps，画面变了】. The marks come from the program, never from the model.
+/// One user request and the attempts made for it. Earlier turns live in TurnContext.
 struct Talk {
-    private struct Turn { var words: String, marks = [String](), at: Double }
-    private var turns = [Turn]()
-    /// This much is enough to know what 那个 is. With seven finished requests in front of it, the model lost sight of
-    /// the new one.
-    private static let room = 100, most = 2
-    /// Afterwards it is about something else.
-    private static let memory = 600.0
-    /// Words that led to nothing may be the first half of a sentence, but not for long.
-    private static let half = 8.0
+    private(set) var id = UUID()
+    private(set) var request = ""
+    private(set) var steps: [String] = []
 
-    /// The words of the request that is being worked on.
-    var request: String { turns.last?.words ?? "" }
-
-    mutating func begin(_ words: String, at t: Double = now()) {
-        turns = kept(t) + [Turn(words: words, at: t)]
+    mutating func begin(_ words: String, id: UUID) {
+        self = Talk()
+        self.id = id
+        request = words
     }
-    /// A step was carried out. What came of it is known a moment later.
-    mutating func did(_ step: String, at t: Double = now()) { mark("【已做完：\(Talk.short(step))，画面变了】", t) }
+
+    mutating func did(_ step: String) {
+        steps.append("已执行 " + String(step.prefix(96)))
+    }
+
     mutating func saw(_ effect: String) {
-        guard let n = turns.indices.last, let old = turns[n].marks.last, old.hasSuffix("，画面变了】") else { return }
-        turns[n].marks[turns[n].marks.count - 1] = old.replacingOccurrences(of: "，画面变了】", with: "，\(effect)】")
+        guard let n = steps.indices.last else { return }
+        steps[n] += "，" + effect
     }
-    mutating func failed(_ step: String, _ why: String, at t: Double = now()) {
-        mark("【没做成：\(Talk.short(step))，\(why)】", t)
-    }
-    /// It was answered or refused, so nobody should come back to it.
-    mutating func drop() { if turns.last?.marks.isEmpty == true { turns.removeLast() } }
-    private mutating func mark(_ text: String, _ t: Double) {
-        guard let n = turns.indices.last else { return }
-        turns[n].marks.append(text)
-        turns[n].at = t
-    }
-    /// For the request that has begun.
-    var text: String {
-        guard let last = turns.last else { return "" }
-        return Talk.before(last.words, Array(turns.dropLast())) + Talk.line(last)
-    }
-    /// The same as if these words had just begun. They may still be spoken.
-    func text(adding words: String, at t: Double = now()) -> String { Talk.before(words, kept(t)) + words }
-    /// What came before only helps words that point back to it. In front of any other request it is a distraction,
-    /// and the model did the old thing again.
-    private static func before(_ words: String, _ past: [Turn]) -> String {
-        let k = key(words)
-        let refers = pointing.contains { $0.first!.han ? k.contains($0) : " \(k) ".contains(" \($0) ") }
-        return (refers ? past : past.suffix(1).filter(\.marks.isEmpty)).map(line).joined()
-    }
-    private static let pointing = [
-        "再", "继续", "接着", "还", "又", "刚", "这个", "那个", "它", "不是", "不对", "错", "对", "换", "另", "上一", "一点", "一些", "点儿", "恢复", "重新",
-        "again", "more", "that", "it", "this", "no", "not", "another", "instead", "back", "last", "wrong",
-    ]
-    var lines: [String] { turns.filter { !$0.marks.isEmpty }.map(Talk.line) }
 
-    private func kept(_ t: Double) -> [Turn] {
-        var left = Talk.room
-        var out = [Turn]()
-        for (i, turn) in turns.enumerated().reversed() {
-            let last = i == turns.count - 1
-            guard t - turn.at < Talk.memory, !turn.marks.isEmpty || last && t - turn.at < Talk.half else { continue }
-            left -= turn.words.count
-            guard left >= 0, out.count < Talk.most else { break }
-            out.append(turn)
-        }
-        return out.reversed()
+    mutating func failed(_ step: String, _ why: String) {
+        steps.append("未完成 " + String(step.prefix(72)) + "，" + why)
     }
-    private static func line(_ turn: Turn) -> String { turn.words + turn.marks.joined() }
-    private static func short(_ step: String) -> String {
-        // Brackets of a label would look like the end of the mark.
-        step.filter { !"【】\n".contains($0) }.prefix(40).trimmingCharacters(in: .whitespaces)
+}
+
+/// ASR replaces its draft repeatedly. Pauses commit once, and only spoken characters
+/// count against the window. Labels and action results are separate annotations.
+struct SpeechWindow {
+    private struct Segment {
+        let id: UUID
+        var words: String, status = ""
+        var line: String { "「\(words)」" + (status.isEmpty ? "" : "【\(status)】") }
+    }
+    private var segments = [Segment]()
+    private var draft = ""
+    var latest: UUID { segments.last?.id ?? UUID() }
+    mutating func update(_ words: String) { draft = String(words.suffix(100)) }
+    mutating func commit(_ words: String) {
+        update(words)
+        guard !draft.isEmpty else { return }
+        segments.append(Segment(id: UUID(), words: draft))
+        draft = ""
+        var space = 100
+        for i in segments.indices.reversed() {
+            segments[i].words = String(segments[i].words.suffix(space))
+            space -= segments[i].words.count
+            if space == 0 { segments.removeFirst(i); break }
+        }
+    }
+    var live: String {
+        String((segments.map(\.words).joined() + draft).suffix(100))
+    }
+    func history(excluding id: UUID? = nil) -> [String] {
+        segments.filter { $0.id != id }.map(\.line)
+    }
+    mutating func mark(_ id: UUID, _ status: String) {
+        guard let i = segments.lastIndex(where: { $0.id == id }) else { return }
+        segments[i].status = String(status.prefix(100))
+    }
+    mutating func remember(_ talk: Talk, result: String = "") {
+        var detail = talk.steps.suffix(2).joined(separator: "；")
+        if !result.isEmpty { detail = String(detail.prefix(52)) + (detail.isEmpty ? "" : "；") + result }
+        mark(talk.id, detail)
     }
 }
 
@@ -80,12 +73,15 @@ extension Plan {
         let name = target.map { $0.label.isEmpty ? $0.called : $0.label } ?? ""
         let times = action.times > 1 ? " x\(action.times)" : ""
         switch action.op {
-        case .press, .focus, .hover: return "click " + name
+        case .press: return "click " + name
+        case .focus: return "focus " + name
+        case .hover: return "hover " + name
         case .doubleClick: return "double " + name
         case .rightClick: return "right " + name
         case .drag: return "drag \(name) → \(to?.label ?? "")"
         case .open: return "open " + name
-        case .quit, .hide: return "quit " + name
+        case .quit: return "quit " + name
+        case .hide: return "hide " + name
         case .key: return "key " + (action.chord?.written ?? "") + times
         case .type: return (action.submit ? "search " : "type ") + (action.text ?? "")
         case .volume: return "volume " + (action.text ?? "") + "%"
@@ -100,6 +96,7 @@ extension Plan {
     /// What somebody would notice after it.
     func effect(_ echo: Echo) -> String {
         if echo == .silent { return "画面没变" }
+        if echo == .responded { return "窗口有响应，结果未核实" }
         let k = action.chord?.key ?? ""
         if action.op == .volume { return "音量已核实" }
         if ["volumeup", "volumedown", "mute", "unmute"].contains(k) { return "音量变了" }

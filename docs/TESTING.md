@@ -8,7 +8,7 @@ Each one answers a different question. A failure further down says little as lon
 
 | | Question | How | Needs |
 |---|---|---|---|
-| 1 | Is the logic right? | 137 tests of `Core` with a scripted desk and a scripted model, `Scripts/swift test` | Nothing, runs in seconds |
+| 1 | Is the logic right? | Tests of `Core` with a scripted desk and a scripted model, `Scripts/swift test` | Nothing, runs in seconds |
 | 2 | Is it heard correctly? | Recorded sentences, `Scripts/check speech folder` | WAV files with their texts |
 | 3 | Does the model choose the right step? | Written windows with requests, `Scripts/check steps` | The model |
 | 4 | Do basic things work on a real screen? | `Scripts/check basic` | The screen, for some minutes |
@@ -74,10 +74,14 @@ From the version of 2026-12-23, not repeated in full since: 70 of 81 steps in re
 
 ## Writing down a session
 
-By default every session writes a short log to `~/Library/Logs/SugarDive/`: what was heard, decided and done, but no sound. For everything the model reads and answers:
+Every session appends to `~/Library/Logs/SugarDive/history.log`: what was heard, decided and done, but no sound. For everything the model reads and answers:
 
 ```sh
 defaults write io.github.AlexW6385.SugarDive.SugarDive detailedLog -bool YES
 ```
 
 `Scripts/trace.command` does it for one session only. These logs hold the text on the screen. Look through them before you share one.
+
+## Voice replay
+
+After `Scripts/package`, run `SugarDive.app/Contents/MacOS/SugarDive --steps "$PWD/Tests/voice-replay.json"`. This stops the running app. The local model sees simulated windows and prior turns. The check compares its output without executing desktop actions. Restart the app afterwards.

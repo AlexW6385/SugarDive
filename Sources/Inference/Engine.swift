@@ -24,8 +24,19 @@ import Foundation
     nonisolated public static var speech: URL { folder.appendingPathComponent("speech") }
     private let port = Int.random(in: 20_000...60_000), key = UUID().uuidString
     private var process: Process?, leash: Pipe?, starting: Task<Void, Error>?
-    private var reading: (scene: Scene, task: Task<Void, Never>)?, used = 0.0,
-        pressure: DispatchSourceMemoryPressure?
+    private var used = 0.0
+    private var pressure: DispatchSourceMemoryPressure?
+    private var warmup: Task<Void, Never>?
+    private var pendingPrefix: String?, cachedPrefix: String?
+    private var waiters = [CheckedContinuation<Void, Never>]()
+    private var generation = 0
+    private var warmNumber = 0
+    private var activeWarm: String?
+    private var latestScene: Scene?
+    private var lastScreen = ""
+    public var preloading = true {
+        didSet { if !preloading { discardPending(); latestScene = nil; lastScreen = "" } }
+    }
     private lazy var session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.connectionProxyDictionary = [:]
@@ -101,7 +112,9 @@ import Foundation
                     try await Task.sleep(nanoseconds: 100_000_000)
                 }
                 // The instructions are the same every time. Reading them once by themselves keeps them ready.
-                _ = try await read(Prompt.start)
+                timeline?.add("预加载", "固定提示词", Prompt.start)
+                let spent = try await read(Prompt.start)
+                timeline?.add("预加载完成", spent)
                 used = now()
                 state = .ready
             } catch {
@@ -112,9 +125,11 @@ import Foundation
         }
     }
     public func stop() {
-        busy = false
-        reading?.task.cancel()
-        reading = nil
+        latestScene = nil
+        lastScreen = ""
+        generation += 1
+        discardPending()
+        cachedPrefix = nil
         starting?.cancel()
         starting = nil
         // The shell that holds the server ends it when this end closes, also if this app crashes.
@@ -161,20 +176,60 @@ import Foundation
         }
         detail("MODEL INPUT \(text.count) characters, answers limited to \(s.targets.count) names\n<<<\n\(text)\n>>>")
     }
+    // The server has one slot. Only debounce work which has not reached the server.
+    // Foreground callers take the slot in order; obsolete background snapshots never queue.
+    private func discardPending() {
+        warmup?.cancel()
+        warmup = nil
+        pendingPrefix = nil
+    }
+    private func acquire() async {
+        if !busy { busy = true; return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+    private func release() {
+        if !waiters.isEmpty { waiters.removeFirst().resume(); return }
+        busy = false
+        if let next = latestScene {
+            latestScene = nil
+            look(next)
+        }
+    }
+
     public func look(_ s: Scene) {
-        guard state == .ready, reading?.scene != s else { return }
-        reading?.task.cancel()
-        used = now()
-        reading = (
-            s,
-            Task {
-                busy = true
-                if let spent = try? await read(Prompt.beginning(s)) {
-                    note("model read \(s.targets.count) things, \(spent)")
-                }
-                if !Task.isCancelled { busy = false }
-            }
-        )
+        guard preloading, state == .ready else { return }
+        if busy { latestScene = s; return }
+        let prefix = Prompt.beginning(s)
+        guard pendingPrefix != prefix else { return }
+        discardPending()
+        guard cachedPrefix != prefix else { return }
+        pendingPrefix = prefix
+        warmup = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard let self, !Task.isCancelled else { return }
+            warmup = nil
+            pendingPrefix = nil
+            guard preloading, !busy, state == .ready else { return }
+            busy = true
+            defer { release() }
+            let epoch = generation
+            used = now()
+            cachedPrefix = nil
+            warmNumber += 1
+            let job = "P\(warmNumber)"
+            activeWarm = job
+            defer { activeWarm = nil }
+            let name = String(s.text.prefix(while: { !$0.isNewline }).prefix(80))
+            let reason = lastScreen.isEmpty ? "首次读取界面" : lastScreen == s.text ? "更新上下文" : "页面变化"
+            lastScreen = s.text
+            timeline?.add(reason, "\(name) · \(s.targets.count) 个候选", s.text)
+            timeline?.add("预加载 \(job)", "", prefix)
+            if let spent = try? await read(prefix), generation == epoch {
+                timeline?.add("预加载完成 \(job)", spent)
+                cachedPrefix = prefix
+                note("model read \(s.targets.count) things, \(spent)")
+            } else { timeline?.add("预加载结束 " + job, "未完成") }
+        }
     }
     private func read(_ text: String) async throws -> String {
         let start = now()
@@ -199,55 +254,70 @@ import Foundation
         return "read \(n("prompt_n")) wrote \(n("predicted_n")) in \(Int((now() - start) * 1000)) ms"
     }
     public func think(_ new: Scene, _ words: String) async throws -> String {
+        callNumber += 1
+        let call = "#\(callNumber)"
         let requested = now()
+        timeline?.add("模型输入 \(call)", new.requestForLog ?? words,
+                      Prompt.whole(new, words) + "\n\n── 可选指令与参数 ──\n" + new.grammar,
+                      history: new.historyForLog + new.progress.map { "本轮步骤：" + $0 }, words: words)
+        if busy || state != .ready {
+            let cause = activeWarm.map { "等待预加载 " + $0 + " 完成" } ?? (busy ? "等待上一次调用结束" : "等待模型启动")
+            timeline?.add("等待 \(call)", cause)
+        }
+        do {
+            return try await generate(new, words, call, requested)
+        } catch {
+            let cancelled = Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
+            timeline?.add((cancelled ? "已取消 " : "调用失败 ") + call, new.requestForLog ?? words, String(describing: error))
+            detail?("FAILED model \(call) for「\(words)」 \(error)")
+            throw error
+        }
+    }
+
+    private func generate(_ new: Scene, _ words: String, _ call: String, _ requested: Double) async throws -> String {
         if state == .off { start() }
         guard let starting else { throw Problem.unavailable }
         try await starting.value
-        // What it still reads is not needed any more, unless it is this screen.
-        // The same screen under another title needs no second reading.
-        let waiting = now()
-        if let reading, reading.scene == new {
-            await reading.task.value
-        } else {
-            reading?.task.cancel()
-            reading = (new, Task {})
-        }
         try Task.checkCancellation()
+        let epoch = generation
+        let waiting = now()
+        discardPending()
+        latestScene = nil
+        await acquire()
+        defer { release() }
+        try Task.checkCancellation()
+        guard epoch == generation, state == .ready else { throw Problem.unavailable }
         let waited = Int((now() - waiting) * 1000)
+        let prefix = Prompt.beginning(new)
+        let reuse = cachedPrefix == prefix
+        cachedPrefix = nil
         let s = new
         used = now()
         let body: [String: Any] = [
             "stream": true, "id_slot": 0, "prompt": Prompt.whole(s, words), "n_predict": s.navigating ? 96 : 160, "temperature": 0, "cache_prompt": true,
             "grammar": s.grammar, "stop": ["<|im_end|>"],
         ]
-        callNumber += 1
-        let call = "#\(callNumber)"
-        let kind = ModelCall.speculative ? "提前推理 · 输入" : "模型输入"
-        timeline?.add("\(kind) \(call)", s.requestForLog ?? words, Prompt.whole(s, words) + "\n\n── 可选指令与参数 ──\n" + s.grammar,
-                      history: s.historyForLog, words: words)
+        timeline?.add("开始推理 \(call)", reuse ? "前缀相同" : "前缀变化")
         trace(s, words)
         detail?("GRAMMAR temperature=0 cache_prompt=true max_tokens=\(s.navigating ? 96 : 160)\n\(s.grammar)")
         let start = now()
-        let answer: [String: Any]
-        do { answer = try await completion(body, start: start) }
-        catch {
-            let cancelled = Task.isCancelled || (error as? URLError)?.code == .cancelled
-            timeline?.add("模型输出 \(call)", cancelled ? "已取消" : "调用失败：\(error)")
-            detail?("FAILED model for「\(words)」 \(error)")
-            throw error
-        }
+        let answer = try await completion(body, start: start)
+        try Task.checkCancellation()
         guard let text = answer["content"] as? String, answer["truncated"] as? Bool != true else {
             timeline?.add("模型输出 \(call)", "内容不完整", answer["content"] as? String ?? "")
             detail?("FAILED model missing or truncated output for「\(words)」 \(answer["content"] as? String ?? "")")
             throw Problem.invalid
         }
+        guard generation == epoch else { throw CancellationError() }
+        cachedPrefix = prefix
         if let timeline {
             let stats = answer["timings"] as? [String: Any]
             func count(_ key: String) -> String { (stats?[key] as? NSNumber)?.stringValue ?? "未知" }
             let total = Int((now() - requested) * 1000)
-            let timing = "模型调用共 \(total) ms · 等待预加载 \(waited) ms · 请求发出后 \(Int((now() - start) * 1000)) ms"
+            let timing = "模型调用共 \(total) ms · 启动等待 \(Int((waiting - requested) * 1000)) ms · 排队 \(waited) ms · 前缀\(reuse ? "一致" : "变化") · 请求发出后 \(Int((now() - start) * 1000)) ms"
             let tokens = "缓存复用 \(count("cache_n")) · 本次新读 \(count("prompt_n")) · 生成 \(count("predicted_n")) token"
-            timeline.add("模型输出 \(call)", LogReport.explain(text), timing + "\n" + tokens + "\n\n原始输出\n" + text)
+            timeline.add("模型原始输出 \(call)", text, text + "\n\n" + timing + "\n" + tokens)
+            timeline.add("耗时 \(call)", "\(total) ms · cache_n=\(count("cache_n")) prompt_n=\(count("prompt_n"))", timing + "\n" + tokens)
             detail?("TIMING \(call) \(timing) · \(tokens)")
         }
         note("model 「\(words)」 → \(text), \(Engine.spent(answer, since: start))")

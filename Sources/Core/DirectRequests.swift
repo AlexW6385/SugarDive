@@ -21,6 +21,8 @@ extension Reader {
     /// Keep punctuation until we know it is a whole percentage, never turn 1.5 into 15.
     static func volume(_ text: String) -> Int? {
         let raw = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"百分之?百(?=[。！!]?$)"#, with: "百分之一百", options: .regularExpression)
+        if raw.range(of: #"^(?:把|将|系统|电脑|的)*(?:音量|声音)(?:调到|设为|设置为|调至)(?:一百|100)[。！!]?$"#, options: .regularExpression) != nil { return 100 }
         let pattern = #"^(?:请|帮我|给我|把|将|系统|电脑|的|please |set |the )*(?:音量|声音|volume)\s*(?:调到|调至|设置为|设为|设置到|设到|to)?\s*(?:百分之\s*([零一二两三四五六七八九十百0-9]{1,4})|([0-9]{1,3})\s*(?:%|％|percent))\s*[。！!]?$"#
         guard let match = raw.range(of: pattern, options: .regularExpression) else { return nil }
         let number = raw[match].replacingOccurrences(of: "百分之", with: "").filter { $0.isNumber || $0 == "两" }

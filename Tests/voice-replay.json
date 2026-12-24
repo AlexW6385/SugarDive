@@ -1,0 +1,26 @@
+[
+  {
+    "exact": true, "app": "Google Chrome", "title": "SugarDive · 时间轴",
+    "apps": [], "items": [{"role":"Button","name":"刷新","x":0.83,"y":0.1}],
+    "history": ["「音量小一点」【已执行 key volumedown，音量变了】"],
+    "asks": [["再小一点","key volumedown( x[12])?"],["刷新当前网页","key cmd\\+r"]]
+  },
+  {
+    "exact": true, "app": "Google Chrome", "title": "战绩",
+    "apps": [], "items": [{"role":"Button","name":"胜利 4/7","x":0.5,"y":0.2},{"role":"Button","name":"胜利 13/5","x":0.5,"y":0.6}],
+    "history": ["「打开第二局的结果」【已执行 click 胜利，画面没变】","「不是」"],
+    "asks": [["十三杠五那一局","click 胜利 13/5"]]
+  },
+  {
+    "exact": true, "app": "Google Chrome", "title": "战绩查询",
+    "apps": [], "items": [{"role":"TextField","name":"","x":0.45,"y":0.55},{"role":"Button","name":"搜索召唤师","x":0.52,"y":0.55}],
+    "focus": 1, "question": true,
+    "asks": [["站内的搜索框你能看到吗","say (?!.*(未|没|无法|看不到|不可见)).*(输入框|搜索框|聚焦|搜索召唤师).*"]]
+  },
+  {
+    "exact": true, "app": "Google Chrome", "title": "战绩查询",
+    "apps": [], "items": [{"role":"TextField","name":"搜索召唤师","x":0.5,"y":0.5}],
+    "history": ["「搜索fishan bush」【已执行 search fishan bush，画面变了】"],
+    "asks": [["不是是fish on bush","search fish on bush"]]
+  }
+]

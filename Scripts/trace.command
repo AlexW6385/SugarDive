@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds SugarDive and starts it with a complete log of what it sees and decides, in Runs/trace-*.log.
+# Builds SugarDive and starts it with a complete log of what it sees and decides, in ~/Library/Logs/SugarDive/history.log.
 # The log holds the text on screen, so keep private windows out of the way.
 set -eu
 cd "$(dirname "$0")/.."
@@ -10,7 +10,7 @@ Scripts/package 2>&1 | tee Runs/trace-build.log
 app="$PWD/SugarDive.app"
 pkill -f "^$app/Contents/MacOS/SugarDive" || true
 sleep 1
-log="$PWD/Runs/trace-$(date +%m%d-%H%M%S).log"
-open -n "$app" --args --trace "$log"
+log="$HOME/Library/Logs/SugarDive/history.log"
+open -n "$app" --args --trace
 echo "STARTED $log" | tee -a Runs/trace-build.log
 echo 'You can close this window.'

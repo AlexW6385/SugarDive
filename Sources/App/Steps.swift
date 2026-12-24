@@ -9,6 +9,7 @@ import Inference
         let app: String, title: String, items: [Item], apps: [String]
         /// What was said, with the marks of earlier steps, and patterns of the first steps that are right.
         let asks: [[String]]
+        let history: [String]?, question: Bool?, focus: Int?, exact: Bool?
     }
     static func run(_ file: String, _ engine: Engine) async -> Bool {
         guard let data = FileManager.default.contents(atPath: file),
@@ -16,6 +17,7 @@ import Inference
         else { print("cannot read \(file)"); return false }
         // Otherwise the app reads the real screen as soon as the model is there.
         engine.changed = {}
+        engine.preloading = true
         engine.start()
         for _ in 0..<600 where engine.state != .ready { await Check.pause(0.1) }
         var right = 0, all = 0, times = [Double]()
@@ -27,11 +29,13 @@ import Inference
             let apps = Index((c.apps + [c.app]).enumerated().map { Element(900 + $0, "app", [$1], state: "running", place: .app) })
             var shot = Snapshot(1, window)
             shot.title = c.title
+            shot.focus = c.focus
             let world = World(shot, apps: apps, front: apps.elements.last)
-            engine.look(Scene(world))
+            let history = c.history ?? []
+            engine.look(Scene(world, limit: 26, past: history))
             for ask in c.asks {
                 let start = now()
-                let scene = Scene(world, query: ask[0])
+                let scene = Scene(world, limit: 26, past: history, query: ask[0], question: c.question ?? false)
                 var answer = (try? await engine.think(scene, ask[0])) ?? "failed"
                 times.append(now() - start)
                 // A long name is only written as far as it is needed.
@@ -39,7 +43,8 @@ import Inference
                 if let t = scene.targets.first(where: { first.hasSuffix(" " + $0.name) }) {
                     answer = answer.replacingOccurrences(of: t.name, with: t.element.label)
                 }
-                let ok = ask.dropFirst().contains { answer.range(of: "^(\($0))( x1)?(\n|$)", options: [.regularExpression, .caseInsensitive]) != nil }
+                let suffix = c.exact == true ? "$" : "(\\n|$)"
+                let ok = ask.dropFirst().contains { answer.range(of: "^(\($0))( x1)?\(suffix)", options: [.regularExpression, .caseInsensitive]) != nil }
                 (right, all) = (right + (ok ? 1 : 0), all + 1)
                 print("\(ok ? "ok  " : "MISS")「\(ask[0])」 → \(answer.replacingOccurrences(of: "\n", with: " / ")) (\(Int(times.last! * 1000)) ms)")
             }

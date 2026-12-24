@@ -69,7 +69,7 @@ Maps、Mail、Clock
 
 There are 15 actions: click, double, right, drag, type, key, scroll, search, go, slide, calc, open, quit, say and none. Places such as 右上 are only for the model to tell things apart. The coordinates stay in the program, which turns the name back into a point.
 
-When the words point back to something, as 不是这个 and 再大一点 do, the last two requests go in front of them with their marks. A request that stands on its own gets no history, because the model then tended to do the old thing again.
+SpeechWindow keeps the latest 100 transcript characters across pauses. Each pause commits a segment. Action results and interruptions are tracked separately. The current request goes last, in full, after earlier segments and the progress of this turn.
 
 ## Who decides what
 
@@ -84,13 +84,7 @@ When the words point back to something, as 不是这个 and 再大一点 do, the
 
 ## Why it is fast enough
 
-The model reads about 290 tokens a second and writes 27. A window is 200 to 800 tokens, so reading it after the last word would take up to three seconds. Three things avoid that.
-
-- **The list is read ahead**, while the person speaks.
-- **It is the same list whatever is said.** Every control has its place mark, and controls that the words mention but that had no room come after the list. The question therefore starts with exactly the text that was read ahead, and 10 to 13 new tokens are left.
-- **One model, one request at a time.** The recognizer runs on the processor, the language model has the graphics chip to itself.
-
-With the list read, an answer takes 0.43 s at the median over 72 real requests.
+While listening, a stable change to the window can start a prefill of the fixed instructions and screen information. Only the newest pending scene is kept. The foreground request waits for an active prefill to finish and sends the full prompt to the same slot. The backend reuses the matching token prefix. Check cache_n and prompt_n for each response to measure actual reuse.
 
 ## The parts
 

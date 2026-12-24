@@ -42,7 +42,7 @@ import Testing
     await drain(f)
     #expect(d.done == ["press 1", "press 2", "press 3"])
     #expect(Set(m.calls).count == 1 && m.scenes.count == 3)
-    #expect(m.scenes.dropFirst().first?.text.contains("无变化") == true)
+    #expect(m.scenes.dropFirst().first?.progress.joined().contains("无变化") == true)
     #expect(f.message.hasSuffix("✓"))
 }
 
