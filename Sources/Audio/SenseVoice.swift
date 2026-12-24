@@ -49,7 +49,9 @@ final class SenseVoice: @unchecked Sendable {
         try input.fileHandleForWriting.write(contentsOf: packet)
         var result = Data()
         while result.count < 16384 {
-            guard let data = try output.fileHandleForReading.read(upToCount: 4096), !data.isEmpty else {
+            // Foundation can wait for the full requested count on a pipe. The worker stays open.
+            let data = output.fileHandleForReading.availableData
+            guard !data.isEmpty else {
                 throw Problem.unavailable
             }
             result.append(data)
