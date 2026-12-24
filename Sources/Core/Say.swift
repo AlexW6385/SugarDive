@@ -5,19 +5,23 @@ extension Plan {
     public var grave: Bool {
         switch action.op {
         // ⌘⌫ and its relatives throw things away.
-        case .key: return action.chord!.key == "delete" && action.chord!.mods.contains(.command)
+        case .key:
+            guard let chord = action.chord else { return true }
+            return chord.key == "return" || chord.key == "delete" && chord.mods.contains(.command)
+        case .type: return action.submit && !action.harmless && target?.role != "AXSearchField"
+            && !(target?.names.contains { ["搜索", "search"].contains(key($0)) } ?? false)
         case .press, .doubleClick, .drag:
             // The title of an article or a video may contain any word.
             let words = [target, to].compactMap { $0 }.flatMap { $0.names }
-                .filter { target?.kind != .link || $0.count <= 16 }.map { " \(key($0)) " }
+                .map { " \(key($0)) " }
             return Plan.final.contains { g in words.contains { $0.contains(g.first!.han ? g : " \(g) ") } }
         default: return false
         }
     }
     private static let final = [
-        "删除", "清空", "抹掉", "废纸篓", "发送", "发布", "购买", "支付", "付款", "转账", "下单", "结账", "注销", "退出登录", "卸载", "还原",
+        "提交", "同意授权", "确认订单", "删除", "清空", "抹掉", "废纸篓", "发送", "发布", "购买", "支付", "付款", "转账", "下单", "结账", "注销", "退出登录", "卸载", "还原",
         "重置", "重新启动", "关机", "delete", "erase", "trash", "send", "publish", "buy", "purchase", "pay",
-        "checkout",
+        "checkout", "submit", "authorize", "discard",
         "place order", "transfer", "log out", "sign out", "uninstall", "reset", "restart", "shut down",
         "format",
     ]

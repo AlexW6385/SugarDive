@@ -1,0 +1,72 @@
+import Foundation
+
+/// One bounded navigation task. All state here belongs to one user turn.
+struct Goal {
+    let request: String
+    var deadline = now() + 75
+    var attempts = Set<String>()
+    var history = [String]()
+    var observed = Set<String>()
+    var pending = ""
+    var failures = 0
+    var steps = 0
+
+    static func matches(_ text: String) -> Bool {
+        let q = key(text)
+        if q.hasPrefix("任务") || q.hasPrefix("task ") { return true }
+        guard q.count >= 9, Reader.typing(text).isEmpty, !Reply.negated(text) else { return false }
+        return ["找到", "帮我找", "找一下", "查一下", "我想看", "我想调", "找找", "哪里可以", "带我去",
+                "find ", "show me ", "navigate to "].contains(where: q.contains)
+            || (q.contains("里") && ["打开", "查看", "看看"].contains(where: q.contains))
+    }
+
+    static func signature(_ s: Snapshot) -> String {
+        var h = Hasher()
+        h.combine(s.pid)
+        h.combine(s.title)
+        for e in s.elements where !e.secure && e.place == .window && !e.hidden && !e.label.isEmpty {
+            h.combine(e.label)
+            h.combine(e.state)
+            h.combine(e.rect.midY.rounded())
+        }
+        return String(h.finalize())
+    }
+
+    /// Completion needs a witness in the current UI, not a prediction or an unpressed link.
+    func evidence(_ s: Snapshot, quote: String) -> String? {
+        let proof = key(quote)
+        guard proof.count >= 2, !s.secret, !s.loading, !s.title.isEmpty || !s.elements.isEmpty else { return nil }
+        let candidates = [s.title] + s.elements.filter {
+            !$0.hidden && !$0.secure && $0.place == .window && $0.path.isEmpty &&
+            ($0.role == "AXHeading" || $0.state == "selected")
+        }.map(\.label)
+        return candidates.first { key($0).contains(proof) && Goal.score(request, proof) > 0 }
+    }
+
+    static func score(_ query: String, _ label: String) -> Int {
+        let q = query.lowercased(), text = label.lowercased()
+        guard text.count >= 2 else { return 0 }
+        if q.contains(text) { return 100 + text.count }
+        return Set(zip(text, text.dropFirst()).map { String([$0, $1]) }).filter { q.contains($0) }.count
+    }
+
+    mutating func admit(_ p: Plan, in snapshot: Snapshot) -> Bool {
+        guard steps < 8, failures < 2, now() < deadline else { return false }
+        let state = Self.signature(snapshot)
+        let signature = state + "|" + p.words + "|" + String(describing: p.target?.rect)
+        guard attempts.insert(signature).inserted else { return false }
+        observed.insert(state)
+        steps += 1
+        pending = p.words
+        return true
+    }
+
+    mutating func record(before: Snapshot, after: Snapshot, echo: Echo) {
+        let changed = Self.signature(before) != Self.signature(after)
+        let progress = changed && !observed.contains(Self.signature(after))
+        if !progress { failures += 1 }
+        let result = progress ? "界面变化" : changed ? "回到旧页面" : "无变化，换一条路径"
+        history.append("\(pending.prefix(55)) → \(result)「\(after.title.prefix(50))」")
+        pending = ""
+    }
+}

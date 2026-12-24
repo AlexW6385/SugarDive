@@ -36,7 +36,13 @@ import Foundation
         pressure = source
     }
     private static var server: URL { folder.appendingPathComponent("server/llama-server") }
-    private static var weights: URL { folder.appendingPathComponent("weights.gguf") }
+    private static var weights: URL {
+        let args = CommandLine.arguments
+        if args.contains("--test"), let index = args.firstIndex(of: "--weights"), index + 1 < args.count {
+            return URL(fileURLWithPath: args[index + 1])
+        }
+        return folder.appendingPathComponent("weights.gguf")
+    }
     public static var installed: Bool {
         FileManager.default.isExecutableFile(atPath: server.path)
             && FileManager.default.fileExists(atPath: weights.path)
@@ -74,6 +80,7 @@ import Foundation
         }
     }
     public func stop() {
+        busy = false
         reading?.task.cancel()
         reading = nil
         starting?.cancel()
@@ -147,21 +154,45 @@ import Foundation
             reading?.task.cancel()
             reading = (new, Task {})
         }
-        let s = reading!.scene
+        try Task.checkCancellation()
+        let s = new
         used = now()
         let body: [String: Any] = [
-            "prompt": Prompt.whole(s, words), "n_predict": 160, "temperature": 0, "cache_prompt": true,
+            "stream": true, "prompt": Prompt.whole(s, words), "n_predict": s.navigating ? 96 : 160, "temperature": 0, "cache_prompt": true,
             "grammar": s.grammar, "stop": ["<|im_end|>"],
         ]
         let start = now()
-        let answer = try await send("completion", body, timeout: 14)
+        let answer = try await completion(body, start: start)
         guard let text = answer["content"] as? String, answer["truncated"] as? Bool != true else {
             throw Problem.invalid
         }
         note("model 「\(words)」 → \(text), \(Engine.spent(answer, since: start))")
         return text
     }
-    private func send(_ path: String, _ body: [String: Any]?, timeout: Double) async throws -> [String: Any] {
+    // Measure first content separately. Only a complete, validated response may reach the executor.
+    private func completion(_ body: [String: Any], start: Double) async throws -> [String: Any] {
+        let (bytes, response) = try await session.bytes(for: request("completion", body, timeout: 14))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Problem.unavailable }
+        var text = ""
+        for try await line in bytes.lines where line.hasPrefix("data: ") {
+            try Task.checkCancellation()
+            guard let chunk = try JSONSerialization.jsonObject(with: Data(line.dropFirst(6).utf8)) as? [String: Any]
+            else { throw Problem.invalid }
+            if let token = chunk["content"] as? String, !token.isEmpty {
+                if text.isEmpty { note("TTFT \(Int((now() - start) * 1000)) ms") }
+                text += token
+            }
+            if chunk["stop"] as? Bool == true {
+                guard chunk["stop_type"] as? String != "limit", chunk["stopped_limit"] as? Bool != true
+                else { throw Problem.invalid }
+                var result = chunk
+                result["content"] = text
+                return result
+            }
+        }
+        throw Problem.invalid
+    }
+    private func request(_ path: String, _ body: [String: Any]?, timeout: Double) throws -> URLRequest {
         var r = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/\(path)")!, timeoutInterval: timeout)
         r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         if let body {
@@ -169,7 +200,10 @@ import Foundation
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
             r.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let (data, response) = try await session.data(for: r)
+        return r
+    }
+    private func send(_ path: String, _ body: [String: Any]?, timeout: Double) async throws -> [String: Any] {
+        let (data, response) = try await session.data(for: request(path, body, timeout: timeout))
         try Task.checkCancellation()
         guard (response as? HTTPURLResponse)?.statusCode == 200,
             let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]

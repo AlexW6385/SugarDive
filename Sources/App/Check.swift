@@ -24,6 +24,7 @@ import Speech
         var ok = true
         switch arguments[0] {
         case "--permissions": status()
+        case "--asr" where arguments.count == 2: ok = await SpeechBenchmark.run(arguments[1])
         case "--request":
             _ = await Microphone.request()
             Permission.accessibility()
