@@ -89,3 +89,12 @@ Chromium, Firefox and Electron describe their pages only when asked. SugarDive a
 - A new page historically took the model 1 to 5 seconds to read. Plain commands do not wait for that.
 - Text can only be typed as a whole. There are no commands for editing it by voice.
 - Only the front window is operated. Other windows of the same app can be the end of a drag.
+
+## Two languages
+
+A recognizer of macOS knows one language, so each part of a phrase is heard as Chinese while it is spoken and as English right after. What the rules understand from either one is done at once. Otherwise, when the English one heard something, the model works in two steps:
+
+1. It joins both transcripts into the one sentence that was said, with the names of apps and controls as a hint: 帮我点一下那个谢尔 and "bang what then need a share" become 帮我点一下那个Share. The card then shows this sentence.
+2. It decides what to do with that sentence, as with any other.
+
+On 20 pairs of transcripts ([pairs](Tests/pairs.json), four from a real voice and the others made up), taking the transcript of the surer recognizer gave the right first step 15 times, handing both to one step 13 times, and joining them first 18 times, in 1.1 s instead of 0.8 s on an M2 with 8 GB. The instructions were adjusted once after seeing these pairs, so this is not a measure for daily use. Each step has its own cache in the server. With a shared one the two steps took 6.8 s.
