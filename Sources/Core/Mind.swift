@@ -24,6 +24,9 @@ public struct Scene: Equatable, Sendable {
     /// Controls that the words mention and that had no room in the list. They come after everything else, so that
     /// a list that was read ahead of time stays the beginning of what the model is asked.
     public private(set) var extra = ""
+    // Diagnostics only. Never include the query in prefill identity.
+    public let requestForLog: String?
+    public let historyForLog: [String]
     public let question: Bool
     public let navigating: Bool
     private let canScroll: Bool
@@ -50,6 +53,8 @@ public struct Scene: Equatable, Sendable {
     /// `limit` keeps the list short enough to read in the time somebody needs to speak. The words in `query` only
     /// add to it, they never change it. `past` is what a navigation has done so far.
     public init(_ w: World, limit: Int = 70, past: [String] = [], goal: String? = nil, query: String? = nil, question: Bool = false) {
+        requestForLog = query ?? goal
+        historyForLog = question ? Array(past.suffix(4)) : past
         self.question = question
         navigating = goal != nil
         let s = w.snapshot

@@ -1,6 +1,6 @@
 # 使用说明
 
-[返回首页](../README.md) · [设计](../DESIGN.md)
+[操作速查与能力边界](COMMANDS.md) · [返回首页](../README.md) · [设计](../DESIGN.md)
 
 ## 开始
 

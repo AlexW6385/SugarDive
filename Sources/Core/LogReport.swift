@@ -11,6 +11,7 @@ import Foundation
     private var revision = 0
     private struct Entry: Codable, Sendable {
         let time: Double, kind: String, title: String, body: String
+        let history: [String]?, words: String?
     }
 
     public init(_ log: URL) {
@@ -59,8 +60,8 @@ import Foundation
         }
     }
 
-    public func add(_ kind: String, _ title: String, _ body: String = "", at time: Date = Date()) {
-        entries.append(Entry(time: time.timeIntervalSince1970 * 1000, kind: kind, title: title, body: body))
+    public func add(_ kind: String, _ title: String, _ body: String = "", history: [String]? = nil, words: String? = nil, at time: Date = Date()) {
+        entries.append(Entry(time: time.timeIntervalSince1970 * 1000, kind: kind, title: title, body: body, history: history, words: words))
         publish()
     }
 
@@ -126,7 +127,7 @@ import Foundation
 <style>
 :root{color-scheme:light dark;--bg:#f6f8fb;--card:white;--ink:#202d40;--sub:#58687d;--line:#dce4ed;--accent:#007568}
 @media(prefers-color-scheme:dark){:root{--bg:#10151c;--card:#19212c;--ink:#e6edf6;--sub:#a6b7cc;--line:#334051;--accent:#64dac3}}
-body{margin:auto;max-width:980px;padding:0 20px 60px;font:15px/1.65 system-ui;background:var(--bg);color:var(--ink)}
+html{overflow-anchor:none}body{margin:auto;max-width:980px;padding:0 20px 60px;font:15px/1.65 system-ui;background:var(--bg);color:var(--ink)}
 header{position:sticky;top:0;background:var(--bg);padding:22px 0 15px;z-index:1;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 h1{font-size:20px;margin:0 auto 0 0}small,time{color:var(--sub)}time{font:13px/26px ui-monospace,monospace}
 button,input{font:inherit;border:1px solid var(--line);color:inherit;background:var(--card);border-radius:9px;padding:6px 12px}
@@ -141,7 +142,7 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:10px;white
 @media(max-width:600px){article{grid-template-columns:87px 1fr}time{font-size:11px}section{padding-left:13px}}
 </style>
 <header><h1>SugarDive　时间轴</h1><small id="state"></small><input type="search" placeholder="搜索输入和输出"><button id="refresh">刷新</button></header>
-<small id="info"></small><main></main><button id="latest" hidden>查看最新 ↓</button>
+<small id="info"></small><main></main><button id="latest" hidden>查看最新 ↑</button>
 <script>
 const token='__TOKEN__', closed=__CLOSED__
 function data(){return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob('__EVENTS__'),c=>c.charCodeAt(0))))}
@@ -152,30 +153,61 @@ if(self!==top){
 }else{
  const $=s=>document.querySelector(s),main=$('main'),q=$('input'),latest=$('#latest'),state=$('#state')
  const rows=[]
- let ended=closed,reader,timer,following=true
+ let ended=closed,reader,timer
  function make(p,t,x){const e=document.createElement(t);if(x)e.textContent=x;p.append(e);return e}
  function filter(){
   const text=q.value.trim().toLowerCase()
-  for(const [i,e] of rows.entries())main.children[i].hidden=!!text&&!(e.kind+e.title+e.body).toLowerCase().includes(text)
+  for(const [i,e] of rows.entries())main.children[rows.length-1-i].hidden=!!text&&!(e.kind+e.title+e.body).toLowerCase().includes(text)
+ }
+ function reveal(detail,e){
+  if(!detail.open||detail.childElementCount>1)return
+  if(!e.kind.includes('输入')){make(detail,'pre',e.body);return}
+  const marker='\n\n── 可选指令与参数 ──\n',end=e.body.lastIndexOf(marker)
+  const prompt=end<0?e.body:e.body.slice(0,end)
+  const user='<|im_start|>user\n',pos=prompt.lastIndexOf(user)
+  const turn=pos<0?'':prompt.slice(pos+user.length).split('<|im_end|>')[0]
+  make(detail,'small','本轮指令')
+  make(detail,'pre',e.title)
+  const history=[...(e.history||[])]
+  if(e.words&&e.words!==e.title){
+   if(e.title&&e.words.endsWith(e.title))history.push('拼在指令前的记录\n'+e.words.slice(0,-e.title.length))
+   else history.push('合并后的指令与步骤记录\n'+e.words)
+  }
+  make(detail,'small','传给模型的上下文')
+  make(detail,'pre',history.length?history.join('\n'):e.history?'本次没有附带历史记录':'旧版记录，请核对下方原文')
+  function part(label,text){
+   const box=make(detail,'details')
+   make(box,'summary',label+' · '+text.length+' 字符')
+   box.ontoggle=()=>{if(box.open&&box.childElementCount===1)make(box,'pre',text)}
+  }
+  if(turn)part('最后一轮用户消息原文',turn)
+  part('模型收到的完整提示词与屏幕内容',prompt)
+  if(end>=0)part('独立的输出格式约束',e.body.slice(end+marker.length))
  }
  function append(batch){
+  const atTop=scrollY<4,oldTop=scrollY,oldHeight=main.offsetHeight
+  const fragment=document.createDocumentFragment()
   for(const e of batch){
-   const a=make(main,'article'),d=new Date(e.time)
+   const a=document.createElement('article'),d=new Date(e.time)
+   fragment.prepend(a)
    make(a,'time',d.toTimeString().slice(0,8)+'.'+String(d.getMilliseconds()).padStart(3,'0')).title=d.toLocaleString()
    const s=make(a,'section'),detail=e.body?make(s,'details'):null,h=detail?make(detail,'summary'):s
    make(h,'b',e.kind);h.append(document.createTextNode(e.title))
-   if(detail)detail.ontoggle=()=>{if(detail.open&&!detail.querySelector('pre'))make(detail,'pre',e.body)}
+   if(detail)detail.ontoggle=()=>reveal(detail,e)
    rows.push(e)
   }
   state.textContent=ended?'会话已结束':'自动更新中'
-  $('#info').textContent=rows.length?new Date(rows[0].time).toLocaleDateString()+'　·　本地时间　·　展开输入查看完整原文':'等待第一条指令…'
+  $('#info').textContent=rows.length?new Date(rows.at(-1).time).toLocaleDateString()+'　·　最新在前　·　本地时间　·　展开查看原文':'等待第一条指令…'
   if(!batch.length)return
+  main.prepend(fragment)
   filter()
-  if(following&&!q.value&&!document.querySelector('details[open]')&&getSelection().isCollapsed)window.scrollTo(0,document.body.scrollHeight)
-  else latest.hidden=false
+  if(!atTop){
+   window.scrollTo(0,oldTop+main.offsetHeight-oldHeight)
+   latest.hidden=false
+  }
  }
- window.onscroll=()=>{following=innerHeight+scrollY>=document.body.scrollHeight-50;if(following)latest.hidden=true}
- latest.onclick=()=>{following=true;latest.hidden=true;scrollTo(0,document.body.scrollHeight)}
+ window.onscroll=()=>{if(scrollY<4)latest.hidden=true}
+ latest.onclick=()=>{latest.hidden=true;scrollTo(0,0)}
  q.oninput=filter
  function clear(){clearTimeout(timer);reader?.remove();reader=null}
  window.addEventListener('message',e=>{

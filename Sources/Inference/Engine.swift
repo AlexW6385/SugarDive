@@ -199,11 +199,13 @@ import Foundation
         return "read \(n("prompt_n")) wrote \(n("predicted_n")) in \(Int((now() - start) * 1000)) ms"
     }
     public func think(_ new: Scene, _ words: String) async throws -> String {
+        let requested = now()
         if state == .off { start() }
         guard let starting else { throw Problem.unavailable }
         try await starting.value
         // What it still reads is not needed any more, unless it is this screen.
         // The same screen under another title needs no second reading.
+        let waiting = now()
         if let reading, reading.scene == new {
             await reading.task.value
         } else {
@@ -211,6 +213,7 @@ import Foundation
             reading = (new, Task {})
         }
         try Task.checkCancellation()
+        let waited = Int((now() - waiting) * 1000)
         let s = new
         used = now()
         let body: [String: Any] = [
@@ -220,7 +223,8 @@ import Foundation
         callNumber += 1
         let call = "#\(callNumber)"
         let kind = ModelCall.speculative ? "提前推理 · 输入" : "模型输入"
-        timeline?.add("\(kind) \(call)", String(words.suffix(110)), Prompt.whole(s, words) + "\n\n── 可选指令与参数 ──\n" + s.grammar)
+        timeline?.add("\(kind) \(call)", s.requestForLog ?? words, Prompt.whole(s, words) + "\n\n── 可选指令与参数 ──\n" + s.grammar,
+                      history: s.historyForLog, words: words)
         trace(s, words)
         detail?("GRAMMAR temperature=0 cache_prompt=true max_tokens=\(s.navigating ? 96 : 160)\n\(s.grammar)")
         let start = now()
@@ -237,7 +241,15 @@ import Foundation
             detail?("FAILED model missing or truncated output for「\(words)」 \(answer["content"] as? String ?? "")")
             throw Problem.invalid
         }
-        timeline?.add("模型输出 \(call)", LogReport.explain(text), text)
+        if let timeline {
+            let stats = answer["timings"] as? [String: Any]
+            func count(_ key: String) -> String { (stats?[key] as? NSNumber)?.stringValue ?? "未知" }
+            let total = Int((now() - requested) * 1000)
+            let timing = "模型调用共 \(total) ms · 等待预加载 \(waited) ms · 请求发出后 \(Int((now() - start) * 1000)) ms"
+            let tokens = "缓存复用 \(count("cache_n")) · 本次新读 \(count("prompt_n")) · 生成 \(count("predicted_n")) token"
+            timeline.add("模型输出 \(call)", LogReport.explain(text), timing + "\n" + tokens + "\n\n原始输出\n" + text)
+            detail?("TIMING \(call) \(timing) · \(tokens)")
+        }
         note("model 「\(words)」 → \(text), \(Engine.spent(answer, since: start))")
         if let detail {
             let t = answer["timings"] as? [String: Any]
