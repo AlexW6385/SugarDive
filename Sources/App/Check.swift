@@ -3,6 +3,7 @@ import AppKit
 import ApplicationServices
 import Audio
 import Core
+import Inference
 import Mac
 import Speech
 
