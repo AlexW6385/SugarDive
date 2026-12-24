@@ -26,11 +26,16 @@ public final class Microphone {
     public var vocabulary: () -> [String] = { [] }
     public private(set) var active = false
     /// Sound is coming in. Right after `start` it can still be missing permissions or a language pack.
-    public var running: Bool { sink != nil }
+    public var running: Bool { line != nil }
     public var arriving: Bool { running && gate.sofar.pieces > 0 }
 
     /// A new one every time, because an old one may still hold on to a device that is gone.
-    private var engine = AVAudioEngine()
+    private struct Line: @unchecked Sendable {
+        let engine: AVAudioEngine, sink: AVAudioSinkNode, format: AVAudioFormat
+    }
+    private var line: Line?
+    /// Opening a device can take seconds, and nothing can be clicked while the main thread waits for it.
+    private let opener = DispatchQueue(label: "SugarDive.device", qos: .userInitiated)
     private let gate = VoiceGate(), queue = DispatchQueue(label: "SugarDive.sound", qos: .userInteractive)
     /// Chinese hears English names as well.
     private static let chinese = Locale(identifier: "zh-CN")
@@ -40,7 +45,7 @@ public final class Microphone {
     }
     /// Of the current phrase, in the order they were spoken, and how loud each one was.
     private var parts = [Int: Part](), serial = 0, tops = [Int: Float]()
-    private var observer: NSObjectProtocol?, sink: AVAudioSinkNode?, failures = [Double]()
+    private var observer: NSObjectProtocol?, failures = [Double]()
     private var started = 0, opened = 0, retried = false
 
     public init() {}
@@ -92,12 +97,57 @@ public final class Microphone {
     }
     private func open() {
         guard ready else { return fail("这台 Mac 还没有中文听写包，请在「系统设置 › 键盘 › 听写」里添加中文") }
-        do { try capture() } catch {
-            return fail(error is Missing ? "没有可用的麦克风" : "麦克风打不开，可能被别的程序占用了")
-        }
+        close()
+        opened += 1
         let turn = opened
+        opener.async {
+            let result = Result { try self.capture() }
+            DispatchQueue.main.async {
+                guard self.active, self.opened == turn else {
+                    if case .success(let line) = result { self.release(line) }
+                    return
+                }
+                switch result {
+                case .success(let line): self.use(line)
+                case .failure(let error):
+                    self.fail(error is Missing ? "没有可用的麦克风" : "麦克风打不开，可能被别的程序占用了")
+                }
+            }
+        }
+    }
+    private func use(_ line: Line) {
+        self.line = line
+        let engine = line.engine
+        let format = line.format
+        let turn = opened
+        note?("open \(Int(format.sampleRate)) Hz, \(format.channelCount) ch")
+        // Plugging in headphones stops the engine. Pick up the new device and go on.
+        observer = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) {
+            [weak self] _ in
+            guard let self, self.active, self.opened == turn else { return }
+            // Some devices also announce a change when they start, although nothing is different.
+            let new = engine.inputNode.outputFormat(forBus: 0)
+            let same = new.sampleRate == format.sampleRate && new.channelCount == format.channelCount
+            self.note?("configuration changed, running \(engine.isRunning), same \(same)")
+            if engine.isRunning, same { return }
+            self.again(turn)
+        }
+        // It may have changed while it was opened.
+        if !engine.isRunning {
+            guard !retried else { return fail("麦克风打不开，可能被别的程序占用了") }
+            retried = true
+            return again(turn)
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
             if self.active, self.opened == turn { self.listenToSilence() }
+        }
+    }
+    private func again(_ turn: Int) {
+        close()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            if self.active, self.opened == turn { self.open() }
         }
     }
     /// A microphone that is there but sends nothing looks just like one that hears nobody.
@@ -117,9 +167,8 @@ public final class Microphone {
         }
     }
     private struct Missing: Error {}
-    private func capture() throws {
-        engine = AVAudioEngine()
-        let engine = engine
+    private func capture() throws -> Line {
+        let engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0,
@@ -145,40 +194,14 @@ public final class Microphone {
         }
         engine.attach(sink)
         engine.connect(input, to: sink, format: format)
-        self.sink = sink
-        opened += 1
-        note?(
-            "open \(Int(format.sampleRate)) Hz, \(format.channelCount) ch, \(AVCaptureDevice.default(for: .audio)?.localizedName ?? "?")"
-        )
-        // Plugging in headphones stops the engine. Pick up the new device and go on.
-        observer = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-        ) {
-            [weak self] _ in
-            guard let self, self.active else { return }
-            // Some devices also announce a change when they start, although nothing is different.
-            let new = engine.inputNode.outputFormat(forBus: 0)
-            let same = new.sampleRate == format.sampleRate && new.channelCount == format.channelCount
-            self.note?("configuration changed, running \(engine.isRunning), same \(same)")
-            if engine.isRunning, same { return }
-            self.close()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if self.active { self.open() } }
-        }
         engine.prepare()
         try engine.start()
+        return Line(engine: engine, sink: sink, format: format)
     }
     /// How often the microphone was opened, and what arrived since the last question.
     public func report() -> String {
         defer { gate.count = .init() }
         return "opened \(opened) times, \(gate.count), floor \(gate.background) \(gate.trace())"
-    }
-    /// For checks: opens the microphone for a moment, without recognizing anything.
-    public func probe(_ seconds: Double) async -> String {
-        active = true
-        defer { stop() }
-        do { try capture() } catch { return "failed: \(error)" }
-        try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
-        return report()
     }
     private func take(_ buffer: AVAudioPCMBuffer) {
         let event = gate.take(buffer)
@@ -300,12 +323,15 @@ public final class Microphone {
     private func close() {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
-        if let sink {
-            engine.stop()
-            engine.disconnectNodeInput(sink)
-            engine.detach(sink)
+        if let line { release(line) }
+        line = nil
+    }
+    private func release(_ line: Line) {
+        opener.async {
+            line.engine.stop()
+            line.engine.disconnectNodeInput(line.sink)
+            line.engine.detach(line.sink)
         }
-        sink = nil
     }
     public func stop() {
         active = false

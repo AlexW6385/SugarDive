@@ -44,7 +44,9 @@ The steps of the story take 0.7 to 1.7 s from the words to the finished action. 
 
 ## Through the room
 
-An earlier version, which also listened for a name and for a key held down, was tried through the loudspeaker into the microphone at half the volume. It got 38 of 42 sentences right. At a desk where somebody was typing, noise opened a request 4 times in two minutes, and 19 times with the first rule. `Scripts/check listen` does the same with the present version, which has not been measured this way.
+`Scripts/check listen` clicks the card with the mouse and speaks with a voice of macOS through the loudspeaker into the microphone, at half the volume. In two runs 15 of 16 sentences were carried out, 0.5 to 0.6 s after the last sound at the median. For the other one the recognizer returned no words, and the card asked to say it again. After the second click nothing was heard any more, as it should be.
+
+At a desk where somebody was typing, an earlier version took noise for speech 4 times in two minutes, and 19 times with the first rule.
 
 Listening while nobody speaks takes 2 to 4 % of one core.
 
@@ -56,7 +58,7 @@ The older voices of macOS speak Chinese very unclearly. The recognizer writes �
 
 ## Not verified
 
-- A person speaking, with the present version.
+- A person speaking to the present version.
 - Keys for volume, music and brightness, except mute. Screenshot, screen lock and Mission Control by voice.
 - Running for days.
 
@@ -81,3 +83,4 @@ The older voices of macOS speak Chinese very unclearly. The recognizer writes �
 | A page could not be used while the browser asked about notifications | the small question was taken for the whole window | both are read |
 | A tab or a link was "covered" | another app had laid a clear window over the screen, or the tab bar answered with an empty group | neither covers anything |
 | 第一局的详情 was not on the list | a page with hundreds of links left no room for its buttons | buttons have their own share |
+| The first click on the microphone froze the card for 4 s | the main thread waited for the device to open | it opens in the background |
