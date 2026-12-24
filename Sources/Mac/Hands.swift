@@ -15,6 +15,9 @@ import CoreAudio
     private var appIndex: (running: [String: URL], count: Int, front: pid_t?, index: Index, urls: [Int: URL])?
     private var names = [URL: Names]()
     private var before = 0
+    // The app list is rebuilt in recency order as soon as the front app changes.
+    // Keep the URL and original process, never resolve a previous number twice.
+    private var appAction: (ticket: UUID, url: URL, app: NSRunningApplication?)?
     /// The app that the system refused to open.
     private var broken: URL?
 
@@ -127,7 +130,7 @@ import CoreAudio
         s.secret = secret
         if !secret { s = try await desktop.look(pid, fresh: fresh, wide: wide) }
         let names = await dictionary(app)
-        let menu = secret ? Index([]) : await menu(app)
+        let menu = s.secret ? Index([]) : await menu(app)
         let (index, urls) = await apps()
         func item(_ a: NSRunningApplication?) -> Element? {
             guard let url = a?.bundleURL else { return nil }
@@ -139,19 +142,30 @@ import CoreAudio
         return World(
             s, menu: menu, apps: index, names: names, front: item(app),
             previous: item(last.flatMap { NSRunningApplication(processIdentifier: $0) }),
-            pointer: await desktop.underPointer(pid))
+            pointer: s.secret ? nil : await desktop.underPointer(pid))
     }
     public func review(_ t: Ticket) async throws -> Plan {
+        if let only {
+            guard t.snapshot.pid == only, front?.processIdentifier == only, t.plan.target?.place != .app,
+                t.plan.action.op != .web || browser == front?.bundleURL,
+                t.plan.action.chord.map({ Media.keys[$0.key] == nil }) ?? true
+            else { throw Problem.denied }
+        }
         before = await desktop.changes
         return try await desktop.review(t)
     }
     public func perform(_ t: Ticket, _ lock: Interlock) async throws {
         let a = t.plan.action
+        try lock.check(t.epoch)
+        guard front?.processIdentifier == t.snapshot.pid else { throw Problem.stale }
         switch a.op {
         case .open, .quit, .hide:
             try lock.check(t.epoch)
-            guard let id = t.plan.target?.id, let url = appIndex?.urls[id] else { throw Problem.stale }
+            guard let target = t.plan.target, let index = appIndex,
+                index.index.elements.contains(target), let url = index.urls[target.id]
+            else { throw Problem.stale }
             let app = running(url)
+            appAction = (t.nonce, url, app)
             switch a.op {
             case .open:
                 let config = NSWorkspace.OpenConfiguration()
@@ -161,7 +175,9 @@ import CoreAudio
                 broken = nil
                 NSWorkspace.shared.openApplication(at: url, configuration: config) { [weak self] _, error in
                     guard error != nil else { return }
-                    Task { @MainActor in self?.broken = url }
+                    Task { @MainActor in
+                        if self?.appAction?.ticket == t.nonce { self?.broken = url }
+                    }
                 }
             case .quit: guard app?.terminate() == true else { throw Problem.unavailable }
             default: guard app?.hide() == true else { throw Problem.unavailable }
@@ -179,19 +195,19 @@ import CoreAudio
             case "unmute": if Media.muted == false { return }
             default: break
             }
-            for _ in 0..<a.times { Media.press(Media.keys[a.chord!.key]!) }
+            for _ in 0..<a.times {
+                try lock.check(t.epoch)
+                Media.press(Media.keys[a.chord!.key]!)
+            }
         case .key, .type:
             // An active Chinese input method would swallow Latin letters and turn them into pinyin.
             let source = a.text.map { $0.contains(where: \.isASCII) } == true ? Keyboard.plain() : nil
+            defer { if let source { Keyboard.select(source) } }
             if source != nil { try await Task.sleep(nanoseconds: 60_000_000) }
-            do { try await desktop.perform(t, lock) } catch {
-                if let source { Keyboard.select(source) }
-                throw error
-            }
-            if let source {
+            try await desktop.perform(t, lock)
+            if source != nil {
                 // The app reads the events a moment later. Wait before switching back.
                 try? await Task.sleep(nanoseconds: 120_000_000)
-                Keyboard.select(source)
             }
         default:
             try await desktop.perform(t, lock)
@@ -225,7 +241,9 @@ import CoreAudio
             try await Task.sleep(nanoseconds: 300_000_000)
         }
         let away = front?.processIdentifier != t.snapshot.pid
-        guard let pid = front?.processIdentifier else { throw Problem.unavailable }
+        try lock.check(t.epoch)
+        guard let pid = front?.processIdentifier, front?.bundleURL == app, only == nil || only == pid
+        else { throw Problem.stale }
         let source = Keyboard.plain()
         defer { if let source { Keyboard.select(source) } }
         try await Task.sleep(nanoseconds: 60_000_000)
@@ -245,7 +263,8 @@ import CoreAudio
     public func settle(_ t: Ticket) async -> Echo {
         switch t.plan.action.op {
         case .open:
-            guard let id = t.plan.target?.id, let url = appIndex?.urls[id] else { return .silent }
+            guard let action = appAction, action.ticket == t.nonce else { return .silent }
+            let url = action.url
             let start = now()
             var seen = 0
             var help = 0.7
@@ -264,8 +283,13 @@ import CoreAudio
             }
             return .silent
         case .quit, .hide:
-            try? await Task.sleep(nanoseconds: 200_000_000)
-            return .responded
+            guard let action = appAction, action.ticket == t.nonce, let app = action.app else { return .silent }
+            for _ in 0..<30 {
+                if Task.isCancelled { return .silent }
+                if t.plan.action.op == .quit ? app.isTerminated : app.isHidden { return .changed }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            return .silent
         case .web:
             // The page is read when it is there. Until then the old one would be mistaken for it.
             let start = now()
@@ -275,30 +299,25 @@ import CoreAudio
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 let new = await desktop.changes
                 if new != seen { (seen, calm) = (new, now()) }
-                if now() - start > 1, now() - calm > 0.5, front?.bundleURL == browser { return .responded }
+                if now() - start > 1, now() - calm > 0.5, front?.bundleURL == browser,
+                    seen != before || front?.processIdentifier != t.snapshot.pid
+                { return .responded }
             }
-            return .responded
+            return .silent
         default:
-            let echo = await desktop.settle(t, before)
-            guard echo == .silent, t.plan.closes else { return echo }
-            guard let closed = await desktop.close(t) else { return .silent }
-            if closed { return .changed }
-            // Its only window stays whatever is done, so the app itself has to go.
-            guard let app = front, app.processIdentifier == t.snapshot.pid,
-                app.bundleIdentifier != "com.apple.finder", await desktop.windows(t.snapshot.pid) == 1,
-                app.terminate()
-            else { return .silent }
-            for _ in 0..<30 where !app.isTerminated { try? await Task.sleep(nanoseconds: 100_000_000) }
-            return app.isTerminated ? .changed : .silent
+            // A close request authorizes one attempt, never an implicit application quit.
+            return await desktop.settle(t, before)
         }
     }
     public func readText(_ w: World) async throws -> World? {
-        guard w.snapshot.window != 0 else { return nil }
+        guard w.snapshot.window != 0, !w.snapshot.secret, !IsSecureEventInputEnabled(),
+            front?.processIdentifier == w.snapshot.pid, only == nil || only == w.snapshot.pid
+        else { return nil }
         var items = [Element]()
         do { items = try await TextReader.window(w.snapshot.pid, w.snapshot.bounds) } catch {
             reading = "failed: \(error.localizedDescription)"
         }
-        guard !items.isEmpty, NSWorkspace.shared.frontmostApplication?.processIdentifier == w.snapshot.pid
+        guard !items.isEmpty, !IsSecureEventInputEnabled(), NSWorkspace.shared.frontmostApplication?.processIdentifier == w.snapshot.pid
         else { return nil }
         var out = w
         out.snapshot.elements += items

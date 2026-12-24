@@ -112,13 +112,13 @@ public actor Desktop {
             return cache.0
         }
         var s = read(app, w, pid, bounds, note)
-        if hollow(s) {
+        if !s.secret, hollow(s) {
             if opened[pid] == nil {
                 // Browsers build this description only when somebody asks for it, which takes a few seconds.
                 opened[pid] = now()
                 for key in Desktop.modes { set(app, key, true) }
             }
-            while fresh, hollow(s), let since = opened[pid], now() - since < 5 {
+            while fresh, !s.secret, hollow(s), let since = opened[pid], now() - since < 5 {
                 try await Task.sleep(nanoseconds: 150_000_000)
                 guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
                     throw Problem.stale
@@ -126,7 +126,7 @@ public actor Desktop {
                 s = read(app, w, pid, bounds, note)
             }
         }
-        if wide { s.elements += others(app, w, pid) }
+        if wide, !s.secret { s.elements += others(app, w, pid) }
         cache = wide ? nil : (s, version)
         return s
     }
@@ -212,6 +212,12 @@ public actor Desktop {
         let start = now()
         let deadline = start + 0.7
         let focus = element(app, "AXFocusedUIElement")
+        // Some AX controls report the secure subrole before secure event input has been enabled.
+        if let focus, value(focus, "AXSubrole") as? String == "AXSecureTextField" {
+            var protected = Snapshot(serial, [], pid: pid, window: windowID)
+            protected.secret = true
+            return protected
+        }
         // Dialogs say which button answers yes and which one leaves.
         let answers = [("AXDefaultButton", ["确定", "确认", "好"]), ("AXCancelButton", ["取消"])].compactMap {
             key, names in
@@ -222,6 +228,8 @@ public actor Desktop {
         var focused: Int?
         var loading = false
         var page = false
+        // Children can be outside a scroll view even when their centers lie in the window.
+        var clip = [0: bounds]
         var queue = [(w, 0)]
         if let note { queue.insert((note, 0), at: 0) }
         // An open menu lies on top of everything, so its items come first.
@@ -239,7 +247,7 @@ public actor Desktop {
             // Nothing inside a container that is scrolled away can be seen. The rest of a list such as the
             // sections of the settings is still worth knowing, the rest of a web page is too much.
             let away =
-                f.rect.map { !$0.isEmpty && !$0.intersects(bounds) } == true && !isWindow
+                f.rect.map { !$0.isEmpty && !$0.intersects(clip[parent] ?? bounds) } == true && !isWindow
                 && !f.role.hasPrefix("AXMenu")
             if away, page || items.count > 300 { continue }
             // Lists keep the names of their files in fields, because they can be renamed there.
@@ -275,6 +283,8 @@ public actor Desktop {
                 container = id
                 if let focus, CFEqual(e, focus) { focused = id }
                 places[id] = items.count
+                let outer = clip[parent] ?? bounds
+                clip[id] = f.role == "AXScrollArea" ? outer.intersection(r) : outer
                 items.append(
                     Element(
                         id, f.role, f.names, r, active: active, enabled: f.enabled, state: f.state,
@@ -326,7 +336,7 @@ public actor Desktop {
     private func children(_ e: AXUIElement, _ role: String) -> [AXUIElement] {
         // Long lists only say which rows can be seen when asked for them. Short ones are read as a whole.
         if ["AXTable", "AXOutline", "AXList", "AXBrowser"].contains(role) {
-            if let all = (value(e, "AXRows") ?? value(e, "AXChildren")) as? [AXUIElement], all.count <= 60 {
+            if let all = (value(e, "AXRows") ?? value(e, "AXChildren")) as? [AXUIElement], all.count <= 120 {
                 return all + (element(e, "AXHeader").map { [$0] } ?? [])
             }
             for key in ["AXVisibleRows", "AXVisibleChildren"] {
@@ -495,7 +505,8 @@ public actor Desktop {
             !actions(e).contains("AXPress")
         else { return false }
         var next = element(e, "AXParent")
-        while let p = next {
+        for _ in 0..<40 {
+            guard let p = next else { break }
             let role = value(p, "AXRole") as? String
             if ["AXWebArea", "AXSheet", "AXPopover", "AXMenu"].contains(role) { return false }
             if role == "AXWindow" { return true }
@@ -505,22 +516,27 @@ public actor Desktop {
     }
     /// Whether a click at the target of the last plan arrives there.
     private var reached = true
+    // Pin the exact reviewed objects. A background observation rebuilds refs and reuses its indices.
+    private var reviewed: (ticket: UUID, ref: AXUIElement?, destination: AXUIElement?)?
+    private var position: (ticket: UUID, ref: AXUIElement, expected: Position)?
     public func review(_ t: Ticket) throws -> Plan {
         let plan = t.plan
         reached = true
+        reviewed = nil
         if plan.target?.place == .app { return plan }
         guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { throw Problem.denied }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == t.snapshot.pid else {
             throw Problem.stale
         }
         if let e = plan.target, e.place == .menu {
-            // Titles change, as in Undo Typing. The shortcut then still says which command it is.
+            // An index can be reused when the application updates its menu.
             guard let ref = menus[t.snapshot.pid]?.refs[e.id], let title = value(ref, "AXTitle") as? String,
-                title == e.label || (e.chord != nil && !title.isEmpty)
+                String(title.trimmingCharacters(in: .whitespaces).prefix(90)) == e.label
             else {
                 menus[t.snapshot.pid] = nil
                 throw Problem.stale
             }
+            reviewed = (t.nonce, ref, nil)
             return plan
         }
         for e in [plan.target, plan.to].compactMap({ $0 }) {
@@ -532,17 +548,18 @@ public actor Desktop {
                 continue
             }
             guard let ref = refs[e.id], let f = Facts(ref), let r = f.rect else { throw Problem.stale }
-            if e.hidden {
-                reached = false
-                continue
-            }
             trace = "review role=\(f.role) enabled=\(f.enabled)"
             guard f.role == e.role || (f.role == "AXTextField" && e.role == "AXCell"),
                 abs(r.midX - e.rect.midX) < 4, abs(r.midY - e.rect.midY) < 4,
                 !Facts.toggles.contains(e.role) || f.state == e.state,
-                f.names.isEmpty || e.names.isEmpty || !Set(f.names).isDisjoint(with: e.names)
+                f.names.isEmpty || e.names.isEmpty || !Set(f.names.map { String($0.prefix(90)) }).isDisjoint(with: e.names)
             else { throw Problem.stale }
             guard f.enabled else { throw Problem.unavailable }
+            if e.hidden {
+                guard plan.action.op != .drag else { throw Problem.denied }
+                reached = false
+                continue
+            }
             guard var top = hit(e.aim, for: t.snapshot.pid) else { throw Problem.denied }
             if !related(top, ref), process(top) == t.snapshot.pid {
                 // Players hide their controls until the pointer comes.
@@ -565,6 +582,7 @@ public actor Desktop {
                 throw Problem.denied
             }
         }
+        reviewed = (t.nonce, plan.target.flatMap { refs[$0.id] }, plan.to.flatMap { refs[$0.id] })
         return plan
     }
 
@@ -600,6 +618,7 @@ public actor Desktop {
         }
         defer { lastClick = (p, now()) }
         // Arrive first and hold briefly, as a hand does. Controls can miss an instant press.
+        try check()
         mouse(.mouseMoved, p)
         usleep(20_000)
         for i in 1...times {
@@ -645,14 +664,36 @@ public actor Desktop {
         }
         try check()
         var e = plan.target
-        let ref = e.flatMap { refs[$0.id] ?? menus[pid]?.refs[$0.id] }
+        guard let reviewed, reviewed.ticket == t.nonce else { throw Problem.stale }
+        let ref = reviewed.ref
         if e?.hidden == true, let ref {
             AXUIElementPerformAction(ref, "AXScrollToVisible" as CFString)
-            usleep(250_000)
-            if let r = frame(ref), t.snapshot.bounds.contains(CGPoint(x: r.midX, y: r.midY)) {
+            for _ in 0..<10 {
+                usleep(40_000)
+                try check()
+                guard let r = frame(ref), t.snapshot.bounds.contains(CGPoint(x: r.midX, y: r.midY))
+                else { continue }
                 e!.rect = r
-                reached = true
+                if let top = hit(e!.aim, for: pid), related(top, ref) {
+                    reached = true
+                    break
+                }
             }
+            guard reached else { throw Problem.unavailable }
+        }
+        // Moving over a control can replace it. Check again just before mouse down.
+        func atTarget() throws {
+            try check()
+            guard let e, let top = hit(e.aim, for: pid), process(top) == pid else { throw Problem.denied }
+            if let ref {
+                guard related(top, ref), let facts = Facts(ref), facts.enabled,
+                    !facts.role.contains("Secure"), let r = facts.rect,
+                    abs(r.midX - e.rect.midX) < 4, abs(r.midY - e.rect.midY) < 4,
+                    facts.names.isEmpty || e.names.isEmpty ||
+                        !Set(facts.names.map { String($0.prefix(90)) }).isDisjoint(with: e.names)
+                else { throw Problem.stale }
+            }
+            try check()
         }
         clicked = e?.rect
         switch a.op {
@@ -671,20 +712,28 @@ public actor Desktop {
                 }
                 // The pointer goes there and clicks, so the person sees what happens. What it cannot reach the
                 // app is asked to press.
-                if !reached, let ref, e.active, press(ref) { continue }
+                if !reached {
+                    guard let ref, e.active, press(ref) else { throw Problem.denied }
+                    continue
+                }
                 guard e.place == .window else { throw Problem.unavailable }
                 if i == 0 { try glide(e.aim, check) }
-                try click(e.aim, check)
+                try click(e.aim, atTarget)
             }
         case .doubleClick:
             try glide(e!.aim, check)
-            try click(e!.aim, times: 2, check)
+            try click(e!.aim, times: 2, atTarget)
         case .rightClick:
             try glide(e!.aim, check)
-            try click(e!.aim, right: true, check)
+            try click(e!.aim, right: true, atTarget)
         case .hover: try glide(e!.center, check)
         case .focus: try focus(e!, ref, check)
         case .drag:
+            try atTarget()
+            if let destination = reviewed.destination {
+                guard let top = hit(plan.to!.center, for: pid), related(top, destination)
+                else { throw Problem.stale }
+            }
             try Trajectory.drag(
                 from: e!.center, to: plan.to!.center,
                 check: {
@@ -695,8 +744,8 @@ public actor Desktop {
                     usleep(40_000)
                     mouse(.leftMouseUp, p)
                 })
-        case .scroll: try scroll(a.scroll!, a.times, e, ref, t.snapshot.bounds, check)
-        case .slide: try slide(e!, ref, a.text!, check)
+        case .scroll: try scroll(a.scroll!, a.times, e, ref, t, check)
+        case .slide: try slide(e!, ref, a.text!, t.nonce, check)
         case .key:
             for _ in 0..<a.times {
                 try check()
@@ -704,16 +753,25 @@ public actor Desktop {
                 usleep(15_000)
             }
         case .type:
-            if let e, e.id != t.snapshot.focus { try focus(e, ref, check) }
+            if let e { try focus(e, ref, check) }
+            func editing() throws {
+                try check()
+                if let ref {
+                    guard let field = element(AXUIElementCreateApplication(pid), "AXFocusedUIElement"),
+                        contains(ref, field), value(field, "AXSubrole") as? String != "AXSecureTextField"
+                    else { throw Problem.denied }
+                }
+            }
+            try editing()
             // Another search takes the place of the last one.
             if a.submit, let ref, (value(ref, "AXValue") as? String)?.isEmpty == false {
                 try strike(Chord("a", .command))
                 usleep(40_000)
             }
-            try type(a.text!, check, alone: e == nil)
+            try type(a.text!, editing, alone: e == nil)
             if a.submit {
                 usleep(60_000)
-                try check()
+                try editing()
                 try strike(Chord("return"))
             }
         case .open, .quit, .hide, .web: throw Problem.invalid
@@ -736,22 +794,58 @@ public actor Desktop {
         }
         try strike(Chord("l", .command))
         usleep(120_000)
-        try type(text, check, alone: false)
+        let app = AXUIElementCreateApplication(pid)
+        guard let address = element(app, "AXFocusedUIElement"), let facts = Facts(address),
+            ["AXTextField", "AXComboBox", "AXSearchField"].contains(facts.role), facts.enabled
+        else { throw Problem.denied }
+        // Never let a page's input box receive a query meant for the address bar.
+        var ancestor = element(address, "AXParent")
+        for _ in 0..<40 {
+            guard let ref = ancestor else { break }
+            let role = value(ref, "AXRole") as? String
+            if role == "AXWebArea" { throw Problem.denied }
+            if role == "AXWindow" || role == "AXToolbar" { break }
+            ancestor = element(ref, "AXParent")
+        }
+        func stillEditing() throws {
+            try check()
+            guard let field = element(app, "AXFocusedUIElement"), CFEqual(field, address),
+                value(field, "AXSubrole") as? String != "AXSecureTextField"
+            else { throw Problem.denied }
+        }
+        try type(text, stillEditing, alone: false)
         usleep(60_000)
-        try check()
+        try stillEditing()
         try strike(Chord("return"))
     }
-    /// Sliders tell their length in seconds when they belong to a video. A click on the bar moves every kind.
-    private func slide(_ e: Element, _ ref: AXUIElement?, _ to: String, _ check: () throws -> Void) throws {
-        let length = ref.flatMap { value($0, "AXMaxValue") as? NSNumber }?.doubleValue ?? 0
-        guard let share = Chord.share(to, of: length) else { throw Problem.unavailable }
-        // The knob keeps a little distance from the ends.
-        let s = min(0.995, max(0.005, share))
+    private func reading(_ ref: AXUIElement, _ key: String = "AXValue") -> Double? {
+        (value(ref, key) as? NSNumber)?.doubleValue
+    }
+
+    /// Prefer a settable AX value. Clicking is safe only if the actual point still belongs to the slider.
+    private func slide(
+        _ e: Element, _ ref: AXUIElement?, _ to: String, _ nonce: UUID, _ check: () throws -> Void
+    ) throws {
+        guard let ref, let low = reading(ref, "AXMinValue"), let high = reading(ref, "AXMaxValue"),
+            let expected = Position.slider(to, min: low, max: high), case .target(let goal, _) = expected,
+            let start = reading(ref)
+        else { throw Problem.unavailable }
+        position = (nonce, ref, expected)
+        if expected.accepts(start) { return }
+        try check()
+        switch AXUIElementSetAttributeValue(ref, "AXValue" as CFString, goal as CFNumber) {
+        case .success, .cannotComplete: return
+        default: break
+        }
+        let s = min(0.995, max(0.005, (goal - low) / (high - low)))
         let r = e.rect
         let point =
             r.width >= r.height
             ? CGPoint(x: r.minX + r.width * s, y: r.midY) : CGPoint(x: r.midX, y: r.maxY - r.height * s)
-        try click(point, check)
+        try click(point) {
+            try check()
+            guard let top = hit(point, for: process(ref)), related(top, ref) else { throw Problem.denied }
+        }
     }
     /// False when the element has no such action, in which case nothing happened yet.
     private func press(_ e: AXUIElement) -> Bool {
@@ -779,6 +873,7 @@ public actor Desktop {
             usleep(20_000)
             if focused() { return }
         }
+        throw Problem.unavailable
     }
     /// `alone` sends each character by itself, as keys come from a hand. Windows without a text field need that.
     private func type(_ text: String, _ check: () throws -> Void, alone: Bool) throws {
@@ -804,19 +899,41 @@ public actor Desktop {
         try flush()
     }
     private func scroll(
-        _ s: Scroll, _ times: Int, _ e: Element?, _ ref: AXUIElement?, _ window: CGRect,
+        _ s: Scroll, _ times: Int, _ e: Element?, _ ref: AXUIElement?, _ t: Ticket,
         _ check: () throws -> Void
     ) throws {
+        let window = t.snapshot.bounds
         let area = e.map { $0.rect.intersection(window) } ?? window
         guard !area.isEmpty else { throw Problem.stale }
-        if s.percent == 0, let ref,
-            let bar = element(ref, s.y != 0 ? "AXVerticalScrollBar" : "AXHorizontalScrollBar"),
-            AXUIElementSetAttributeValue(bar, "AXValue" as CFString, (s.x + s.y > 0 ? 1 : 0) as CFNumber)
-                == .success
+        let center = CGPoint(x: area.midX, y: area.midY)
+        if let ref, let bar = element(ref, s.y != 0 ? "AXVerticalScrollBar" : "AXHorizontalScrollBar"),
+            let start = reading(bar)
         {
-            return
+            let extent = (value(ref, "AXContents") as? [AXUIElement])?.first.flatMap(frame)
+            if let expected = Position.scroll(
+                s, times: times, from: start, viewport: s.y != 0 ? area.height : area.width,
+                document: extent.map { Double(s.y != 0 ? $0.height : $0.width) })
+            {
+                position = (t.nonce, bar, expected)
+                if case .target(let goal, _) = expected {
+                    if expected.accepts(start) { return }
+                    try check()
+                    switch AXUIElementSetAttributeValue(bar, "AXValue" as CFString, goal as CFNumber) {
+                    case .success, .cannotComplete: return
+                    default:
+                        // Wheel acceleration is app dependent. Require movement in the requested direction.
+                        if s.percent != 0 {
+                            position = (t.nonce, bar, .move(from: start, direction: s.y != 0 ? s.y : s.x))
+                        }
+                    }
+                }
+            }
         }
-        mouse(.mouseMoved, CGPoint(x: area.midX, y: area.midY))
+        try check()
+        guard let top = hit(center, for: t.snapshot.pid), process(top) == t.snapshot.pid else {
+            throw Problem.denied
+        }
+        mouse(.mouseMoved, center)
         usleep(10_000)
         let reach = s.y != 0 ? area.height : area.width
         let step = s.percent == 0 ? 20_000 : Int32(max(10, reach * Double(s.percent) / 100))
@@ -836,13 +953,33 @@ public actor Desktop {
     /// Watches for a reaction. This only observes and never repeats the action.
     public func settle(_ t: Ticket, _ before: Int, limit: Double = 1.5) async -> Echo {
         let deadline = now() + limit
+        if let position, position.ticket == t.nonce {
+            repeat {
+                if let current = reading(position.ref), position.expected.accepts(current) {
+                    cache = nil
+                    return .changed
+                }
+                try? await Task.sleep(nanoseconds: 40_000_000)
+            } while now() < deadline && !Task.isCancelled
+            return .silent
+        }
+        let ref = reviewed?.ticket == t.nonce ? reviewed?.ref : nil
+        if let ref, let e = t.plan.target, t.plan.action.op == .press,
+            Facts.toggles.contains(e.role), !e.state.isEmpty
+        {
+            repeat {
+                if let state = Facts(ref)?.state, !state.isEmpty, state != e.state {
+                    cache = nil
+                    return .changed
+                }
+                try? await Task.sleep(nanoseconds: 40_000_000)
+            } while now() < deadline && !Task.isCancelled
+            return .silent
+        }
+        if t.plan.action.op == .focus { return .changed } // focus() already checked the AX focus.
         var echo = Echo.silent
         repeat {
-            if let e = t.plan.target, let ref = refs[e.id], Facts.toggles.contains(e.role),
-                let f = Facts(ref), f.state != e.state
-            {
-                echo = .changed
-            } else if version != before {
+            if version != before {
                 echo = .responded
             } else if NSWorkspace.shared.frontmostApplication?.processIdentifier != t.snapshot.pid {
                 echo = .responded
@@ -850,6 +987,7 @@ public actor Desktop {
             if echo != .silent { break }
             try? await Task.sleep(nanoseconds: 25_000_000)
         } while now() < deadline && !Task.isCancelled
+        guard !Task.isCancelled, !IsSecureEventInputEnabled() else { return .silent }
         // Not every change is announced, so compare the window itself before calling it silent.
         if echo == .silent, let window, let bounds = frame(window).map(visible), !bounds.isEmpty,
             t.snapshot.window != 0
@@ -867,6 +1005,7 @@ public actor Desktop {
             if let w = element(app, "AXFocusedWindow"), let window, !CFEqual(w, window) { echo = .responded }
             // What people type is not part of the window that was read. Here it only matters that it arrived.
             if t.plan.action.op == .type, let field = element(app, "AXFocusedUIElement"),
+                value(field, "AXSubrole") as? String != "AXSecureTextField",
                 (value(field, "AXValue") as? String)?.contains(t.plan.action.text ?? "") == true
             {
                 echo = .responded
@@ -884,24 +1023,6 @@ public actor Desktop {
         return echo
     }
     public var changes: Int { version }
-    /// Some apps ignore the shortcut and the menu, but not the button of the window. Whether that one did it, or
-    /// nil when there is no plain window.
-    public func close(_ t: Ticket) async -> Bool? {
-        guard let w = window, t.snapshot.window == windowID, value(w, "AXRole") as? String == "AXWindow"
-        else {
-            return nil
-        }
-        guard let cross = element(w, "AXCloseButton"), press(cross) else { return false }
-        for _ in 0..<20 {
-            try? await Task.sleep(nanoseconds: 50_000_000)
-            if value(w, "AXRole") == nil || value(w, "AXMinimized") == nil { return true }
-        }
-        return false
-    }
-    /// How many windows the app has.
-    public func windows(_ pid: pid_t) -> Int {
-        (value(AXUIElementCreateApplication(pid), "AXWindows") as? [AXUIElement])?.count ?? 0
-    }
 }
 
 /// Key positions on a US keyboard, which macOS uses for shortcuts.
