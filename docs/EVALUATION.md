@@ -22,29 +22,34 @@ Every model got the same 65 requests, which nobody had looked at while the instr
 
 ## Rules and model together
 
-`Scripts/check requests` puts spoken requests to everything between the words and the action, on 17 screens that are written down. 116 of them were known while the instructions for the model were written. The other 65 were not, so they say more.
+Before the tests ran in real apps only, 181 requests went through everything between the words and the action, on the same 17 screens. 61 of the 65 new ones and 100 of the 116 known ones were right. That says little about daily use: only the first step counted, and the screens were short and clean.
 
-| Qwen3.5 4B, 4 bits, llama.cpp | Right |
-|---|---|
-| new requests | 61 of 65 |
-| known requests | 100 of 116 |
-| in both, a title that is only roughly remembered | 15 of 15 |
+Plain commands take about 6 ms. The others take 0.4 to 0.5 s at the median and 1.0 to 1.3 s at the 95th percentile, once the screen has been read. Reading a new page takes 1 to 5 s, longer while a video plays. The server uses 0.8 GB besides the 2.6 GB of weights, which stay on disk until they are needed.
 
-34 of the 181 are plain commands and take about 6 ms. The others take 0.4 to 0.5 s at the median and 1.0 to 1.3 s at the 95th percentile, once the screen has been read. Reading a new page takes 1 to 5 s, longer while a video plays. The server uses 0.8 GB besides the 2.6 GB of weights, which stay on disk until they are needed.
+## In real apps
 
-## On the screen
+`Scripts/check` says one thing after the other and looks at the screen after each. A story ends with the first step that goes wrong, and the steps after it count as not done. The words were handed over as text.
 
-| `Scripts/check` | What it does | Result |
+| Story | Right | What went wrong |
 |---|---|---|
-| `lab` | clicks, text, menus, drag and scroll in a test window, compared with what the window reports | 30 of 30 |
-| `voice` | sentences recorded with a voice of macOS, from the sound to the action in the same window | 11 of 11, 0.45 s from the last sound to the finished action at the median |
-| `story` | a real site that was never seen while the instructions were written: 打开 op.gg 网站, 搜索 the name of a player, 往下滑, 打开第一局的详情看看, 点一下 one of the opponents, 回到 the first tab | 6 of 6 |
+| Test window | 21 of 21 | |
+| Sums and other apps | 9 of 9 | |
+| Folders | 4 of 7 | 往下滑 does not move the list of files, for a reason not found yet |
+| Writing | 11 of 11 | |
+| Settings | 4 of 6 | 我想调一下声音: Sound is not in the list before somebody scrolls there |
+| Browser | 9 of 9 | |
+| Look up a player on op.gg | 6 of 6 | |
+| Find and watch a video on Bilibili | 6 of 12 | 拖到一半的地方: the model chooses a button instead of a place in the video, and nothing is done |
 
-The steps of the story take 0.7 to 1.7 s from the words to the finished action. The last one takes 4 s, because the page changed and the model had to read it again.
+That is 70 of 81. Test window, Folders and Bilibili ran on the present version, the others a quarter of an hour earlier, before the last changes to scrolling, players and lists. The median from the words to the action is 0.3 s in the basic stories and 1.1 s in the smart ones.
+
+The smart stories are still told step by step. One sentence with a goal, such as 去 op.gg 看看我上一局的对手战绩, is more than this version can do: it takes one step for each answer and does not check whether the goal is reached.
 
 ## Through the room
 
-`Scripts/check listen` clicks the card with the mouse and speaks with a voice of macOS through the loudspeaker into the microphone, at half the volume. In two runs 15 of 16 sentences were carried out, 0.5 to 0.6 s after the last sound at the median. For the other one the recognizer returned no words, and the card asked to say it again. After the second click nothing was heard any more, as it should be.
+`aloud` clicks the card with the mouse and speaks with a voice of macOS through the loudspeaker into the microphone. The present version was not tested this way. With an earlier one and short commands in Chinese, 15 of 16 sentences were carried out in two runs, 0.5 to 0.6 s after the last sound at the median.
+
+A person who tried it for a while found names in English, such as op.gg, and sentences that mix both languages poorly recognized.
 
 At a desk where somebody was typing, an earlier version took noise for speech 4 times in two minutes, and 19 times with the first rule.
 
@@ -58,7 +63,7 @@ The older voices of macOS speak Chinese very unclearly. The recognizer writes �
 
 ## Not verified
 
-- A person speaking to the present version.
+- The present version by voice.
 - Keys for volume, music and brightness, except mute. Screenshot, screen lock and Mission Control by voice.
 - Running for days.
 
@@ -83,4 +88,7 @@ The older voices of macOS speak Chinese very unclearly. The recognizer writes �
 | A page could not be used while the browser asked about notifications | the small question was taken for the whole window | both are read |
 | A tab or a link was "covered" | another app had laid a clear window over the screen, or the tab bar answered with an empty group | neither covers anything |
 | 第一局的详情 was not on the list | a page with hundreds of links left no room for its buttons | buttons have their own share |
+| 把刚才查天气的那个标签页关掉 closed the tab in front | closing always meant the current one | a tab that is named comes to the front first |
+| 拖到一半 dragged a button onto an advertisement | the model took two things that it saw | a button is only dragged when it was named |
+| Files in a list had no names | Finder keeps them in fields that can be edited | they are read, and open with two clicks |
 | The first click on the microphone froze the card for 4 s | the main thread waited for the device to open | it opens in the background |

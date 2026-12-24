@@ -16,11 +16,11 @@ import SwiftUI
     let mic = Microphone()
     /// The language model, for everything that is not a plain command.
     let engine = Engine()
-    /// The last transcript, and all versions of it, for checks.
-    private(set) var last = "", versions = [String]()
+    /// All versions of the last transcript, for tests.
+    private(set) var versions = [String]()
     /// The question that is open, and how loud the request for it was.
     private var asked = (question: UUID?.none, strength: Float(0))
-    /// The last moment somebody spoke, for checks.
+    /// The last moment somebody spoke, for tests.
     private(set) var lastVoice = 0.0
     /// Something can happen soon, so the clock has to run fast.
     var busy: Bool { listening || flow.phase != .idle }
@@ -55,7 +55,6 @@ import SwiftUI
         }
         mic.heard = { [weak self] versions, final in
             guard let self, listening else { return }
-            last = versions[0]
             self.versions = versions
             flow.hearing(versions, settled: final)
         }
@@ -132,30 +131,6 @@ import SwiftUI
         level = 0
         mic.stop()
         objectWillChange.send()
-    }
-
-    /// For checks: plays a recording at its real pace through the same path as the microphone, with a moment
-    /// before and after it, and as much noise as a quiet room has. Returns when the last loud moment was.
-    func rehearse(_ file: URL, _ gain: Float = 1) async throws -> Double {
-        let audio = try AVAudioFile(forReading: file)
-        listening = true
-        let n = AVAudioFrameCount(audio.processingFormat.sampleRate / 50)
-        let start = now()
-        var end = 0.0
-        for i in 0... {
-            guard let b = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: n) else { break }
-            let speaking = i >= 15 && audio.framePosition < audio.length
-            if speaking { try audio.read(into: b, frameCount: n) } else { b.frameLength = n }
-            for k in 0..<Int(b.frameLength) {
-                let voice = speaking ? b.floatChannelData![0][k] * gain : 0
-                b.floatChannelData![0][k] = voice + Float.random(in: -0.002...0.002)
-            }
-            mic.rehearse(b)
-            let wait = start + Double(i + 1) * 0.02 - now()
-            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
-            if speaking { end = now() } else if i > 15, end > 0, now() - end > 1.8 { break }
-        }
-        return lastVoice
     }
 
     // MARK: Events

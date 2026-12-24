@@ -293,6 +293,8 @@ public enum Reader {
         var from = raw.startIndex
         while let r = raw.range(of: verb, options: .caseInsensitive, range: from..<raw.endIndex) {
             from = r.upperBound
+            // 搜索框 and 搜索栏 are things, not something to look for.
+            if ["框", "栏", "索"].contains(where: raw[r.upperBound...].hasPrefix) { continue }
             if verb.first!.isASCII {
                 if r.upperBound < raw.endIndex, raw[r.upperBound].word { continue }
                 if r.lowerBound > raw.startIndex, raw[raw.index(before: r.lowerBound)].word { continue }

@@ -24,17 +24,28 @@ public struct Scene: Equatable, Sendable {
     private let list: String
     public static func == (a: Scene, b: Scene) -> Bool { a.list == b.list }
 
+    /// The window's own buttons have no names, but people point at them: the cross, the red one.
+    private static let frame = [
+        "AXCloseButton": "关闭窗口", "AXMinimizeButton": "最小化窗口", "AXFullScreenButton": "全屏",
+    ]
     private static let words: [Kind: String] = [
         .link: "链接", .field: "输入框", .toggle: "开关", .tab: "标签页", .menu: "菜单", .row: "行", .image: "图",
         .slider: "滑块", .text: "文字",
     ]
-    /// `limit` keeps the list short enough to read in the time somebody needs to speak.
-    public init(_ w: World, limit: Int = 70) {
+    /// `limit` keeps the list short enough to read in the time somebody needs to speak. `past` is what was done
+    /// last, because people say 刚才那个 and 不是.
+    public init(_ w: World, limit: Int = 70, past: [String] = []) {
         let s = w.snapshot
         // A slider or a field is worth something without a name as well.
+        // Back/Forward is one group with two buttons in it.
+        let buttons = s.elements.filter { $0.active && $0.kind == .button }
+        func holds(_ e: Element) -> Bool {
+            e.role == "AXGroup" && buttons.filter { $0.id != e.id && e.rect.contains($0.center) }.count > 1
+        }
         let known = s.elements.filter {
             $0.place == .window && $0.path.isEmpty && !$0.secure && $0.enabled && $0.kind != .area
                 && ($0.label.isEmpty ? [.slider, .field].contains($0.kind) : Scene.speakable($0))
+                && !holds($0)
         }
         // The picture, the title and the text inside of them lead to the same place.
         var items = [Element]()
@@ -46,13 +57,20 @@ public struct Scene: Equatable, Sendable {
         let links = active.filter { $0.kind == .link }
         let rest = active.filter { $0.kind != .link }.prefix(limit - min(links.count, limit / 3))
         let press = rest + links.prefix(limit - rest.count)
-        let read = items.filter { !$0.active }.prefix(max(0, limit * 2 / 3 - press.count))
-        let keep = Set((press + read).map(\.id))
+        // The files in a folder are what it is about, so they come before other text and always have some room.
+        let files = items.filter { !$0.active && $0.kind == .row }.prefix(limit / 3)
+        let read = items.filter { !$0.active && $0.kind != .row }
+            .prefix(max(0, limit * 2 / 3 - press.count - files.count))
+        let keep = Set((press + files + read).map(\.id))
         items = known.filter { keep.contains($0.id) || $0.id == s.focus }
+        items += s.hidden.filter { $0.enabled && Scene.speakable($0) }.prefix(max(0, limit - items.count))
+        items += s.elements.filter { Scene.frame[$0.role] != nil && $0.place == .window && $0.enabled }
 
         // Twins are told apart by where they are, or else by their order.
         func short(_ e: Element) -> String {
-            e.label.isEmpty ? Scene.words[e.kind]! : e.label.count > 36 ? e.label.prefix(35) + "…" : e.label
+            if let name = Scene.frame[e.role] { return name }
+            return e.label.isEmpty
+                ? Scene.words[e.kind]! : e.label.count > 36 ? e.label.prefix(35) + "…" : e.label
         }
         let twins = Dictionary(grouping: items, by: short).filter { $0.value.count > 1 }
         var used = Set<String>()
@@ -85,7 +103,7 @@ public struct Scene: Equatable, Sendable {
         // Grouped by kind, so that the kind does not have to be read again for each of them.
         var groups = [(kind: String, names: [String])]()
         for (name, e) in zip(names, items) {
-            let kind = Scene.words[e.kind] ?? "按钮"
+            let kind = Scene.frame[e.role] == nil ? Scene.words[e.kind] ?? "按钮" : "窗口"
             let on = ["1", "selected"].contains(e.state)
             let state = e.kind == .toggle ? e.state.isEmpty ? "" : on ? "（开着）" : "（关着）" : on ? "（选中）" : ""
             let i = groups.firstIndex { $0.kind == kind } ?? groups.count
@@ -98,6 +116,7 @@ public struct Scene: Equatable, Sendable {
         // The ones in use, then the ones used last.
         let apps = others.filter { $0.state == "running" } + others.filter { $0.state != "running" }
         lines.append("# 其他应用\n" + apps.prefix(12).map(\.label).joined(separator: "、"))
+        if !past.isEmpty { lines.append("# 刚才\n" + past.joined(separator: "\n")) }
         list = "\(w.front?.label ?? "")\n" + lines.joined(separator: "\n")
         text = "应用：\(w.front?.label ?? "")「\(s.title)」\n" + lines.joined(separator: "\n")
     }
@@ -134,14 +153,14 @@ public struct Scene: Equatable, Sendable {
         let keys = Chord.spoken.map(quoted).joined(separator: " | ")
         return #"""
             root ::= step ("\nthen " text)? | "say " text | "none"
-            step ::= point | "drag " name " → " name | "slide " bar " → " spot | "key " key | "scroll " way | word text
+            step ::= point | "drag " name " → " name | "slide " bar " → " spot | "key " key (" x" [1-9] [0-9]?)? | "scroll " way | word text
             point ::= ("click " | "double " | "right ") name
             word ::= "type " | "search " | "go " | "calc " | "open " | "quit "
             spot ::= [0-9]+ ("%" | ":" [0-5] [0-9])
             way ::= "up" | "down" | "left" | "right" | "top" | "bottom"
             key ::= \#(keys) | ("cmd+" | "ctrl+" | "option+" | "shift+")+ (\#(keys) | [a-z0-9=,./;'-] | "[" | "]" | "`")
             text ::= [^\n]+
-            other ::= "?" [^\n→:0-9]{1,16}
+            other ::= "?" [^\n→:?()%0-9]{1,16}
             bar ::= \#(bars)other
             name ::= \#(names)other
             """#
@@ -186,19 +205,20 @@ public struct Step: Equatable, Sendable {
 /// What the model is told: the actions and what an answer looks like. Nothing about any app or page.
 public enum Prompt {
     private static let task = """
-        你在操作用户的 Mac。看屏幕，听用户说的话，做一步。用户说的是口语，屏幕上的名字可能是英文。
+        你用鼠标和键盘操作用户的 Mac。看屏幕，听用户说的话，做一步。用户说的是口语，屏幕上的名字可能是英文。
         click 点屏幕上的一项，double 双击，right 右键，drag 拖动
         type 只打字，不按回车
-        key 按键或快捷键，例如 return、right、space、cmd+t、volumedown、brightnessup
+        key 按键或快捷键，例如 return、right、space、cmd+t、volumedown、brightnessup。要按几次就加 x 和次数，例如 key right x3。看视频时 left 和 right 一次跳 5 秒
         scroll 滚动
         search 搜索一个词，不管光标在哪
         go 打开一个网站，写它的网址。记不准网址就用 search
         slide 把滑块调到某处，例如 50% 或 1:30
         calc 算一道题，写完整的算式
-        open 打开或切换应用，quit 退出应用
+        open 打开或切换应用，quit 关掉一个应用
         say 回答用户
         none 用户不是在对你说话
         名字照屏幕上的写。要点的东西没列出来，就写 ? 加它的样子
+        「刚才」下面是已经做过的事，旧的在前。用户说刚才、那个、不是的时候要看它
         只写一行。用户一口气说了几件事时，才加第二行 then，写还没做的事。
         """
     /// A made-up shop, so that the form of an answer is clear.
@@ -227,7 +247,8 @@ public enum Prompt {
         ("后面还有吗", "click Next page"), ("有没有凉鞋啊", "click Sandals"),
         ("那个小喇叭点一下", "click ?喇叭图标"), ("帮我找找蓝色的帽子", "search 蓝色 帽子"),
         ("在这儿写上谢谢你", "type 谢谢你"), ("二十加三十是几", "calc 20+30"), ("上苹果官网看看", "go apple.com"),
-        ("打开地图然后搜一下医院", "open Maps\nthen 搜一下医院"), ("再来一个窗口", "key cmd+n"), ("接着往下", "scroll down"),
+        ("打开地图然后搜一下医院", "open Maps\nthen 搜一下医院"), ("把那个地图给我关了", "quit Maps"), ("再来一个窗口", "key cmd+n"),
+        ("接着往下", "scroll down"),
         ("你会干啥呀怎么这么笨", "say 你说要做什么，我来操作电脑，比如点按钮、打字、开应用。"), ("我刚到家在换鞋呢", "none"),
     ]
     private static func turn(_ who: String, _ text: String) -> String {

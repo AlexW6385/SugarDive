@@ -30,6 +30,8 @@ public struct Element: Equatable, Sendable {
     public var rect: CGRect, enabled: Bool, state: String, parent: Int, place: Place
     /// Has an action of its own, as opposed to plain text or a container.
     public var active: Bool
+    /// Scrolled out of sight. It has to be brought back before it can be used.
+    public var hidden = false
     /// Menu items only: the shortcut and the menus that lead to it.
     public var chord: Chord?, path: [String]
     public init(
@@ -101,6 +103,8 @@ public enum Kind: Sendable {
 
 public struct Snapshot: Sendable {
     public var id: Int, pid: Int32, window: Int, focus: Int?, elements: [Element]
+    /// What a list of the window holds beyond what can be seen.
+    public var hidden = [Element]()
     /// The read stopped early, so a missing or a counted element proves nothing.
     public var partial: Bool
     /// Not read at all, because somebody is typing a password.
@@ -239,6 +243,11 @@ public struct Plan: Equatable, Sendable {
         self.to = to
         self.sure = sure
     }
+    /// It should make a window, a tab or an app go away, so it can be seen whether it did.
+    public var closes: Bool {
+        let chord = action.chord ?? (target?.place == .menu ? target?.chord : nil)
+        return target?.role == "AXCloseButton" || chord?.key == "w" && chord?.mods.contains(.command) == true
+    }
     public func check() throws {
         for e in [target, to].compactMap({ $0 }) {
             guard e.enabled, !e.secure else { throw Problem.denied }
@@ -251,7 +260,7 @@ public struct Plan: Equatable, Sendable {
             to == nil || to?.id != target?.id,
             (action.text != nil) == [.type, .web, .slide].contains(action.op),
             (action.chord != nil) == (action.op == .key), (action.scroll != nil) == (action.op == .scroll),
-            (1...20).contains(action.times)
+            (1...60).contains(action.times)
         else { throw Problem.invalid }
         if let text = action.text {
             guard !text.isEmpty, text.utf16.count <= 1000,

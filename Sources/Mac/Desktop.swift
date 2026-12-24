@@ -221,6 +221,7 @@ public actor Desktop {
         var places = [Int: Int]()
         var focused: Int?
         var loading = false
+        var page = false
         var queue = [(w, 0)]
         if let note { queue.insert((note, 0), at: 0) }
         // An open menu lies on top of everything, so its items come first.
@@ -230,11 +231,23 @@ public actor Desktop {
             let (e, parent) = queue[i]
             i += 1
             guard var f = Facts(e) else { continue }
-            if f.role == "AXWebArea", value(e, "AXLoaded") as? Bool == false { loading = true }
+            if f.role == "AXWebArea" {
+                page = true
+                if value(e, "AXLoaded") as? Bool == false { loading = true }
+            }
             let isWindow = CFEqual(e, w)
-            // Nothing inside a container that is scrolled away can be seen.
-            if let r = f.rect, !r.isEmpty, !isWindow, !f.role.hasPrefix("AXMenu"), !r.intersects(bounds) {
-                continue
+            // Nothing inside a container that is scrolled away can be seen. The rest of a list such as the
+            // sections of the settings is still worth knowing, the rest of a web page is too much.
+            let away =
+                f.rect.map { !$0.isEmpty && !$0.intersects(bounds) } == true && !isWindow
+                && !f.role.hasPrefix("AXMenu")
+            if away, page || items.count > 300 { continue }
+            // Lists keep the names of their files in fields, because they can be renamed there.
+            if f.role == "AXTextField", let p = places[parent], ["AXCell", "AXRow"].contains(items[p].role),
+                focus.map({ !CFEqual($0, e) }) ?? true, let name = value(e, "AXValue") as? String
+            {
+                f.role = "AXCell"
+                f.add(name)
             }
             var container = parent
             var active = Desktop.pressable.contains(f.role)
@@ -254,7 +267,7 @@ public actor Desktop {
                 f.add(help)
             }
             if let r = f.rect, r.width > 2, r.height > 2, !isWindow,
-                f.role.hasPrefix("AXMenu") || bounds.contains(CGPoint(x: r.midX, y: r.midY)),
+                f.role.hasPrefix("AXMenu") || away || bounds.contains(CGPoint(x: r.midX, y: r.midY)),
                 active || !f.names.isEmpty || Desktop.places.contains(f.role)
             {
                 let id = i
@@ -266,8 +279,11 @@ public actor Desktop {
                     Element(
                         id, f.role, f.names, r, active: active, enabled: f.enabled, state: f.state,
                         parent: parent))
+                items[items.count - 1].hidden = away
                 // A link or a button often keeps its text in a child.
-                if let name = f.names.first, let p = places[parent], items[p].active, items[p].names.isEmpty {
+                if let name = f.names.first, let p = places[parent], items[p].active || away,
+                    items[p].names.isEmpty
+                {
                     items[p].names = [name]
                 }
             } else if let focus, CFEqual(e, focus), let r = f.rect {
@@ -280,19 +296,39 @@ public actor Desktop {
             if Desktop.leaves.contains(f.role) || (f.role == "AXPopUpButton") { continue }
             queue += children(e, f.role).map { ($0, container) }
         }
+        // Asking whether to keep a document, macOS calls the way out Delete, which nobody would say.
+        func button(_ names: [String]) -> Int? {
+            items.firstIndex { e in e.role == "AXButton" && names.contains(where: e.label.hasPrefix) }
+        }
+        if button(["Save", "存储", "保存"]) != nil, button(["Cancel", "取消"]) != nil,
+            let n = button(["Delete", "Don’t Save", "Don't Save", "删除", "不存储"])
+        {
+            items[n].names += ["不保存", "不用保存", "不存储", "不要保存"]
+        }
         trace =
             "read nodes=\(i) elements=\(items.count) partial=\(i < queue.count) ms=\(Int((now() - start) * 1000))"
         var s = Snapshot(
-            serial, items, pid: pid, window: windowID, focus: focused, partial: i < queue.count,
+            serial, items.filter { !$0.hidden }, pid: pid, window: windowID, focus: focused,
+            partial: i < queue.count,
             bounds: bounds, time: start)
-        s.title = String((value(w, "AXTitle") as? String ?? "").prefix(60))
+        s.hidden = items.filter { $0.hidden && !$0.names.isEmpty && ($0.active || $0.kind == .row) }
+        // Some windows only have a name on their tab.
+        let title = value(w, "AXTitle") as? String ?? ""
+        s.title = String(
+            (title.isEmpty
+                ? s.elements.first { $0.kind == .tab && ["1", "selected"].contains($0.state) }?.label ?? ""
+                : title).prefix(
+                    60))
         s.full = value(w, "AXFullScreen") as? Bool == true
         s.loading = loading
         return s
     }
     private func children(_ e: AXUIElement, _ role: String) -> [AXUIElement] {
-        // Long lists only say which rows can be seen when asked for them.
+        // Long lists only say which rows can be seen when asked for them. Short ones are read as a whole.
         if ["AXTable", "AXOutline", "AXList", "AXBrowser"].contains(role) {
+            if let all = (value(e, "AXRows") ?? value(e, "AXChildren")) as? [AXUIElement], all.count <= 60 {
+                return all + (element(e, "AXHeader").map { [$0] } ?? [])
+            }
             for key in ["AXVisibleRows", "AXVisibleChildren"] {
                 if let list = value(e, key) as? [AXUIElement], !list.isEmpty {
                     return list + (element(e, "AXHeader").map { [$0] } ?? [])
@@ -467,8 +503,11 @@ public actor Desktop {
         }
         return false
     }
+    /// Whether a click at the target of the last plan arrives there.
+    private var reached = true
     public func review(_ t: Ticket) throws -> Plan {
         let plan = t.plan
+        reached = true
         if plan.target?.place == .app { return plan }
         guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { throw Problem.denied }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == t.snapshot.pid else {
@@ -493,8 +532,13 @@ public actor Desktop {
                 continue
             }
             guard let ref = refs[e.id], let f = Facts(ref), let r = f.rect else { throw Problem.stale }
+            if e.hidden {
+                reached = false
+                continue
+            }
             trace = "review role=\(f.role) enabled=\(f.enabled)"
-            guard f.role == e.role, abs(r.midX - e.rect.midX) < 4, abs(r.midY - e.rect.midY) < 4,
+            guard f.role == e.role || (f.role == "AXTextField" && e.role == "AXCell"),
+                abs(r.midX - e.rect.midX) < 4, abs(r.midY - e.rect.midY) < 4,
                 !Facts.toggles.contains(e.role) || f.state == e.state,
                 f.names.isEmpty || e.names.isEmpty || !Set(f.names).isDisjoint(with: e.names)
             else { throw Problem.stale }
@@ -511,6 +555,7 @@ public actor Desktop {
                 " top=\(value(top, "AXRole") as? String ?? "?") \(frame(top).map { "\($0)" } ?? "") app=\(NSRunningApplication(processIdentifier: owner)?.localizedName ?? "?") sameApp=\(owner == t.snapshot.pid) own=\(owner == getpid())"
             // Scrolling happens wherever the pointer is, so any part of the same window will do.
             if related(top, ref) || (plan.action.op == .scroll && owner == t.snapshot.pid) { continue }
+            reached = false
             // Tab bars answer with an empty group next to the tab. The app itself is asked to press the tab, so
             // it does not matter that the pointer would not reach it.
             if owner == t.snapshot.pid, plan.action.op == .press, e.active, mute(top) { continue }
@@ -535,6 +580,16 @@ public actor Desktop {
             mouseButton: right ? .right : .left)
         e?.setIntegerValueField(.mouseEventClickState, value: count)
         post(e)
+    }
+    /// Moves the pointer the way a hand does, fast and then slower, in about a tenth of a second.
+    private func glide(_ p: CGPoint, _ check: () throws -> Void) throws {
+        guard let from = CGEvent(source: nil)?.location, hypot(p.x - from.x, p.y - from.y) > 4 else { return }
+        for i in 1...10 {
+            try check()
+            let t = 1 - pow(1 - Double(i) / 10, 3)
+            mouse(.mouseMoved, CGPoint(x: from.x + (p.x - from.x) * t, y: from.y + (p.y - from.y) * t))
+            usleep(11_000)
+        }
     }
     private func click(_ p: CGPoint, right: Bool = false, times: Int = 1, _ check: () throws -> Void) throws {
         // Lists of macOS 27 count clicks themselves, so one that follows too soon joins the last one. A
@@ -589,8 +644,16 @@ public actor Desktop {
             }
         }
         try check()
-        let e = plan.target
+        var e = plan.target
         let ref = e.flatMap { refs[$0.id] ?? menus[pid]?.refs[$0.id] }
+        if e?.hidden == true, let ref {
+            AXUIElementPerformAction(ref, "AXScrollToVisible" as CFString)
+            usleep(250_000)
+            if let r = frame(ref), t.snapshot.bounds.contains(CGPoint(x: r.midX, y: r.midY)) {
+                e!.rect = r
+                reached = true
+            }
+        }
         clicked = e?.rect
         switch a.op {
         case .press:
@@ -606,13 +669,20 @@ public actor Desktop {
                     try strike(chord)
                     continue
                 }
-                if let ref, e.active, press(ref) { continue }
+                // The pointer goes there and clicks, so the person sees what happens. What it cannot reach the
+                // app is asked to press.
+                if !reached, let ref, e.active, press(ref) { continue }
                 guard e.place == .window else { throw Problem.unavailable }
+                if i == 0 { try glide(e.aim, check) }
                 try click(e.aim, check)
             }
-        case .doubleClick: try click(e!.aim, times: 2, check)
-        case .rightClick: try click(e!.aim, right: true, check)
-        case .hover: mouse(.mouseMoved, e!.center)
+        case .doubleClick:
+            try glide(e!.aim, check)
+            try click(e!.aim, times: 2, check)
+        case .rightClick:
+            try glide(e!.aim, check)
+            try click(e!.aim, right: true, check)
+        case .hover: try glide(e!.center, check)
         case .focus: try focus(e!, ref, check)
         case .drag:
             try Trajectory.drag(
@@ -635,6 +705,11 @@ public actor Desktop {
             }
         case .type:
             if let e, e.id != t.snapshot.focus { try focus(e, ref, check) }
+            // Another search takes the place of the last one.
+            if a.submit, let ref, (value(ref, "AXValue") as? String)?.isEmpty == false {
+                try strike(Chord("a", .command))
+                usleep(40_000)
+            }
             try type(a.text!, check, alone: e == nil)
             if a.submit {
                 usleep(60_000)
@@ -787,6 +862,16 @@ public actor Desktop {
             let new = read(AXUIElementCreateApplication(t.snapshot.pid), window, t.snapshot.pid, bounds)
             if look(new.elements) != look(t.snapshot.elements) { return .responded }
         }
+        if echo == .silent {
+            let app = AXUIElementCreateApplication(t.snapshot.pid)
+            if let w = element(app, "AXFocusedWindow"), let window, !CFEqual(w, window) { echo = .responded }
+            // What people type is not part of the window that was read. Here it only matters that it arrived.
+            if t.plan.action.op == .type, let field = element(app, "AXFocusedUIElement"),
+                (value(field, "AXValue") as? String)?.contains(t.plan.action.text ?? "") == true
+            {
+                echo = .responded
+            }
+        }
         if echo != .silent {
             // Let a burst of changes pass, so the next step sees the finished window.
             var seen = version
@@ -799,6 +884,24 @@ public actor Desktop {
         return echo
     }
     public var changes: Int { version }
+    /// Some apps ignore the shortcut and the menu, but not the button of the window. Whether that one did it, or
+    /// nil when there is no plain window.
+    public func close(_ t: Ticket) async -> Bool? {
+        guard let w = window, t.snapshot.window == windowID, value(w, "AXRole") as? String == "AXWindow"
+        else {
+            return nil
+        }
+        guard let cross = element(w, "AXCloseButton"), press(cross) else { return false }
+        for _ in 0..<20 {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            if value(w, "AXRole") == nil || value(w, "AXMinimized") == nil { return true }
+        }
+        return false
+    }
+    /// How many windows the app has.
+    public func windows(_ pid: pid_t) -> Int {
+        (value(AXUIElementCreateApplication(pid), "AXWindows") as? [AXUIElement])?.count ?? 0
+    }
 }
 
 /// Key positions on a US keyboard, which macOS uses for shortcuts.

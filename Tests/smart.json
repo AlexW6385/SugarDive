@@ -1,0 +1,34 @@
+[
+  {
+    "name": "Find and watch a video on Bilibili",
+    "in": "browser",
+    "guest": "密码登录",
+    "steps": [
+      {"say": "打开哔哩哔哩视频网站", "expect": {"title": ["哔哩哔哩|bilibili"]}},
+      {"say": "帮我刷新一下视频", "expect": {"changed": true}},
+      {"say": "往下滑", "expect": {"moved": "down"}},
+      {"say": "再往上滑一点", "expect": {"moved": "up"}},
+      {"pick": {"title": "about"}, "say": "打开那个{about}的视频", "expect": {"title": ["{about}"]}},
+      {"say": "先暂停一下", "expect": {"still": true}},
+      {"say": "拖到一半的地方", "expect": {"at": 50}},
+      {"say": "全屏看", "expect": {"full": true}},
+      {"say": "退出全屏", "expect": {"full": false}},
+      {"say": "回到首页那个标签页", "expect": {"title": ["干杯"]}},
+      {"say": "把刚才看视频的那个标签页关掉", "expect": {"tabs": -1, "title": ["干杯"]}},
+      {"say": "在哔哩哔哩里搜索跳伞", "expect": {"title": ["跳伞", "哔哩哔哩|bilibili"]}}
+    ]
+  },
+  {
+    "name": "Look up a player on op.gg",
+    "in": "browser",
+    "needs": "player",
+    "steps": [
+      {"say": "打开 op.gg 网站", "expect": {"title": ["OP.GG"]}},
+      {"say": "搜索 {player}", "expect": {"title": ["{name}", "召唤师|summoner"]}},
+      {"say": "往下滑", "expect": {"moved": "down"}},
+      {"say": "打开第一局的详情看看", "expect": {"shows": ["Team analysis|队伍分析|Hide More"]}},
+      {"pick": {"opponent": "other"}, "say": "点一下{other}", "expect": {"title": ["{other}", "召唤师|summoner"], "shows": ["Ranked|排位"]}},
+      {"say": "回到{name}那个标签页", "expect": {"title": ["{name}", "召唤师|summoner"]}}
+    ]
+  }
+]

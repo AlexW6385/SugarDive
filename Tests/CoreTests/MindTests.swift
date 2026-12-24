@@ -5,11 +5,12 @@ import Testing
 
 /// A model that answers what the test says.
 @MainActor private final class Script: Mind {
-    var answers: [String: String], asked = [String](), seen = 0, slow = 0.0
+    var answers: [String: String], asked = [String](), scenes = [Scene](), seen = 0, slow = 0.0
     init(_ answers: [String: String]) { self.answers = answers }
     func look(_ s: Scene) { seen += 1 }
     func think(_ s: Scene, _ words: String) async throws -> String {
         asked.append(words)
+        scenes.append(s)
         if slow > 0 { try await Task.sleep(nanoseconds: UInt64(slow * 1e9)) }
         guard let a = answers[words] else { throw Problem.unavailable }
         return a
@@ -109,7 +110,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 @Test func longScreensKeepWhatCanBePressed() {
     let texts = (0..<200).map { Element(100 + $0, "AXStaticText", ["段落 \($0)"], box(10, 10), active: false) }
     let s = Scene(world(texts + page), limit: 30)
-    #expect(s.targets.count == 20)
+    #expect(s.targets.count == 23)
     #expect(s.targets.contains { $0.element.id == 8 })
 }
 @Test func buttonsHaveRoomBesideManyLinks() {
@@ -126,6 +127,144 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     // One with just this name comes first.
     let exact = world(w.snapshot.elements + [Element(3, "AXLink", ["Alice"], box(300, 10))])
     #expect(short(Finder(exact).resolve("点一下Alice")) == "press 3")
+}
+@Test func theWindowHasButtonsAsWell() {
+    let s = Scene(world())
+    #expect(s.text.contains("# 窗口\n关闭窗口\n最小化窗口\n全屏"))
+    for q in ["点一下叉", "点一下那个叉", "关闭窗口"] {
+        #expect(short(Finder(world()).resolve(q)) == "press AXCloseButton", "\(q)")
+    }
+}
+@MainActor @Test func theModelKnowsWhatWasJustDone() async {
+    let (f, _, m) = make(["把刚才那个关掉": "click 分享"])
+    for q in ["打开 Safari", "把刚才那个关掉"] { await f.tell(q) }
+    #expect(m.scenes.last?.text.contains("# 刚才\n「打开 Safari」 → 打开「Safari」") == true)
+}
+@Test func aPieceOfATitleIsEnough() {
+    let w = world([
+        Element(1, "AXTab", ["黑洞 - Google 搜索 - Memory usage"], box(0, 0), state: "0"),
+        Element(2, "AXTab", ["明天滑铁卢的天气 - Google 搜索"], box(100, 0), state: "1"),
+        Element(3, "AXLink", ["飞天太子烧太庙，漏风木板挡大炮，明史迎来史诗级爆笑"], box(10, 100, 300)),
+        Element(4, "AXLink", ["如果有一个月球那么大的小行星撞击地球，人类该怎么办？"], box(10, 200, 300)),
+        Element(5, "AXButton", ["Back"], box(300, 0)),
+    ])
+    for (q, want) in [
+        ("回到黑洞那个标签页", "press 1"), ("切到天气那个标签", "press 2"), ("打开那个明史迎来史诗级爆的视频", "press 3"),
+        ("看看小行星撞击地球那个", "press 4"),
+    ] { #expect(short(Finder(w).answer(q, guesses: false).0) == want, "\(q)") }
+    // Too little, or not about opening it.
+    for q in ["打开那个讲地球的视频", "把黑洞那个标签页关掉", "回到刚才那个标签页"] {
+        #expect(short(Finder(w).answer(q, guesses: false).0).hasPrefix("unknown"), "\(q)")
+    }
+}
+@MainActor @Test func aTabBehindIsShownBeforeItGoes() async {
+    let tabs = [
+        Element(50, "AXTab", ["黑洞 - 维基百科"], box(100, 0), state: "1"),
+        Element(51, "AXTab", ["滑铁卢天气 - Google 搜索"], box(300, 0), state: "0"),
+    ]
+    let w = world(page + tabs)
+    #expect(Finder(w).behind("把刚才查天气的那个标签页关掉")?.target?.id == 51)
+    for q in ["把黑洞那个标签页关掉", "把那个标签页关掉", "回到天气那个标签页", "把天气关掉"] {
+        #expect(Finder(w).behind(q) == nil, "\(q)")
+    }
+    let (f, d, _) = make(["把刚才查天气的那个标签页关掉": "key cmd+w"], page + tabs)
+    await f.tell("把刚才查天气的那个标签页关掉")
+    #expect(d.done.first == "press 51" && d.done.count == 2, "\(d.done)")
+}
+@Test func aPlayerHasOneButtonForBoth() {
+    let w = world([
+        Element(1, "AXButton", ["播放/暂停"], box(10, 700)), Element(2, "AXButton", ["弹幕"], box(90, 700)),
+    ])
+    for q in ["暂停", "先暂停一下", "播放"] { #expect(short(Finder(w).resolve(q)) == "press 1", "\(q)") }
+    #expect(short(Finder(world([])).resolve("暂停")) == "key 暂停")
+}
+@Test func theSidebarIsNotScrolledAfterAClickInIt() {
+    let side = Element(1, "AXScrollArea", [], box(0, 0, 150, 440), active: false)
+    let rows = Element(4, "AXOutline", [], box(0, 0, 150, 900), active: false, parent: 1)
+    let row = Element(2, "AXRow", ["Applications"], box(10, 100), parent: 4)
+    let list = Element(3, "AXScrollArea", [], box(150, 0, 770, 440), active: false)
+    var w = world([side, rows, row, list])
+    w.snapshot.focus = 2
+    guard case .act(let p) = Finder(w).resolve("往下滑") else { return #expect(Bool(false)) }
+    #expect(p.target?.id == 3)
+}
+@Test func filesInAListAreKnownAndOpenWithTwoClicks() {
+    let bar = (0..<50).map { Element(100 + $0, "AXButton", ["Tool \($0)"], box(Double($0) * 20, 0, 18)) }
+    let text = Element(1, "AXStaticText", ["538 items"], box(0, 700), active: false)
+    let file = Element(2, "AXCell", ["Alex_Wang_Resume.pdf"], box(200, 100, 160), active: false)
+    let w = world(bar + [text, file])
+    #expect(Scene(w).targets.last?.name == "Alex_Wang" && Scene(w).text.contains("Alex_Wang_Resume.pdf"))
+    for (q, want) in [("打开我的简历", "doubleClick 2"), ("点一下我的简历", "press 2")] {
+        #expect(short(try! #require(Finder(w).take(Step("click Alex_Wang"), Scene(w), q))) == want, "\(q)")
+    }
+}
+@Test func aButtonIsNotDraggedByMistake() {
+    let w = world([
+        Element(1, "AXButton", ["播放/暂停"], box(10, 10)), Element(2, "AXLink", ["热门活动"], box(10, 200)),
+        Element(3, "AXImage", ["项目"], box(10, 400)),
+    ])
+    func drag(_ step: String, _ words: String) -> String {
+        short(try! #require(Finder(w).take(Step(step), Scene(w), words)))
+    }
+    #expect(drag("drag 播放/暂停 → 热门活动", "拖到一半的地方").hasPrefix("blocked"))
+    #expect(!drag("drag 项目 → 热门活动", "把这个拖过去").hasPrefix("blocked"))
+    #expect(!drag("drag 播放/暂停 → 热门活动", "把播放拖到热门活动").hasPrefix("blocked"))
+}
+@Test func anotherTabIsANewOne() {
+    let tab = Element(50, "AXTab", ["黑洞"], box(100, 0), state: "1")
+    for q in ["再开一个标签", "开一个新标签", "打开一个标签页"] {
+        #expect(short(Finder(world(page + [tab])).resolve(q)) != "press 50", "\(q)")
+    }
+}
+@Test func whatIsScrolledAwayHasANameAsWell() {
+    var w = world([Element(1, "AXButton", ["General"], box(10, 10))])
+    var far = Element(2, "AXButton", ["Sound"], box(10, 2000))
+    far.hidden = true
+    w.snapshot.hidden = [far]
+    #expect(Scene(w).targets.map(\.name) == ["General", "Sound"])
+    #expect(short(Finder(w).resolve("点Sound")) == "press 2")
+    #expect(short(try! #require(Finder(w).take(Step("click Sound"), Scene(w), ""))) == "press 2")
+}
+@MainActor @Test func aPlayerWithoutABarIsMovedByItsTimes() async {
+    let times = [
+        Element(50, "AXStaticText", ["00:20"], box(100, 700, 40), active: false),
+        Element(51, "AXStaticText", ["04:00"], box(150, 700, 40), active: false),
+    ]
+    let (f, d, _) = make(
+        ["拖到中间": "slide ?进度条 → 50%", "跳到五秒": "slide ?进度条 → 0:05", "往后60秒": "key right x12"], page + times)
+    for q in ["拖到中间", "跳到五秒", "往后60秒"] { await f.tell(q) }
+    #expect(d.done == ["key → ×20", "key ← ×3", "key → ×12"])
+}
+@Test func aSearchFieldIsNotSomethingToLookFor() {
+    #expect(short(Finder(world()).resolve("在搜索框里搜索月光")) == "type 4 月光 ↩")
+    #expect(Reader.search("在当前页面搜索框里搜索").isEmpty)
+}
+@Test func goingBackIsAPageOrAnApp() {
+    for q in ["回去", "回到刚才的页面", "回到刚才的那个页面"] {
+        #expect(short(Finder(world()).resolve(q)) == "press 1", "\(q)")
+    }
+}
+@Test func thePointerMovesOnRequest() {
+    for (q, x, y) in [("鼠标往右移一点", 581.0, 501.0), ("把鼠标向上移动", 501, 301)] {
+        guard case .act(let p) = Finder(world()).resolve(q) else {
+            Issue.record("\(q)")
+            continue
+        }
+        #expect(p.action.op == .hover && p.target!.center == CGPoint(x: x, y: y), "\(q)")
+    }
+}
+@Test func theOnlyFieldAtTheTopOfAPageIsForSearching() {
+    // In full screen the bar of the browser is hidden, and the field of the page has no name.
+    let web = Element(1, "AXWebArea", [], box(0, 0, 1200, 800), active: false)
+    let field = Element(2, "AXTextField", ["浅海月 2天前更新"], box(400, 20, 300), parent: 1)
+    let note = Element(3, "AXTextField", ["写评论"], box(100, 700, 300), parent: 1)
+    #expect(short(Finder(world([web, field, note])).resolve("搜索猫")) == "type 2 猫 ↩")
+    #expect(short(Finder(world([note])).resolve("搜索猫")) == "web 猫")
+}
+@Test func closingIsSomethingThatCanBeSeen() {
+    #expect(Plan(Action(.key, chord: Chord("w"))).closes == false)
+    #expect(Plan(Action(.key, chord: Chord("w", .command))).closes)
+    #expect(Plan(Action(.press), Element(1, "AXCloseButton", [], box(0, 0))).closes)
 }
 @Test func passwordsAreNeverListed() {
     let s = Scene(world([Element(1, "AXSecureTextField", ["密码"], box(0, 0))]))

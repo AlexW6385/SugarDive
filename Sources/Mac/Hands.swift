@@ -278,7 +278,18 @@ import CoreAudio
                 if now() - start > 1, now() - calm > 0.5, front?.bundleURL == browser { return .responded }
             }
             return .responded
-        default: return await desktop.settle(t, before)
+        default:
+            let echo = await desktop.settle(t, before)
+            guard echo == .silent, t.plan.closes else { return echo }
+            guard let closed = await desktop.close(t) else { return .silent }
+            if closed { return .changed }
+            // Its only window stays whatever is done, so the app itself has to go.
+            guard let app = front, app.processIdentifier == t.snapshot.pid,
+                app.bundleIdentifier != "com.apple.finder", await desktop.windows(t.snapshot.pid) == 1,
+                app.terminate()
+            else { return .silent }
+            for _ in 0..<30 where !app.isTerminated { try? await Task.sleep(nanoseconds: 100_000_000) }
+            return app.isTerminated ? .changed : .silent
         }
     }
     public func readText(_ w: World) async throws -> World? {

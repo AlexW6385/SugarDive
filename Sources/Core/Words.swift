@@ -232,7 +232,9 @@ public struct Command: Sendable, Equatable {
         Command(
             "恢复标签页|重新打开标签页|恢复刚关闭的标签页|重新打开关闭的标签页|reopen closed tab", "t", [.command, .shift], fixed: false),
         Command("关闭标签页|关闭标签|关掉标签页|关闭网页|关掉网页|关闭页面|关掉页面|关闭选项卡|close tab|close", "w", .command),
-        Command("关闭窗口|关掉窗口|关窗口|close window", "w", [.command, .shift], fixed: false, part: .close),
+        Command(
+            "关闭窗口|关掉窗口|关窗口|叉|那个叉|红叉|叉号|叉叉|关闭的叉|左上角的叉|关闭按钮|close window", "w", [.command, .shift],
+            fixed: false, part: .close),
         Command("打开文件|打开文档|打开文稿|open file|open", "o", .command),
         Command("下一个标签页|下一个标签|后一个标签页|切换标签页|切换标签|next tab", "tab", .control, system: true),
         Command("上一个标签页|上一个标签|前一个标签页|previous tab", "tab", [.control, .shift], system: true),
@@ -259,7 +261,10 @@ public struct Command: Sendable, Equatable {
         Command(
             "刷新|刷新页面|刷新网页|重新加载|重新加载页面|重新加载网页|重新载入|重新载入页面|reload|refresh|reload page|reload this page", "r",
             .command, fixed: false),
-        Command("返回|后退|返回上一页|回到上一页|回上一页|退回上一页|后退一页|go back|back", "[", .command, fixed: false),
+        Command(
+            "返回|后退|返回上一页|回到上一页|回上一页|退回上一页|后退一页|go back|back|回到刚才的页面|回到刚才的那个页面|回到刚才那个页面|回到刚才那个文件夹|回到刚才的文件夹|回到之前的页面",
+            "[",
+            .command, fixed: false),
         Command("前进|前往下一页|前进一页|go forward|forward", "]", .command, fixed: false),
         Command("切换窗口|下一个窗口|上一个窗口|next window|cycle through windows", "`", .command, system: true),
         Command("删除|删掉|删了|delete", "delete", [], system: true),

@@ -90,6 +90,16 @@ public enum Echo: Equatable, Sendable {
         changed()
         if settled { tick(t) }
     }
+    /// The last steps, for the model: the words, what was done, and where that led.
+    private var said = "", past = [(words: String, done: String, title: String?)]()
+    private func scene(_ w: World) -> Scene {
+        Scene(
+            w,
+            past: past.map { p in
+                "「\(p.words.prefix(30))」 → \(p.done.prefix(30))"
+                    + (p.title.map { " → 到了「\($0.prefix(24))」" } ?? "")
+            })
+    }
     /// What is on screen, for the speech recognizer. Knowing the names makes them much easier to hear.
     public private(set) var labels = [String](), apps = [String]()
     /// Reads the window ahead of time, so nothing has to wait for it when the phrase ends.
@@ -108,7 +118,8 @@ public enum Echo: Equatable, Sendable {
                 {
                     $0.names.prefix(2).map { $0.split(separator: " ").last.map(String.init) ?? $0 }
                 }.filter { seen.insert(key($0)).inserted }
-                if !world.snapshot.secret { mind?.look(Scene(world)) }
+                if let n = past.indices.last, past[n].title == nil { past[n].title = world.snapshot.title }
+                if !world.snapshot.secret { mind?.look(scene(world)) }
             }
             if !heard.isEmpty {
                 predict()
@@ -170,7 +181,7 @@ public enum Echo: Equatable, Sendable {
             !Reply.noise(words), [.idle, .verifying].contains(gate.phase)
         else { return }
         ahead?.answer.cancel()
-        let scene = Scene(world)
+        let scene = self.scene(world)
         let answer = Task { try await mind.think(scene, words) }
         ahead = (words, scene, answer, false)
         Task {
@@ -181,11 +192,12 @@ public enum Echo: Equatable, Sendable {
     /// What the model makes of the words, and what is left to do after it.
     private func decide(_ text: String, _ w: World) async throws -> (Outcome?, rest: String?) {
         guard let mind else { throw Problem.unavailable }
+        if let tab = Finder(w).behind(text) { return (.act(tab), "关闭标签页") }
         // The page may have moved on a little since the question was asked, which does not matter as long as the
         // chosen thing is still there. That is checked before it is used.
         let early = ahead?.words == text ? ahead : nil
         ahead = nil
-        var scene = early?.scene ?? Scene(w)
+        var scene = early?.scene ?? self.scene(w)
         let answer: String
         if (try? Step(text)) != nil {
             // What was left to do was already written down as a step.
@@ -197,13 +209,14 @@ public enum Echo: Equatable, Sendable {
         }
         let step = try Step(answer)
         for what in step.unnamed {
+            if step.action == "slide", let jump = Finder(w).seek(step.to ?? "") { return (jump, step.rest) }
             guard let e = try await locate(String(what.dropFirst()), w) else {
                 return (.say("没看到「\(what.dropFirst())」"), nil)
             }
             scene.targets.append((what, e))
         }
         let more = step.rest?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let outcome = Finder(w, last: last?.target).take(step, scene)
+        let outcome = Finder(w, last: last?.target).take(step, scene, text)
         // The same words again only make sense somewhere else.
         var moved = false
         if case .act(let p) = outcome, p.action.op == .open, p.target?.id != w.front?.id { moved = true }
@@ -372,6 +385,7 @@ public enum Echo: Equatable, Sendable {
         reset(.planning)
         if let offered { last = offered }
         message = text
+        said = text
         changed()
         let epoch = gate.epoch
         let first = stepNumber == 0
@@ -665,6 +679,7 @@ public enum Echo: Equatable, Sendable {
                 ticket = nil
                 last = plan
                 world = nil
+                past = past.suffix(2) + [(said, plan.words, nil)]
                 let opening = plan.action.op == .open
                 say(opening ? "正在\(plan.words)…" : plan.words)
                 if let next = queued, !opening {
@@ -716,7 +731,7 @@ public enum Echo: Equatable, Sendable {
     }
     /// Actions that often change nothing visible in the window itself.
     private func quiet(_ p: Plan) -> Bool {
-        [.hover, .hide, .quit, .key, .scroll, .focus, .web].contains(p.action.op)
+        !p.closes && [.hover, .hide, .quit, .key, .scroll, .focus, .web].contains(p.action.op)
     }
     private func check(_ epoch: Int) throws {
         guard epoch == gate.epoch, !Task.isCancelled else { throw CancellationError() }

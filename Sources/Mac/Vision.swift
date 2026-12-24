@@ -27,7 +27,29 @@ public enum TextReader {
     nonisolated(unsafe) public private(set) static var trace = ""
     /// Captures only the front window, reads it and lets the image go.
     public static func window(_ pid: pid_t, _ bounds: CGRect) async throws -> [Element] {
-        guard CGPreflightScreenCaptureAccess() else { return [] }
+        guard let (image, frame) = try await capture(pid, bounds) else { return [] }
+        let found = try read(image, in: frame).filter { bounds.contains($0.center) }
+        trace += " image=\(image.width)x\(image.height) texts=\(found.count)"
+        return found
+    }
+    /// For tests: whether nearly nothing in the window changes within a second.
+    public static func still(_ pid: pid_t, _ bounds: CGRect) async -> Bool {
+        func small() async -> [UInt8]? {
+            guard let (image, _) = try? await capture(pid, bounds) else { return nil }
+            var cells = [UInt8](repeating: 0, count: 64 * 64)
+            CGContext(
+                data: &cells, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 64,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)?
+                .draw(image, in: CGRect(x: 0, y: 0, width: 64, height: 64))
+            return cells
+        }
+        guard let a = await small() else { return false }
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        guard let b = await small() else { return false }
+        return zip(a, b).filter { abs(Int($0) - Int($1)) > 6 }.count < a.count / 25
+    }
+    private static func capture(_ pid: pid_t, _ bounds: CGRect) async throws -> (CGImage, CGRect)? {
+        guard CGPreflightScreenCaptureAccess() else { return nil }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         let mine = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
         func overlap(_ w: SCWindow) -> Double {
@@ -35,7 +57,7 @@ public enum TextReader {
             return r.isNull ? 0 : r.width * r.height / max(1, w.frame.width * w.frame.height)
         }
         trace = "windows=\(content.windows.count) mine=\(mine.count)"
-        guard let w = mine.max(by: { overlap($0) < overlap($1) }), overlap(w) > 0.5 else { return [] }
+        guard let w = mine.max(by: { overlap($0) < overlap($1) }), overlap(w) > 0.5 else { return nil }
         let config = SCStreamConfiguration()
         let scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
         config.width = Int(w.frame.width * scale)
@@ -43,8 +65,6 @@ public enum TextReader {
         config.showsCursor = false
         let image = try await SCScreenshotManager.captureImage(
             contentFilter: SCContentFilter(desktopIndependentWindow: w), configuration: config)
-        let found = try read(image, in: w.frame).filter { bounds.contains($0.center) }
-        trace += " image=\(image.width)x\(image.height) texts=\(found.count)"
-        return found
+        return (image, w.frame)
     }
 }

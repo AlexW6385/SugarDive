@@ -34,10 +34,10 @@ final class Host: NSHostingView<Control> {
             panel.setFrameTopLeftPoint(NSPoint(x: frame.maxX - 324, y: frame.maxY - 24))
         }
         watch()
-        let suite = CommandLine.arguments.dropFirst().first { $0.hasPrefix("--") }
-        if suite == "--log" { session.record(to: CommandLine.arguments.last ?? "") }
-        if let suite, suite != "--log" {
-            Task { await Check.run(String(suite.dropFirst(2)), session, CommandLine.arguments.last ?? "") }
+        let arguments = Array(CommandLine.arguments.drop { !$0.hasPrefix("--") })
+        if arguments.first == "--log" { session.record(to: arguments.last ?? "") }
+        if !arguments.isEmpty, arguments[0] != "--log" {
+            Task { await Check.run(arguments, session) }
         } else {
             panel.orderFrontRegardless()
         }

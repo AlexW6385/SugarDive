@@ -227,11 +227,6 @@ public final class Microphone {
             }
         }
     }
-    /// For checks: sound from a file takes the same way as sound from the microphone.
-    public func rehearse(_ buffer: AVAudioPCMBuffer) {
-        active = true
-        take(buffer)
-    }
     /// Usually the sound comes from the gate while somebody speaks. `again` is a part that was kept.
     private func begin(again: (id: Int, sound: [AVAudioPCMBuffer])? = nil) {
         guard active, let recognizer else { return }

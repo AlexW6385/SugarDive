@@ -167,10 +167,81 @@ public struct Finder: Sendable {
     private static let guess = 10
 
     public func resolve(_ phrase: String) -> Outcome { answer(phrase).0 }
+    /// Whoever reads out a piece of a title, or says which tab, means just that one.
+    private func quoted(_ phrase: String, closing: Bool = false) -> Element? {
+        let k = key(phrase)
+        guard
+            closing || Finder.going.contains(where: k.contains) && !Finder.doing.contains(where: k.contains),
+            Reader.typing(phrase).isEmpty, Reader.search(phrase).isEmpty
+        else { return nil }
+        let tab = k.contains("标签") || k.contains("选项卡")
+        guard tab || !closing else { return nil }
+        var pieces = [k]
+        for w in Finder.around { pieces = pieces.flatMap { $0.components(separatedBy: w) } }
+        let words = pieces.map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.count > 1 }
+        let list = world.snapshot.elements.filter {
+            $0.place == .window && $0.path.isEmpty && $0.enabled && !$0.label.isEmpty
+                && (tab ? $0.kind == .tab : [.link, .button, .row, .text, .tab].contains($0.kind))
+        }.map { e in (words.map { Finder.shared($0, key(e.label)) }.max() ?? 0, e) }
+        guard let most = list.map(\.0).max(), most >= (tab ? 2 : 5) else { return nil }
+        let found = list.filter { $0.0 == most }.map { holder($0.1) }
+        let first = found.first { $0.active } ?? found[0]
+        return found.allSatisfy { $0.label.hasPrefix(first.label) || first.label.hasPrefix($0.label) }
+            ? first : nil
+    }
+    /// The longest piece that both have. Two letters weigh as much as one character.
+    private static func shared(_ a: String, _ b: String) -> Double {
+        let name = Array(b)
+        var best = 0.0
+        var row = [Double](repeating: 0, count: name.count + 1)
+        for c in a {
+            var last = 0.0
+            for j in name.indices {
+                let here = row[j + 1]
+                row[j + 1] = c == name[j] ? last + (c.isASCII ? 0.5 : 1) : 0
+                best = max(best, row[j + 1])
+                last = here
+            }
+        }
+        return best
+    }
+    /// The way to a tab that is to be closed and is not in front. Without it the wrong one would go.
+    func behind(_ phrase: String) -> Plan? {
+        guard key(phrase).contains("关"), let e = quoted(phrase, closing: true),
+            !["1", "selected"].contains(e.state)
+        else { return nil }
+        return Plan(Action(.press), e)
+    }
+    private static let going = ["打开", "点", "看", "放", "回到", "切", "进", "去"]
+    private static let doing = ["关", "删", "复制", "拖", "分享", "收藏", "下载", "右键", "双击"]
+    private static let around = [
+        "回到", "切换到", "切到", "打开", "点一下", "点开", "看一下", "看看", "播放", "那个", "这个", "刚才", "标签页", "标签", "选项卡", "视频",
+        "文章", "链接",
+        "一下", "给我", "帮我", "我想", "讲",
+    ]
+    /// 鼠标往右移一点.
+    private func nudge(_ phrase: String) -> Plan? {
+        let ways: [(String, Double, Double)] = [("左", -1, 0), ("右", 1, 0), ("上", 0, -1), ("下", 0, 1)]
+        let shape = "^(把|让)?(鼠标|指针)(指针)?(再)?(往|向|朝)?([左右上下])(边|面)?(移动|移|挪|走|动)(一?点儿?|一下|一些)?$"
+        let k = key(phrase)
+        guard k.range(of: shape, options: .regularExpression) != nil, let p = world.pointer,
+            let (name, x, y) = ways.first(where: { k.contains($0.0) })
+        else { return nil }
+        let far = k.contains("点") ? 80.0 : 200
+        return Plan(
+            Action(.hover), Element(p.id, p.role, [name + "边一点"], p.rect.offsetBy(dx: x * far, dy: y * far)))
+    }
     /// The outcome and the reading that led to it, which a follow-up can build on. Without `guesses` this
     /// only looks for names that are exactly right, which is much faster.
     func answer(_ phrase: String, guesses: Bool = true) -> (Outcome, Ask?) {
         if let sum = Sum.said(phrase).flatMap(calculate) { return (sum, nil) }
+        if let nudge = nudge(phrase) { return (.act(nudge), nil) }
+        // The last page where there is one, and otherwise the last app.
+        if key(phrase) == "回去", let back = Command.named["返回"]?.first,
+            case .plans(let p)? = command(back)?.result
+        {
+            return (.act(p[0]), nil)
+        }
         let commands = Command.named[Finder.stripped(phrase)] ?? Command.named[key(phrase)] ?? []
         let asks = Reader.read(phrase).filter { a in
             // 查找下一个 is a command as a whole and not a search for 下一个.
@@ -196,6 +267,9 @@ public struct Finder: Sendable {
                 }
             }
             if !found.isEmpty { break }
+        }
+        if found.isEmpty, let e = quoted(phrase), case .plans(let p) = plan(.open, e, 1) {
+            return (.act(p[0]), nil)
         }
         return (outcome(found) ?? .unknown(miss(phrase, asks)), source?.1)
     }
@@ -388,7 +462,7 @@ public struct Finder: Sendable {
             out.append(f)
         }
         // Without a name 关闭标签页 is the command, also when there is only one tab.
-        if plain, verb == .close, w.kind == .tab, w.name.isEmpty, !out.isEmpty { return out }
+        if plain, verb == .close || verb == .open, w.kind == .tab, w.name.isEmpty, !out.isEmpty { return out }
         if !w.inside.isEmpty { return out + inMenu(verb, w, times, loose: loose) }
         if w.bare, !loose, let verb, let e = world.pointer, [.press, .double, .right].contains(verb) {
             // 双击 on its own happens where the pointer is.
@@ -427,6 +501,8 @@ public struct Finder: Sendable {
         let name: String
         switch (verb, w.kind) {
         case (.close, .tab?): name = "关闭标签页"
+        case (.open, .tab?) where w.name.isEmpty && !w.this: name = "新建标签页"
+        case (.open, nil) where w.name == "窗口": name = "新建窗口"
         case (.close, nil) where w.name == "窗口": name = "关闭窗口"
         case (.close, nil) where w.name.isEmpty: name = "关闭标签页"
         case (.quit, nil) where w.name.isEmpty, (.quit, .app?), (.close, .app?): name = "退出应用"
@@ -460,7 +536,8 @@ public struct Finder: Sendable {
             }
             out += groups.map { ($0.key, $0.value) }
         }
-        for index in [screen, world.menu, world.apps] {
+        let away = world.snapshot.hidden.isEmpty ? [] : [Index(world.snapshot.hidden, world.names)]
+        for index in [screen] + away + [world.menu, world.apps] {
             if loose {
                 if let (d, list) = index.sounding(w.name) { add(Finder.guess + Int(d * 40), list) }
                 add(Finder.guess * 2, index.resembling(w.name))
@@ -490,7 +567,7 @@ public struct Finder: Sendable {
         case .window:
             if verb == .quit || verb == .hide { return e.active ? 6 : nil }
             if verb == .close, e.kind != .toggle { return 6 }
-            return (e.active ? 0 : 2) + (verb == .launch ? 3 : 0)
+            return (e.active ? 0 : 2) + (verb == .launch ? 3 : 0) + (e.hidden ? 3 : 0)
         case .menu:
             guard [nil, .press, .open].contains(verb) else { return nil }
             if w.kind == .menu, e.role == "AXMenuBarItem" { return 0 }
@@ -562,7 +639,7 @@ public struct Finder: Sendable {
         }
         let toggle = e.kind == .toggle && e.role != "AXRadioButton"
         // One click selects a file or a message, two open it.
-        if verb == .open, !e.active, e.kind == .image || inRow(e) { return go(.doubleClick) }
+        if verb == .open, !e.active, e.kind == .image || inRow(e), !beside(e) { return go(.doubleClick) }
         switch verb {
         case .open where toggle && e.state == "1": return .done("\(name)已经是打开的")
         case .close where toggle: return e.state == "0" ? .done("\(name)已经是关闭的") : go(.press)
@@ -580,6 +657,16 @@ public struct Finder: Sendable {
             if e.role == role { return true }
             guard let next = world.snapshot.get(e.parent) else { return false }
             e = next
+        }
+        return false
+    }
+    /// A place in the sidebar opens with a single click.
+    private func beside(_ e: Element) -> Bool {
+        var next = world.snapshot.get(e.parent)
+        for _ in 0..<12 {
+            guard let p = next else { return false }
+            if ["sidebar", "边栏"].contains(where: key(p.label).contains) { return true }
+            next = world.snapshot.get(p.parent)
         }
         return false
     }
@@ -720,6 +807,14 @@ public struct Finder: Sendable {
                     (screen.named(name) + screen.translated(name)).filter { $0.active && $0.enabled })
                 if list.count == 1 { return (3, .plans([Plan(Action(.press, times: times), list[0])])) }
             }
+            // Many players have one button for both, 播放/暂停.
+            let both = collapse(
+                world.snapshot.elements.filter { e in
+                    let parts = e.label.split(separator: "/").map { key(String($0)) }
+                    return e.role == "AXButton" && e.enabled && parts.count == 2
+                        && parts.contains { c.names.map(key).contains($0) }
+                })
+            if both.count == 1 { return (3, .plans([Plan(Action(.press, times: times), both[0])])) }
         }
         if c.system { return (4, .plans([strike])) }
         /// The menu item with one of the names, trying the most fitting name first.
@@ -802,10 +897,17 @@ public struct Finder: Sendable {
         // The field of the page itself comes before the one of the browser.
         func ours(_ f: Element) -> Bool { f.enabled && !inToolbar(f) && !addressed(f) }
         var own = list.filter(ours)
-        // Many pages do not name their field. When it is the only one, it is clear what it is for.
-        if own.isEmpty, list.contains(where: addressed) {
+        // Many pages do not name their field. When it is the only one, or the only one near the top, it is clear
+        // what it is for. Without a browser it could just as well send a message.
+        if own.isEmpty {
             let all = fields.filter(ours)
-            if all.count == 1 { own = all }
+            let top = world.snapshot.bounds.minY + world.snapshot.bounds.height * 0.3
+            let high = all.filter { up($0, "AXWebArea") && $0.center.y < top }
+            if high.count == 1 {
+                own = high
+            } else if all.count == 1, list.contains(where: addressed) {
+                own = all
+            }
         }
         let best =
             list.filter { $0.id == world.snapshot.focus }.first.map { [$0] } ?? (own.isEmpty ? list : own)
@@ -817,7 +919,12 @@ public struct Finder: Sendable {
                 && $0.rect.width > 60
         }
         let action = Action(.scroll, scroll: s, times: times)
-        func size(_ e: Element) -> Double { e.rect.width * e.rect.height }
+        // The list in a scroll area is as long as all of its rows. Only what can be seen of it counts.
+        let bounds = world.snapshot.bounds
+        func size(_ e: Element) -> Double {
+            let r = bounds.isEmpty ? e.rect : e.rect.intersection(bounds)
+            return r.isNull ? 0 : r.width * r.height
+        }
         // Nested areas, such as a web page in its scroll view, are one thing to the person.
         let outer = areas.filter { a in
             !areas.contains { $0.id != a.id && $0.rect.contains(a.rect) && size($0) > size(a) }
@@ -828,10 +935,13 @@ public struct Finder: Sendable {
             }
             return [(4, .plans([Plan(action, e)]))]
         }
+        // Where the cursor is, but nobody means the narrow list at the side after picking something there.
         let focus = world.snapshot.get(world.snapshot.focus)
+        let most = outer.max { size($0) < size($1) }
         let target =
-            focus.flatMap { f in outer.first { $0.rect.contains(f.center) && size($0) > 40_000 } }
-            ?? outer.max { size($0) < size($1) }
+            focus.flatMap { f in
+                outer.first { $0.rect.contains(f.center) && size($0) > max(40_000, size(most!) / 3) }
+            } ?? most
         // Without a known scroll area the middle of the window is the best place to try.
         return [(4, .plans([Plan(action, target)]))]
     }
@@ -869,9 +979,39 @@ public struct Finder: Sendable {
 
     // MARK: Steps chosen by the model
 
+    /// Players on web pages often do not list their progress bar, but they show 0:12 and 4:36 next to each
+    /// other: where it is, and how long it takes.
+    public var playing: (at: Double, total: Double)? {
+        func seconds(_ text: String) -> Double? {
+            let parts = text.split(separator: ":", omittingEmptySubsequences: false).map { Int($0) }
+            guard (2...3).contains(parts.count), !parts.contains(nil) else { return nil }
+            return Double(parts.reduce(0) { $0 * 60 + $1! })
+        }
+        var times = [(at: Double, total: Double)]()
+        let shown = world.snapshot.elements.filter { $0.place == .window && !$0.label.isEmpty }
+        for e in shown {
+            let both = e.label.split(separator: "/").map { $0.trimmingCharacters(in: .whitespaces) }
+            if both.count == 2, let a = seconds(both[0]), let b = seconds(both[1]) { times.append((a, b)) }
+            guard let a = seconds(e.label) else { continue }
+            for f in shown where f.rect.minX > e.rect.minX && f.rect.minX - e.rect.maxX < 40 {
+                if abs(f.center.y - e.center.y) < 8, let b = seconds(f.label) { times.append((a, b)) }
+            }
+        }
+        return times.first { $0.total >= $0.at && $0.total > 0 }
+    }
+    /// The arrow keys jump five seconds in nearly all players.
+    func seek(_ spot: String) -> Outcome? {
+        guard let (at, total) = playing, let share = Chord.share(spot, of: total) else { return nil }
+        let far = share * total - at
+        let n = Int((abs(far) / 5).rounded())
+        if n == 0 { return .say("已经在那里了") }
+        guard n <= 60 else { return .blocked("太远了，要按 \(n) 次方向键") }
+        return .act(Plan(Action(.key, chord: Chord(far > 0 ? "right" : "left"), times: n)))
+    }
+
     /// What the step means on this screen. It goes through the same checks as a phrase that was understood by
     /// itself. Nil when the words were not meant for this Mac.
-    func take(_ s: Step, _ scene: Scene) -> Outcome? {
+    func take(_ s: Step, _ scene: Scene, _ words: String) -> Outcome? {
         func item(_ name: String?) -> Element? {
             guard let e = scene.targets.first(where: { $0.name == name })?.element else { return nil }
             // The window may have been read again since the model saw it.
@@ -885,11 +1025,15 @@ public struct Finder: Sendable {
             return outcome([(0, plan(verb, e, 1))]) ?? .blocked(Finder.lost)
         }
         switch s.action {
-        case "click": return go(.press)
+        // Two clicks open a file, one is enough for everything else.
+        case "click": return go(key(words).contains("打开") ? .open : .press)
         case "double": return go(.double)
         case "right": return go(.right)
         case "drag":
             guard let a = item(s.text), let b = item(s.to), a.id != b.id else { return .blocked(Finder.lost) }
+            // Nobody drags a button without saying so. A place such as 一半 is not another thing.
+            let named = (a.names + b.names).contains { Finder.shared(key(words), key($0)) >= 2 }
+            guard named || a.kind != .button else { return .blocked(Finder.lost) }
             return .act(Plan(Action(.drag), a, to: b))
         case "slide":
             guard let e = item(s.text), e.kind == .slider || e.role == "seen",
@@ -898,12 +1042,22 @@ public struct Finder: Sendable {
                 return .blocked(Finder.lost)
             }
             return .act(Plan(Action(.slide, text: s.to!), e))
-        case "type": return outcome(type(s.text, "", false, loose: false))
+        case "type":
+            // Nobody wants an address or a question to stay in the bar of the browser.
+            if let f = world.snapshot.get(world.snapshot.focus), addressed(f) {
+                return outcome(search(s.text))
+            }
+            return outcome(type(s.text, "", false, loose: false))
         case "search": return outcome(search(s.text))
         case "go": return .act(Plan(Action(.web, text: s.text)))
         case "calc": return calculate(s.text) ?? .blocked(Finder.lost)
         case "key":
-            return Chord(written: s.text).map { .act(Plan(Action(.key, chord: $0))) } ?? .blocked(Finder.lost)
+            let parts = s.text.components(separatedBy: " x")
+            guard let chord = Chord(written: parts[0]) else { return .blocked(Finder.lost) }
+            return .act(
+                Plan(
+                    Action(.key, chord: chord, times: min(60, parts.dropFirst().first.flatMap(Int.init) ?? 1))
+                ))
         case "scroll":
             let ways: [String: Scroll] = [
                 "up": Scroll(0, -1), "down": Scroll(0, 1), "left": Scroll(-1, 0), "right": Scroll(1, 0),

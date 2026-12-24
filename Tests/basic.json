@@ -1,0 +1,97 @@
+[
+  {
+    "name": "Test window",
+    "in": "lab",
+    "steps": [
+      {"say": "点分享", "expect": {"status": "pressed 分享 0"}},
+      {"say": "点右边的收藏", "expect": {"status": "pressed 收藏 2"}},
+      {"say": "点收藏", "expect": {"asks": true}},
+      {"say": "左边的", "expect": {"status": "pressed 收藏 1"}},
+      {"say": "打开蓝牙", "expect": {"status": "蓝牙 on"}},
+      {"say": "打开蓝牙", "expect": {"status": "蓝牙 on"}},
+      {"say": "把蓝牙关掉", "expect": {"status": "蓝牙 off"}},
+      {"say": "在备注里输入你好", "expect": {"status": "typed 备注: 你好"}},
+      {"say": "搜索天气", "expect": {"status": "entered 搜索: 天气"}},
+      {"say": "双击文件5", "expect": {"status": "opened row 5"}},
+      {"say": "右键文件2", "expect": {"done": true}},
+      {"say": "点复制路径", "expect": {"status": "menu 复制路径"}},
+      {"say": "点颜色", "expect": {"done": true}},
+      {"say": "点绿色", "expect": {"status": "picked 绿色"}},
+      {"say": "点文件菜单里的导出图片", "expect": {"status": "menu 导出图片"}},
+      {"say": "把项目拖到目标文件夹", "expect": {"status": "dropped on 目标文件夹"}},
+      {"say": "滚到底部", "expect": {"moved": "down"}},
+      {"say": "点文件200", "expect": {"status": "selected row 200"}},
+      {"say": "点分享然后点左边的收藏", "expect": {"status": "pressed 收藏 1"}},
+      {"say": "点删除账户", "expect": {"nothing": true}},
+      {"say": "鼠标往右移一点", "expect": {"pointer": "right"}}
+    ]
+  },
+  {
+    "name": "Sums and other apps",
+    "steps": [
+      {"say": "打开计算器", "expect": {"app": "Calculator|计算器"}},
+      {"say": "35加76等于多少", "expect": {"shows": ["111"]}},
+      {"say": "帮我算算128乘以46是多少", "expect": {"shows": ["5888"]}},
+      {"say": "妈你先吃吧我一会儿就来", "expect": {"nothing": true}},
+      {"say": "点一下购物车", "expect": {"nothing": true}},
+      {"say": "打开访达", "expect": {"app": "Finder|访达"}},
+      {"say": "切回去", "expect": {"app": "Calculator|计算器"}},
+      {"say": "打开访达", "expect": {"app": "Finder|访达"}},
+      {"say": "把刚才那个计算器关掉", "expect": {"closed": "Calculator|计算器"}}
+    ]
+  },
+  {
+    "name": "Folders",
+    "steps": [
+      {"say": "打开访达", "expect": {"app": "Finder|访达"}},
+      {"say": "新开一个窗口", "expect": {"windows": 1}},
+      {"say": "看看我下载的东西", "expect": {"title": ["Downloads|下载"]}},
+      {"say": "打开应用程序那个文件夹", "expect": {"title": ["Applications|应用程序"]}},
+      {"say": "往下滑", "expect": {"moved": "down"}},
+      {"say": "回到刚才那个文件夹", "expect": {"title": ["Downloads|下载"]}},
+      {"say": "点一下左上角那个叉", "expect": {"windows": -1}}
+    ]
+  },
+  {
+    "name": "Writing",
+    "steps": [
+      {"say": "打开文本编辑", "expect": {"app": "TextEdit|文本编辑"}},
+      {"say": "新建一个文稿", "expect": {"title": ["Untitled|未命名"]}},
+      {"say": "写一句今天天气真好", "expect": {"text": "今天天气真好"}},
+      {"say": "换行", "expect": {"done": true}},
+      {"say": "再写一句明天见", "expect": {"text": "明天见"}},
+      {"say": "全部选上", "expect": {"selected": "今天天气真好"}},
+      {"say": "删掉", "expect": {"text": ""}},
+      {"say": "刚才那步不要了退回去", "expect": {"text": "今天天气真好"}},
+      {"say": "把窗口关掉", "expect": {"shows": ["Delete|Don’t Save|Don't Save|删除|不存储"]}},
+      {"say": "不用保存", "expect": {"windows": -1}},
+      {"say": "退出文本编辑", "expect": {"closed": "TextEdit|文本编辑"}}
+    ]
+  },
+  {
+    "name": "Settings",
+    "steps": [
+      {"say": "打开系统设置", "expect": {"app": "System Settings|系统设置"}},
+      {"say": "去外观那里看看", "expect": {"title": ["Appearance|外观"]}},
+      {"say": "看看蓝牙", "expect": {"title": ["Bluetooth|蓝牙"]}},
+      {"say": "回到刚才的页面", "expect": {"title": ["Appearance|外观"]}},
+      {"say": "我想调一下声音", "expect": {"title": ["Sound|声音"]}},
+      {"say": "不用了退出吧", "expect": {"closed": "System Settings|系统设置"}}
+    ]
+  },
+  {
+    "name": "Browser",
+    "in": "browser",
+    "steps": [
+      {"say": "去维基百科", "expect": {"title": ["Wikipedia|维基百科"]}},
+      {"say": "搜一下黑洞", "expect": {"title": ["黑洞|Black hole"]}},
+      {"say": "往下滑", "expect": {"moved": "down"}},
+      {"say": "再往上滑一点", "expect": {"moved": "up"}},
+      {"say": "再开一个标签", "expect": {"tabs": 1}},
+      {"say": "查一下明天滑铁卢的天气", "expect": {"title": ["滑铁卢"]}},
+      {"say": "回到黑洞那个标签页", "expect": {"title": ["黑洞|Black hole"]}},
+      {"say": "把刚才查天气的那个标签页关掉", "expect": {"tabs": -1, "title": ["黑洞|Black hole"]}},
+      {"say": "回到刚才的页面", "expect": {"title": ["Wikipedia|维基百科"]}}
+    ]
+  }
+]

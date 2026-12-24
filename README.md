@@ -58,8 +58,18 @@ Recognition, reading and the model run on the Mac, and nothing is sent anywhere.
 ## Test
 
 ```bash
-swift test       # Scripts/swift test when only the Command Line Tools are installed
-Scripts/check    # on the screen, about four minutes. Keep hands off the Mac meanwhile
+Scripts/check basic                        # everyday steps, about five minutes
+Scripts/check smart "Hide on bush #KR1"    # long stories on real sites
+Scripts/check basic aloud                  # the same through the loudspeaker and the microphone
 ```
 
-`Scripts/check` operates a test window by text and by recorded speech, and puts 181 spoken requests to the rules and the model on screens that are written down in [requests.json](Tests/requests.json). `Scripts/check story "Hide on bush #KR1"` looks up a League of Legends player on a real site, and `Scripts/check listen` speaks aloud to the microphone. The others are listed at the top of the script.
+The tests run on this Mac only, in real apps. Keep hands off the mouse and keyboard meanwhile. What is said and what the screen should show then is in two files, and a new test is one more line in them:
+
+| | |
+|---|---|
+| [Basic](Tests/basic.json) | clicks, menus, drag and lists in a test window, then sums, folders, writing, settings and web pages in Calculator, Finder, TextEdit, System Settings and Chrome |
+| [Smart](Tests/smart.json) | finding a video on Bilibili by a few words of its title and watching it, looking up a player and an opponent on op.gg |
+
+A story ends with the first step that goes wrong. The log in `Runs` then says what was heard, what the model chose, what was done, what was expected, and what was on the screen, so the reason can be found there.
+
+`swift test` checks the code without a screen (`Scripts/swift test` when only the Command Line Tools are installed).
