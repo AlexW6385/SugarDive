@@ -143,11 +143,14 @@ import SwiftUI
     // MARK: Finding problems
 
     @Published private(set) var debugLog: URL?
+    private var timeline: LogReport?
+    func finishLog() { timeline?.finish() }
     func openLog() {
-        guard let debugLog else { return }
+        guard let debugLog, let timeline else { return }
         Task {
             do {
-                let report = try await Task.detached { try LogReport.generate(debugLog) }.value
+                try await timeline.save()
+                let report = timeline.url
                 if !NSWorkspace.shared.open(report) { NSWorkspace.shared.activateFileViewerSelecting([report]) }
             } catch { flow.say("无法生成 HTML，已定位到原始日志")
                 NSWorkspace.shared.activateFileViewerSelecting([debugLog])
@@ -177,7 +180,11 @@ import SwiftUI
             mic.note = { [weak self] in self?.write("mic " + $0) }
             write("start " + stamp)
             if detail {
+                let report = LogReport(file)
+                timeline = report
+                engine.timeline = report
                 debugLog = file
+                Task { try? await report.save() }
                 flow.detail = { [weak self] in self?.write($0) }
                 engine.detail = { [weak self] in self?.write($0) }
                 write("FIXED INSTRUCTIONS of the model\n<<<\n\(Prompt.start)\n>>>")
@@ -187,6 +194,7 @@ import SwiftUI
     func write(_ line: String) {
         guard let log, line != written || (debugLog != nil && !line.hasPrefix("flow ")) else { return }
         written = line
+        timeline?.record(line)
         do { try log.write(contentsOf: Data("\(String(format: "%.2f", now())) \(line)\n".utf8)) }
         catch {
             self.log = nil

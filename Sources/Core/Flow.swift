@@ -132,7 +132,7 @@ extension Desk { public var report: String { get async { "" } } }
         lastText = t
         // A stop does not wait for the end of the phrase.
         if ([.stop, .cancel].contains(Reply.of(text)) || Reader.stopTask(text)), gate.phase != .idle {
-            finish()
+            finish(reason: "立即停止")
             return
         }
         predict()
@@ -249,7 +249,7 @@ extension Desk { public var report: String { get async { "" } } }
                         cancel("没能听完整句，请再说一次")
                     }
                 } else if settled || steady >= 0.5 {
-                    finish()
+                    finish(reason: String(format: "停顿 %.2f 秒", quiet))
                 }
             }
         }
@@ -275,7 +275,9 @@ extension Desk { public var report: String { get async { "" } } }
         ahead?.answer.cancel()
         let scene = self.scene(world, query: words)
         trace("AHEAD the model is asked about「\(whole)」before the phrase is over")
-        let answer = Task { try await mind.think(scene, whole) }
+        let answer = Task {
+            try await ModelCall.$speculative.withValue(true) { try await mind.think(scene, whole) }
+        }
         ahead = (whole, scene, answer)
     }
     public func discardSpeech() {
@@ -388,7 +390,7 @@ extension Desk { public var report: String { get async { "" } } }
         submit(next)
     }
     /// The phrase is over, by silence, by the recognizer or by letting go of the key.
-    public func finish(_ final: [String]? = nil) {
+    public func finish(_ final: [String]? = nil, reason: String = "") {
         if let final, let text = final.first, !text.isEmpty {
             heard = text
             others = Array(final.dropFirst())
@@ -412,7 +414,7 @@ extension Desk { public var report: String { get async { "" } } }
         draft = nil
         transcribed(text)
         phraseEnded()
-        submit(text, spoken: true, versions: whole ? [text] : versions)
+        submit(text, spoken: true, versions: whole ? [text] : versions, reason: reason)
     }
     private func sensible(_ versions: [String], _ w: World) -> String {
         if let first = versions.first, Reader.question(first) || !Reader.search(first).isEmpty || Reader.searchPrefix(first) { return first }
@@ -440,11 +442,11 @@ extension Desk { public var report: String { get async { "" } } }
     // MARK: Requests
 
     /// `versions` are the other transcripts of the same phrase.
-    public func submit(_ text: String, spoken: Bool = false, versions: [String] = []) {
+    public func submit(_ text: String, spoken: Bool = false, versions: [String] = [], reason: String = "") {
         let original = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = spoken ? Reader.command(original) : original
         guard !text.isEmpty else { return }
-        trace("==== REQUEST「\(text)」 as heard「\(original)」 while \(gate.phase)")
+        trace("==== REQUEST「\(text)」 as heard「\(original)」 while \(gate.phase) · \(reason)")
         if key(text).range(of: #"^(不是)?(买)?(刚才那步回撤|回撤刚才那一步.*|撤回刚才那一步.*)$"#, options: .regularExpression) != nil {
             cancel("已停下。要返回上一页、恢复标签页还是撤销编辑？")
             return

@@ -4,6 +4,10 @@ import Foundation
     import CoreGraphics
 #endif
 
+public enum ModelCall {
+    @TaskLocal public static var speculative = false
+}
+
 /// The part that understands: a language model on this Mac. It sees the screen as a short list and answers
 /// with one step out of a closed set, on something that is really there.
 @MainActor public protocol Mind: AnyObject {

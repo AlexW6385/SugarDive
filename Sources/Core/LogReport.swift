@@ -1,127 +1,198 @@
 import Foundation
 
-/// Standalone snapshot. Keep screen and model text out of HTML and executable JavaScript.
-public enum LogReport {
-    public static func generate(_ log: URL) throws -> URL {
-        let data = try Data(contentsOf: log)
-        let out = log.appendingPathExtension("html")
-        let html = page.replacingOccurrences(of: "__LOG__", with: data.base64EncodedString())
-        let tmp = out.deletingLastPathComponent().appendingPathComponent("." + UUID().uuidString)
-        let fm = FileManager.default
-        guard fm.createFile(atPath: tmp.path, contents: nil, attributes: [.posixPermissions: 0o600])
-        else { throw CocoaError(.fileWriteUnknown) }
-        defer { try? fm.removeItem(at: tmp) }
-        let file = try FileHandle(forWritingTo: tmp)
-        try file.write(contentsOf: Data(html.utf8))
-        try file.close()
-        guard rename(tmp.path, out.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
-        return out
+/// Only user-facing milestones go into the live page. The diagnostic log stays separate.
+@MainActor public final class LogReport {
+    public let url: URL
+    private let queue = DispatchQueue(label: "SugarDive.log-report", qos: .utility)
+    private let token = UUID().uuidString
+    private var entries = [Entry]()
+    private var plan = "", checked = "", heard = ""
+    private var closed = false
+    private var revision = 0
+    private struct Entry: Codable, Sendable {
+        let time: Double, kind: String, title: String, body: String
     }
 
-    private static let page = #"""
-<!doctype html><html lang="zh"><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SugarDive · 本地日志</title>
-<style>
-:root{color-scheme:light dark;--bg:#f4f6fa;--card:white;--ink:#1d293e;--sub:#52647b;--line:#dce4ed;--accent:#00685c;--warn:#b34718}
-@media(prefers-color-scheme:dark){:root{--bg:#10151c;--card:#19212c;--ink:#e6edf6;--sub:#a6b7cc;--line:#334051;--accent:#64dac3;--warn:#ffae72}}
-body{background:var(--bg);color:var(--ink);font:15px/1.65 system-ui;margin:0 auto;padding:24px;max-width:1080px}
-h1{font-size:23px;margin:0}small,span{color:var(--sub)}nav{position:sticky;top:0;display:flex;gap:9px;background:var(--bg);padding:14px 0;flex-wrap:wrap}
-input,select,button,article{background:var(--card);color:inherit;border:1px solid var(--line);border-radius:10px;padding:9px 13px;font:inherit}
-input{flex:1;min-width:130px}button,summary,select{cursor:pointer}article{margin:10px 0;padding:14px 18px}
-summary:hover,b{color:var(--accent)}strong{font-size:17px}em{font-style:normal;color:var(--warn)}
-details details{border-top:1px solid var(--line);padding:8px 0}details details:first-of-type{margin-top:12px}
-span{font:12px ui-monospace,monospace}b{display:inline-block;min-width:88px;margin-left:10px}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.62 ui-monospace,monospace;background:var(--bg);padding:14px;border-radius:8px;max-height:65vh;overflow:auto}
-summary{overflow-wrap:anywhere}#raw{max-height:none}
-</style>
-<h1>SugarDive　会话日志</h1>
-<small id="info"></small><br><small>本地快照 · 再点卡片日志按钮可更新。含屏幕与输入原文，请勿公开分享。</small>
-<nav><input id="q" type="search" placeholder="搜索指令、控件、模型原文或错误"><select id="filter">
-<option value="">全部步骤</option><option>语音触发</option><option>屏幕上下文</option><option>模型输入</option><option>模型输出</option><option>决策</option><option>执行核验</option><option>中止与异常</option></select>
-<button id="mode">原始日志</button><button id="order">最新在前</button></nav>
-<small id="count"></small><main></main>
-<script>
-const $=s=>document.querySelector(s), raw=new TextDecoder().decode(Uint8Array.from(atob("__LOG__"),c=>c.charCodeAt(0)))
-function add(p,t,x){let e=document.createElement(t);e.textContent=x||'';p.append(e);return e}
-const stages=[
- [/^(mic |user |HEARD|listening|====)/,'语音触发'],[/^(SCREEN|CONTEXT|OFFERED|relation)/,'屏幕上下文'],
- [/^(MODEL INPUT|FIXED|GRAMMAR|PREFILL)/,'模型输入'],[/^(MODEL OUTPUT|TTFT|CACHE)/,'模型输出'],
- [/^(FAILED|END .*?(失败|未核实|无法|已停|没有|没找到|不符)|ERROR|.*no usable answer)/,'中止与异常'],[/^(AHEAD|RULES|ROUTE|MODEL|JUDGED|PLAN)/,'决策'],
- [/^(CHECKED|DONE|WINDOW|VERIFY|flow|END)/,'执行核验']]
-const events=[],groups=[]
-let line=0
-for(const l of raw.split('\n')){
- line++
- const m=l.match(/^(\d+\.\d\d) (.*)$/)
- if(m||!events.length)events.push({line,t:m?+m[1]:0,x:m?m[2]:l})
- else events.at(-1).x+='\n'+l
-}
-let group=[],pending=-1
-function finish(a){
- if(!a.length)return
- let req=a.find(e=>e.x.startsWith('==== REQUEST')), i=a.indexOf(req)
- let result=a.slice(Math.max(0,i)).filter(e=>/^(flow idle heard「」 says「.+」|FAILED|DONE|STOP .+)/.test(e.x)).at(-1)
- let end=result||a.filter(e=>!e.x.startsWith('mic opened')).at(-1)||a.at(-1)
- let title=req?.x.match(/REQUEST「(.*?)」 as heard/)?.[1]|| (groups.length?'语音与后台事件':'启动与固定提示词')
- let outcome=result?.x.replace(/^flow idle heard「」 says「(.*)」$/,'$1')||'未记录最终结果'
- groups.push({a,title,outcome,duration:Math.max(0,end.t-a[0].t).toFixed(2),req})
-}
-for(let e of events){
- e.stage=stages.find(([r])=>r.test(e.x))?.[1]||'系统'
- if(pending<0&&/^(mic speech starts|mic part |AHEAD|HEARD|user )/.test(e.x))pending=group.length
- if(e.x.startsWith('==== REQUEST')){
-  const split=pending<0?group.length:pending
-  finish(group.splice(0,split));pending=-1
- }
- if(/^(flow idle heard「」 says「.+」|listening off)/.test(e.x))pending=-1
- group.push(e)
-}
-finish(group)
-const fixed=events.find(e=>e.x.startsWith('FIXED'))?.x.split('<<<\n')[1]?.split('\n>>>')[0]
-$('#info').textContent=(events[0]?.x||'')+'　·　'+groups.filter(g=>g.req).length+' 条指令　·　'+events.length+' 个事件'
-let reverse=true,original=false
-function render(){
- const main=$('main'),term=$('#q').value.trim().toLowerCase(),stage=$('#filter').value
- main.replaceChildren()
- $('#mode').textContent=original?'返回流程':'原始日志'
- $('#count').textContent=''
- if(original){add(main,'pre',raw).id='raw';return}
- let n=0
- for(const g of reverse?[...groups].reverse():groups){
-  if(term&&!g.a.some(e=>e.x.toLowerCase().includes(term)))continue
-  const a=g.a.filter(e=>!stage||e.stage===stage)
-  if(!a.length)continue
-  const d=add(add(main,'article'),'details'),h=add(d,'summary')
-  add(h,'strong',g.title);add(h,'span','　L'+g.a[0].line+' · '+g.duration+' s')
-  add(h,'div',g.outcome).style.color=/失败|未核实|无法|没找到|错误|已停|FAILED/.test(g.outcome)?'var(--warn)':'var(--sub)'
-  let built=false
-  d.ontoggle=()=>{
-   if(!d.open||built)return
-   built=true
-   for(const e of a){
-    const r=add(d,'details'),s=add(r,'summary')
-    add(s,'span','+'+(e.t-g.a[0].t).toFixed(2)+'s · L'+e.line)
-    add(s,e.stage==='中止与异常'?'em':'b',e.stage)
-    add(s,'small',e.x.split('\n')[0].slice(0,115))
-    r.ontoggle=()=>{
-     if(!r.open||r.children.length>1)return
-     let x=e.x
-     if(fixed&&x.startsWith('MODEL INPUT'))x=x.replace('(the fixed instructions, written once at the start of this log)\n',()=>fixed)
-     add(r,'pre',x)
+    public init(_ log: URL) {
+        url = log.appendingPathExtension("html")
     }
-    if(term&&e.x.toLowerCase().includes(term))r.open=true
-   }
-  }
-  if(++n===1)d.open=true
+
+    public func record(_ line: String, at time: Date = Date()) {
+        func between(_ start: String, _ end: String) -> String {
+            guard let a = line.range(of: start), let b = line.range(of: end, options: .backwards),
+                  a.upperBound <= b.lowerBound else { return "" }
+            return String(line[a.upperBound..<b.lowerBound])
+        }
+        if line.hasPrefix("HEARD「") { heard = line; return }
+        if line.hasPrefix("PLAN ") { plan = line; checked = ""; return }
+        if line.hasPrefix("CHECKED ") { checked = line; return }
+        if line.hasPrefix("==== REQUEST「") {
+            let request = between("REQUEST「", "」 as heard")
+            let original = between("as heard「", "」 while")
+            let reason = line.components(separatedBy: " · ").last ?? ""
+            let label = reason.hasPrefix("停顿") || reason == "立即停止" ? reason : "提交指令"
+            add(label, request, "识别原文　" + original + "\n\n" + heard + "\n" + line, at: time)
+            heard = ""
+        } else if line.hasPrefix("MODEL uses the answer") {
+            add("处理方式", "复用提前发起的模型请求", line, at: time)
+        } else if line.hasPrefix("DONE「") {
+            let method = plan.contains("chosen by the model") ? "模型选择" : "直接执行"
+            let raw = [plan,checked,line].filter { !$0.isEmpty }.joined(separator: "\n")
+            add(method, between("DONE「","」 in "), raw, at: time)
+        } else if line.hasPrefix("WINDOW ") {
+            let status: String
+            if line.hasPrefix("WINDOW changed") { status = "窗口内容已变化" }
+            else if line.hasPrefix("WINDOW responded") { status = "窗口有响应，未确认目标是否达成" }
+            else if line.hasPrefix("WINDOW silent") { status = "未检测到窗口响应" }
+            else { status = "需要你确认或继续操作" }
+            add("操作后检查", status, line, at: time)
+        } else if line.hasPrefix("VERIFY tabs=") {
+            let actual = between("tabs=", " expected="), expected = between("expected=", " attempt=")
+            let status = actual == "-1" ? "暂时无法读取标签页数量" : "当前 \(actual) 个标签页，预期 \(expected) 个"
+            add("标签页检查", status, line, at: time)
+        } else if line.hasPrefix("END ") {
+            let message = String(line.dropFirst(4))
+            guard !entries.isEmpty, entries.last?.body != "say " + message else { return }
+            add("结果", message, line, at: time)
+        } else if line.hasPrefix("FAILED "), !line.hasPrefix("FAILED model ") {
+            add("未完成", "操作失败，展开查看原因", plan + "\n" + line, at: time)
+        }
+    }
+
+    public func add(_ kind: String, _ title: String, _ body: String = "", at time: Date = Date()) {
+        entries.append(Entry(time: time.timeIntervalSince1970 * 1000, kind: kind, title: title, body: body))
+        publish()
+    }
+
+    public static func explain(_ output: String) -> String {
+        let parts = output.components(separatedBy: "\n")
+        let step = parts[0].split(separator: " ", maxSplits: 1)
+        guard let verb = step.first else { return "未返回内容" }
+        let labels = ["click":"点击","double":"双击","right":"右键点击","drag":"拖动","slide":"调整滑块",
+                      "scroll":"滚动","type":"输入文字","key":"按键","search":"搜索","go":"访问网址",
+                      "calc":"计算","open":"打开应用","quit":"退出应用","say":"回答","none":"不执行操作",
+                      "done":"判断已完成","ask":"询问"]
+        guard let label = labels[String(verb)] else { return output }
+        let value = step.count > 1 ? " " + step[1] : ""
+        return label + value + (parts.dropFirst().first == "more" ? "，随后继续" : "")
+    }
+
+    private func publish() {
+        revision += 1
+        let current = revision
+        // Coalesce events delivered in the same turn, without waiting for a quiet microphone.
+        Task { [weak self] in
+            guard let self, current == self.revision, !self.closed else { return }
+            try? await self.save()
+        }
+    }
+
+    public func save() async throws {
+        let work = writer()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async { continuation.resume(with: Result { try work() }) }
+        }
+    }
+
+    public func finish() {
+        closed = true
+        let work = writer()
+        queue.sync { try? work() }
+    }
+
+    private func writer() -> @Sendable () throws -> Void {
+        { [entries, url, token, closed] in
+            let json = try JSONEncoder().encode(entries)
+            let html = Self.page.replacingOccurrences(of: "__TOKEN__", with: token)
+                .replacingOccurrences(of: "__CLOSED__", with: String(closed))
+                .replacingOccurrences(of: "__EVENTS__", with: json.base64EncodedString())
+            let tmp = url.deletingLastPathComponent().appendingPathComponent("." + UUID().uuidString)
+            let fm = FileManager.default
+            guard fm.createFile(atPath: tmp.path, contents: nil, attributes: [.posixPermissions: 0o600])
+            else { throw CocoaError(.fileWriteUnknown) }
+            defer { try? fm.removeItem(at: tmp) }
+            let file = try FileHandle(forWritingTo: tmp)
+            try file.write(contentsOf: Data(html.utf8))
+            try file.close()
+            guard rename(tmp.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        }
+    }
+
+    nonisolated private static let page = #"""
+<!doctype html><html lang="zh"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SugarDive · 时间轴</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f8fb;--card:white;--ink:#202d40;--sub:#58687d;--line:#dce4ed;--accent:#007568}
+@media(prefers-color-scheme:dark){:root{--bg:#10151c;--card:#19212c;--ink:#e6edf6;--sub:#a6b7cc;--line:#334051;--accent:#64dac3}}
+body{margin:auto;max-width:980px;padding:0 20px 60px;font:15px/1.65 system-ui;background:var(--bg);color:var(--ink)}
+header{position:sticky;top:0;background:var(--bg);padding:22px 0 15px;z-index:1;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+h1{font-size:20px;margin:0 auto 0 0}small,time{color:var(--sub)}time{font:13px/26px ui-monospace,monospace}
+button,input{font:inherit;border:1px solid var(--line);color:inherit;background:var(--card);border-radius:9px;padding:6px 12px}
+input{width:160px}button,summary{cursor:pointer}button:hover,summary:hover,b{color:var(--accent)}
+article{display:grid;grid-template-columns:108px 1fr;align-items:baseline}
+section{border-left:1px solid var(--line);padding:10px 0 10px 20px;min-width:0;position:relative}
+section:before{content:'';position:absolute;left:-4px;top:19px;width:7px;height:7px;border-radius:50%;background:var(--accent)}
+b{font-size:13px;display:inline-block;margin-right:14px}
+summary,section{overflow-wrap:anywhere;white-space:pre-wrap}
+pre{background:var(--card);border:1px solid var(--line);border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 ui-monospace,monospace;padding:16px;max-height:55vh;overflow:auto}
+[hidden]{display:none}#latest{position:fixed;bottom:16px;right:24px;color:var(--accent)}
+@media(max-width:600px){article{grid-template-columns:87px 1fr}time{font-size:11px}section{padding-left:13px}}
+</style>
+<header><h1>SugarDive　时间轴</h1><small id="state"></small><input type="search" placeholder="搜索输入和输出"><button id="refresh">刷新</button></header>
+<small id="info"></small><main></main><button id="latest" hidden>查看最新 ↓</button>
+<script>
+const token='__TOKEN__', closed=__CLOSED__
+function data(){return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob('__EVENTS__'),c=>c.charCodeAt(0))))}
+// file: documents have opaque origins. A private fragment authenticates the hidden reader.
+// Only the parent that knows this file's random token can request new rows.
+if(self!==top){
+ if(location.hash==='#'+token)parent.postMessage({token,closed,rows:data().slice(parseInt(location.search.slice(1),10))},'*')
+}else{
+ const $=s=>document.querySelector(s),main=$('main'),q=$('input'),latest=$('#latest'),state=$('#state')
+ const rows=[]
+ let ended=closed,reader,timer,following=true
+ function make(p,t,x){const e=document.createElement(t);if(x)e.textContent=x;p.append(e);return e}
+ function filter(){
+  const text=q.value.trim().toLowerCase()
+  for(const [i,e] of rows.entries())main.children[i].hidden=!!text&&!(e.kind+e.title+e.body).toLowerCase().includes(text)
  }
- $('#count').textContent=n+' 组　·　时间从本组首个事件开始，L 为原始行号。展开模型输入可读完整提示词。'
+ function append(batch){
+  for(const e of batch){
+   const a=make(main,'article'),d=new Date(e.time)
+   make(a,'time',d.toTimeString().slice(0,8)+'.'+String(d.getMilliseconds()).padStart(3,'0')).title=d.toLocaleString()
+   const s=make(a,'section'),detail=e.body?make(s,'details'):null,h=detail?make(detail,'summary'):s
+   make(h,'b',e.kind);h.append(document.createTextNode(e.title))
+   if(detail)detail.ontoggle=()=>{if(detail.open&&!detail.querySelector('pre'))make(detail,'pre',e.body)}
+   rows.push(e)
+  }
+  state.textContent=ended?'会话已结束':'自动更新中'
+  $('#info').textContent=rows.length?new Date(rows[0].time).toLocaleDateString()+'　·　本地时间　·　展开输入查看完整原文':'等待第一条指令…'
+  if(!batch.length)return
+  filter()
+  if(following&&!q.value&&!document.querySelector('details[open]')&&getSelection().isCollapsed)window.scrollTo(0,document.body.scrollHeight)
+  else latest.hidden=false
+ }
+ window.onscroll=()=>{following=innerHeight+scrollY>=document.body.scrollHeight-50;if(following)latest.hidden=true}
+ latest.onclick=()=>{following=true;latest.hidden=true;scrollTo(0,document.body.scrollHeight)}
+ q.oninput=filter
+ function clear(){clearTimeout(timer);reader?.remove();reader=null}
+ window.addEventListener('message',e=>{
+  if(!reader||e.source!==reader.contentWindow||e.data?.token!==token)return
+  clear();ended=e.data.closed;append(e.data.rows)
+ })
+ function update(){
+  if(reader||document.hidden||ended)return
+  reader=document.createElement('iframe');reader.hidden=true
+  reader.src=location.href.split(/[?#]/)[0]+'?'+rows.length+'&'+Date.now()+'#'+token
+  timer=setTimeout(()=>{clear();state.textContent='自动更新不可用，请刷新'},4000)
+  document.body.append(reader)
+ }
+ $('#refresh').onclick=()=>location.reload()
+ document.addEventListener('visibilitychange',update)
+ append(data());setInterval(update,1800)
 }
-$('#q').oninput=$('#filter').onchange=()=>{original=false;render()}
-$('#mode').onclick=()=>{original=!original;render()}
-$('#order').onclick=()=>{reverse=!reverse;$('#order').textContent=reverse?'最新在前':'最早在前';render()}
-render()
 </script></html>
 """#
 }

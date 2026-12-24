@@ -71,7 +71,7 @@ Audio, screen content and transcripts stay on the Mac. Password fields are not r
 
 声音、屏幕内容和转写都留在本机，不读取密码框。会话日志在 `~/Library/Logs/SugarDive/`，含转写和部分窗口文字，分享前请检查。
 
-用 Debug 构建、运行 `Scripts/trace.command` 或通过 `open SugarDive.app --args --debug` 启动时，点卡片上的日志按钮即可生成并打开本次会话的 `.log.html` 快照。再次点击会更新快照。可以搜索原话、按阶段筛选，展开查看模型输入、可选指令、原始输出和执行结果，或切换到原始日志。HTML 包含详细日志全文，仅保存在本地。
+用 Debug 构建、运行 `Scripts/trace.command` 或通过 `open SugarDive.app --args --debug` 启动时，程序会在原始日志旁持续更新 `.log.html`。点卡片日志按钮打开本地时间轴。页面自动追加提交、模型输入输出和实际结果，展开输入可读完整提示词。同一编号对应一次模型调用。提前推理可能被取消，规则直接执行的指令没有模型输出。浏览器限制自动更新时可直接刷新。详细诊断仍在同目录的 `.log` 中。两份文件都可能包含屏幕和输入原文。
 
 ## License
 

@@ -55,6 +55,7 @@ final class Host: NSHostingView<Control> {
     }
     func applicationWillTerminate(_ notification: Notification) {
         session.write("stop")
+        session.finishLog()
         session.engine.stop()
         let done = DispatchSemaphore(value: 0)
         let desktop = session.hands.desktop

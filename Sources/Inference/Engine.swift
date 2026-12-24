@@ -151,6 +151,8 @@ import Foundation
     public private(set) var busy = false
     /// Set while tracing. Gets the whole text that the model reads and what it wrote.
     public var detail: ((String) -> Void)?
+    public weak var timeline: LogReport?
+    private var callNumber = 0
     private func trace(_ s: Scene, _ words: String) {
         guard let detail else { return }
         var text = Prompt.whole(s, words)
@@ -215,19 +217,27 @@ import Foundation
             "stream": true, "id_slot": 0, "prompt": Prompt.whole(s, words), "n_predict": s.navigating ? 96 : 160, "temperature": 0, "cache_prompt": true,
             "grammar": s.grammar, "stop": ["<|im_end|>"],
         ]
+        callNumber += 1
+        let call = "#\(callNumber)"
+        let kind = ModelCall.speculative ? "提前推理 · 输入" : "模型输入"
+        timeline?.add("\(kind) \(call)", String(words.suffix(110)), Prompt.whole(s, words) + "\n\n── 可选指令与参数 ──\n" + s.grammar)
         trace(s, words)
         detail?("GRAMMAR temperature=0 cache_prompt=true max_tokens=\(s.navigating ? 96 : 160)\n\(s.grammar)")
         let start = now()
         let answer: [String: Any]
         do { answer = try await completion(body, start: start) }
         catch {
+            let cancelled = Task.isCancelled || (error as? URLError)?.code == .cancelled
+            timeline?.add("模型输出 \(call)", cancelled ? "已取消" : "调用失败：\(error)")
             detail?("FAILED model for「\(words)」 \(error)")
             throw error
         }
         guard let text = answer["content"] as? String, answer["truncated"] as? Bool != true else {
+            timeline?.add("模型输出 \(call)", "内容不完整", answer["content"] as? String ?? "")
             detail?("FAILED model missing or truncated output for「\(words)」 \(answer["content"] as? String ?? "")")
             throw Problem.invalid
         }
+        timeline?.add("模型输出 \(call)", LogReport.explain(text), text)
         note("model 「\(words)」 → \(text), \(Engine.spent(answer, since: start))")
         if let detail {
             let t = answer["timings"] as? [String: Any]
