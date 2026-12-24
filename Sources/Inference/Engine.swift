@@ -56,8 +56,8 @@ import Foundation
 
     // MARK: Starting and stopping
 
-    private var installing = false, wanted = false
-    /// Downloads what is missing. Plain commands work in the meantime.
+    private var installing = false
+    /// Downloads what is missing.
     public func install() {
         guard !Engine.installed, !installing else { return }
         installing = true
@@ -70,7 +70,6 @@ import Foundation
                 installing = false
                 note("model installed")
                 state = .off
-                if wanted { start() }
             } catch {
                 installing = false
                 note("download failed: \(error)")
@@ -86,7 +85,6 @@ import Foundation
     public func start() {
         guard starting == nil else { return }
         guard Engine.installed else {
-            wanted = true
             install()
             return
         }
@@ -102,6 +100,7 @@ import Foundation
                 }
                 // The instructions are the same every time. Reading them once by themselves keeps them ready.
                 _ = try await read(Prompt.start)
+                _ = try await read(Prompt.joiner, slot: 1)
                 used = now()
                 state = .ready
             } catch {
@@ -134,7 +133,9 @@ import Foundation
                 "--model", Engine.weights.path, "--host", "127.0.0.1", "--port", String(port), "--api-key",
                 key,
                 // A checkpoint is where reading can go on after the screen has changed.
-                "--ctx-size", "6144", "--parallel", "1", "--ctx-checkpoints", "8", "--cache-ram", "0",
+                // The first slot reads the screen, the second one joins transcripts, so neither forgets what it
+                // has read when the other one is asked.
+                "--ctx-size", "8192", "--parallel", "2", "--kv-unified", "--ctx-checkpoints", "8", "--cache-ram", "0",
                 "--offline", "--no-webui", "--reasoning", "off", "--log-disable",
             ]
         p.standardInput = pipe
@@ -173,9 +174,9 @@ import Foundation
             }
         )
     }
-    private func read(_ text: String) async throws -> String {
+    private func read(_ text: String, slot: Int = 0) async throws -> String {
         let start = now()
-        let body: [String: Any] = ["prompt": text, "n_predict": 0, "cache_prompt": true]
+        let body: [String: Any] = ["prompt": text, "n_predict": 0, "cache_prompt": true, "id_slot": slot]
         return Engine.spent(try await send("completion", body, timeout: 30), since: start)
     }
     /// What an answer cost: tokens read, tokens written and the time.
@@ -200,7 +201,7 @@ import Foundation
         let s = new
         used = now()
         let body: [String: Any] = [
-            "stream": true, "prompt": Prompt.whole(s, words), "n_predict": s.navigating ? 96 : 160, "temperature": 0, "cache_prompt": true,
+            "stream": true, "id_slot": 0, "prompt": Prompt.whole(s, words), "n_predict": s.navigating ? 96 : 160, "temperature": 0, "cache_prompt": true,
             "grammar": s.grammar, "stop": ["<|im_end|>"],
         ]
         trace(s, words)
@@ -227,7 +228,7 @@ import Foundation
         let start = now()
         let answer = try await completion(
             [
-                "stream": true, "prompt": Prompt.joining(both, names: names), "n_predict": 60, "temperature": 0,
+                "stream": true, "id_slot": 1, "prompt": Prompt.joining(both, names: names), "n_predict": 60, "temperature": 0,
                 "cache_prompt": true, "grammar": #"root ::= [^\n]{1,120}"#, "stop": ["<|im_end|>"],
             ], start: start)
         guard let text = answer["content"] as? String, !text.isEmpty else { throw Problem.invalid }

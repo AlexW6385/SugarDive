@@ -65,9 +65,29 @@ extension Desk { public var report: String { get async { "" } } }
     /// The same sound is still being heard as English.
     public var alsoHearing: () -> Bool = { false }
     private var english: English?
-    /// The Chinese and the English transcript of the request, when both heard something.
-    private var both: String?
-    public func hearingEnglish(_ e: English) { english = e }
+    /// The sentence that the model makes of both transcripts, begun before the phrase is over.
+    private var joining: (both: String, sentence: Task<String?, Never>)?, joiner: Task<Void, Never>?
+    public func hearingEnglish(_ e: English) {
+        english = e
+        guard !heard.isEmpty, let both = e.both(heard), let world, !world.snapshot.secret,
+            !fits(heard, world)
+        else { return }
+        // The answer to the Chinese words alone is not needed any more, and it would hold this one up.
+        ahead?.answer.cancel()
+        ahead = nil
+        join(both)
+    }
+    /// Has the model put one sentence together. Asking again for the same two costs nothing.
+    @discardableResult private func join(_ both: String) -> Task<String?, Never>? {
+        guard let mind else { return nil }
+        if let joining, joining.both == both { return joining.sentence }
+        joining?.sentence.cancel()
+        // Names that are written in Latin letters are the ones that get lost between the languages.
+        let names = apps.prefix(16) + labels.filter { $0.count <= 24 && $0.allSatisfy(\.isASCII) }.prefix(14)
+        let task = Task { try? await mind.join(both, names: Array(names)) }
+        joining = (both, task)
+        return task
+    }
     public var recognizing: () -> Bool = { false }
     public var phraseEnded: () -> Void = {}
     /// The person asked to stop listening.
@@ -142,8 +162,6 @@ extension Desk { public var report: String { get async { "" } } }
     private var proposedByModel = false
     private var goal: Goal?
     private var paused: Goal?
-    /// The words that a step of the model has to go back to.
-    private var grounds = ""
     private var said = "", past = [(words: String, done: String, title: String?)]()
     private func scene(_ w: World, query: String? = nil) -> Scene {
         if let goal {
@@ -241,7 +259,7 @@ extension Desk { public var report: String { get async { "" } } }
         }
     }
     private func think(ahead words: String) {
-        guard let mind, let world, !world.snapshot.secret, ahead?.words != words, !Reader.bare(words),
+        guard let mind, let world, !world.snapshot.secret, ahead?.words != words, english?.both(words) == nil, !Reader.bare(words),
             !Reply.noise(words), [.idle, .verifying].contains(gate.phase)
         else { return }
         ahead?.answer.cancel()
@@ -278,9 +296,8 @@ extension Desk { public var report: String { get async { "" } } }
         // The page may have moved on a little since the question was asked, which does not matter as long as the
         // chosen thing is still there. That is checked before it is used.
         let current = self.scene(w, query: text)
-        // What the model gets, and what its answer has to go back to.
-        let words = both ?? text, spoken = words.lowercased()
-        let early = both == nil && ahead?.words == text && ahead?.scene == current ? ahead : nil
+        let spoken = text.lowercased()
+        let early = ahead?.words == text && ahead?.scene == current ? ahead : nil
         if early == nil { ahead?.answer.cancel() }
         ahead = nil
         var scene = current
@@ -290,7 +307,7 @@ extension Desk { public var report: String { get async { "" } } }
         if let early {
             answer = try await early.answer.value
         } else {
-            answer = try await mind.think(scene, words)
+            answer = try await mind.think(scene, text)
         }
         let step = try Step(answer)
         if step.action == "search", Reader.search(text).isEmpty, Reader.siteSearch(text) == nil,
@@ -330,7 +347,7 @@ extension Desk { public var report: String { get async { "" } } }
         // The same words again only make sense somewhere else.
         var moved = false
         if case .act(let p) = outcome, p.action.op == .open, p.target?.id != w.front?.id { moved = true }
-        let supplied = !more.isEmpty && key(words).contains(key(more))
+        let supplied = !more.isEmpty && key(text).contains(key(more))
         return (outcome, !supplied || (more == text && !moved) ? nil : more)
     }
     /// Something that the list does not name, but that is there under another name or as text in the picture.
@@ -384,8 +401,24 @@ extension Desk { public var report: String { get async { "" } } }
         draft = nil
         transcribed(shown)
         phraseEnded()
-        both = foreign?.both(plain)
-        submit(text, spoken: true, versions: versions)
+        joiner?.cancel()
+        // What the rules understand is done at once. Otherwise the model first makes one sentence of both.
+        guard let world, [.idle, .verifying].contains(gate.phase), !fits(text, world),
+            let both = foreign?.both(plain), let sentence = join(both)
+        else {
+            submit(text, spoken: true, versions: versions)
+            return
+        }
+        let epoch = gate.epoch
+        say("正在整理这句话…")
+        joiner = Task {
+            let whole = await sentence.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !Task.isCancelled, epoch == gate.epoch else { return }
+            trace("JOINED「\(whole)」 out of\n\(both)")
+            let result = whole.isEmpty ? text : whole
+            transcribed(result)
+            submit(result, spoken: true, versions: [result])
+        }
     }
     private func sensible(_ versions: [String], _ w: World) -> String {
         if let first = versions.first, Reader.question(first) || !Reader.search(first).isEmpty || Reader.searchPrefix(first) { return first }
@@ -558,11 +591,8 @@ extension Desk { public var report: String { get async { "" } } }
         paused = nil
         goal = nil
         let (first, more) = Reply.steps(text)
-        // The rules have taken it apart, so they understood it.
-        if more != nil || !spoken { both = nil }
         if mind != nil, more == nil, Reader.siteSearch(first) == nil, Goal.matches(first) {
             goal = Goal(request: first)
-            goal?.words = both
             trace("ROUTE a goal: the model picks one step after the other")
             ahead?.answer.cancel()
             ahead = nil
@@ -582,9 +612,7 @@ extension Desk { public var report: String { get async { "" } } }
         planningStatus = "正在读取界面"
         answering = false
         message = text
-        if !spoken { both = nil }
         said = text
-        grounds = both ?? text
         changed()
         let epoch = gate.epoch
         let first = stepNumber == 0
@@ -649,7 +677,7 @@ extension Desk { public var report: String { get async { "" } } }
                         let ocrCount = input.snapshot.elements.filter { $0.role == "OCR" }.count
                         diagnostic("question elements=\(screen.elements.count) partial=\(screen.partial) ocr=\(ocrCount) selected=\(scene.targets.count) text=\(scene.targets.filter { $0.element.kind == .text }.count)")
                         trace(Trace.offered(scene, input))
-                        let reply = try await mind.think(scene, both ?? text)
+                        let reply = try await mind.think(scene, text)
                         try check(epoch)
                         let step = try Step(reply)
                         guard step.action == "say", step.rest == nil else { throw Problem.invalid }
@@ -802,7 +830,7 @@ extension Desk { public var report: String { get async { "" } } }
                 }
                 answer = "click " + exact
             }
-            else { answer = try await mind.think(view, "最终目标：" + (task.words ?? task.request)) }
+            else { answer = try await mind.think(view, "最终目标：" + task.request) }
         }
         catch {
             try check(epoch)
@@ -1002,7 +1030,7 @@ extension Desk { public var report: String { get async { "" } } }
             let searchReturn = p.action.chord?.key == "return" && p.action.chord?.mods.isEmpty == true
                 && (focused?.role == "AXSearchField" || focused?.names.contains { ["搜索", "search"].contains(key($0)) } == true)
             if p.action.op == .web, Finder(w).onPage, Plan.address(p.action.text ?? "") == nil,
-               !["全网","上网","浏览器","网页搜索","网上搜"].contains(where: grounds.contains) {
+               !["全网","上网","浏览器","网页搜索","网上搜"].contains(where: said.contains) {
                 return cancel("未找到明确的站内搜索目标，未向外搜索")
             }
             if (p.grave && !searchReturn) || (generated && deletion) {
@@ -1022,7 +1050,7 @@ extension Desk { public var report: String { get async { "" } } }
             if let url = Plan.address(a.text ?? ""), let host = url.host() {
                 // Spoken site names need not contain their DNS spelling. A generated
                 // homepage is a destination, not free text submitted to the site.
-                if key(grounds).contains(key(host)) { return false }
+                if key(said).contains(key(host)) { return false }
                 let homepage = (url.path.isEmpty || url.path == "/") && url.query == nil
                     && url.fragment == nil && url.port == nil
                 return !homepage
@@ -1030,7 +1058,7 @@ extension Desk { public var report: String { get async { "" } } }
             fallthrough
         case .type:
             if a.harmless, a.op == .type, p.target == nil, Sum.of(a.text ?? "") != nil { return false }
-            let source = key(grounds).filter(\.word)
+            let source = key(said).filter(\.word)
             let data = key(a.text ?? "").filter(\.word)
             var remaining = source[...]
             for c in data {
@@ -1221,6 +1249,7 @@ extension Desk { public var report: String { get async { "" } } }
     // MARK: Ending
 
     public func cancel(_ note: String = "已取消") {
+        joiner?.cancel()
         reset(.idle)
         goal = nil
         paused = nil

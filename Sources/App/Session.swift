@@ -36,6 +36,10 @@ import SwiftUI
         else { value = "" }
         if speechStatus != value { speechStatus = value }
     }
+    /// The model was downloaded just now.
+    private var fresh = false
+    /// The microphone waits until the model is there.
+    var downloading: Bool { if case .downloading = engine.state { return true } else { return false } }
     /// The bar below the line about the download. Nil at all other times.
     var download: Double? {
         guard case .downloading(let line, let part) = engine.state, detail == line else { return nil }
@@ -123,6 +127,11 @@ import SwiftUI
             guard let self else { return }
             objectWillChange.send()
             write("model \(engine.state)")
+            if fresh, engine.state == .off {
+                fresh = false
+                flow.say("准备好了，点麦克风开始说话")
+            }
+            if downloading { fresh = true }
             // What is on screen now is the first thing that it reads.
             if engine.state == .ready { flow.warm() }
         }
@@ -181,6 +190,8 @@ import SwiftUI
         if listening {
             sleep()
             flow.cancel("")
+        } else if !Engine.installed {
+            engine.install()
         } else if AXIsProcessTrusted() {
             listen()
         } else {

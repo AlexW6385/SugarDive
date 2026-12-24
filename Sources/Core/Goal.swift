@@ -3,8 +3,6 @@ import Foundation
 /// One bounded navigation task. All state here belongs to one user turn.
 struct Goal {
     let request: String
-    /// Both transcripts of it, when it was heard in two languages.
-    var words: String?
     var deadline = now() + 75
     var attempts = Set<String>()
     var history = [String]()

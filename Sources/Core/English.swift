@@ -15,12 +15,12 @@ public struct English: Equatable, Sendable {
         self.score = score
         self.chinese = chinese
     }
-    /// Both transcripts for the model, which can tell better than a rule which one makes sense. Nil when the
-    /// English recognizer as good as heard nothing, as it does with Chinese.
+    /// Both transcripts for the model, which puts them together. Nil when the English recognizer as good as
+    /// heard nothing, as it does with Chinese.
     public func both(_ heard: String) -> String? {
         guard score >= 0.1, !text.isEmpty, key(text) != key(heard) else { return nil }
         func sure(_ n: Float) -> String { "\(Int((n * 100).rounded()))%" }
-        return "同一句话的两种识别结果\n中文识别（把握 \(sure(chinese))）：\(heard)\n英文识别（把握 \(sure(score))）：\(text)"
+        return "中文识别（把握 \(sure(chinese))）：\(heard)\n英文识别（把握 \(sure(score))）：\(text)"
     }
 
     private static let leads = Words.politeness.filter { $0.allSatisfy(\.isASCII) }.sorted { $0.count > $1.count }

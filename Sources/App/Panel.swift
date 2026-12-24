@@ -15,7 +15,7 @@ struct Control: View {
                         .foregroundStyle(.white).frame(width: 34, height: 34)
                         .background(s.listening ? Color.red : .gray, in: Circle())
                         .background { Circle().fill(Color.red.opacity(0.35)).scaleEffect(1 + s.level * 0.55) }
-                }.buttonStyle(.plain).accessibilityLabel(s.listening ? "停止听" : "开始听")
+                }.buttonStyle(.plain).disabled(s.downloading).opacity(s.downloading ? 0.4 : 1).accessibilityLabel(s.listening ? "停止听" : "开始听")
                 bounded(s.inputLine, height: 78, weight: .medium)
             }
             .cardSurface()
@@ -33,7 +33,7 @@ struct Control: View {
         }
         .frame(width: Self.width).fixedSize(horizontal: false, vertical: true)
         .contextMenu {
-            Button(s.listening ? "暂停监听" : "开始监听", action: s.toggle)
+            Button(s.listening ? "暂停监听" : "开始监听", action: s.toggle).disabled(s.downloading)
             if s.flow.needsConfirmation { Button("确定") { s.flow.confirm() } }
             if s.flow.phase != .idle { Button("停止当前任务", action: s.stopTask) }
             Button("退出 SugarDive") { NSApp.terminate(nil) }

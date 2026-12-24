@@ -63,3 +63,30 @@ import Testing
     #expect(English("No", score: 0.02, chinese: 0.95).both("能听到吗") == nil)
     #expect(English("open Safari", score: 0.9, chinese: 0.8).both("open safari") == nil)
 }
+@MainActor private final class Joiner: Mind {
+    var asked = [String]()
+    func look(_ s: Scene) {}
+    func think(_ s: Scene, _ words: String) async throws -> String { "none" }
+    func join(_ both: String, names: [String]) async throws -> String {
+        asked.append(both)
+        return "点分享"
+    }
+}
+@MainActor @Test func bothBecomeOneSentence() async {
+    let desk = FakeDesk(world())
+    let flow = Flow(desk), mind = Joiner()
+    flow.mind = mind
+    var shown = [String]()
+    flow.transcribed = { shown.append($0) }
+    flow.warm()
+    for _ in 0..<5 { await Task.yield() }
+    flow.hearing(["点一下那个谢尔"])
+    flow.hearingEnglish(English("then need a share", score: 0.4, chinese: 0.6))
+    flow.finish()
+    for _ in 0..<60 { await Task.yield() }
+    await flow.job?.value
+    #expect(mind.asked.count == 1)
+    // What was heard is shown until the sentence is there.
+    #expect(shown == ["点一下那个谢尔", "点分享"])
+    #expect(desk.done == ["press 8"])
+}
