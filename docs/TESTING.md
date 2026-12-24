@@ -40,14 +40,15 @@ MacBook Air M2, 8 GB, 2026-12-24.
 | Test | Result |
 |---|---|
 | Logic | 137 of 137 |
-| Speech, 30 recorded sentences | 29, whole sentence 0.09 s after the pause |
+| Speech, 30 recorded sentences | 29, whole sentence 0.1 s after the pause |
 | First step, 72 requests from real use | 55, median 0.43 s |
-| First step, the 66 in this repository | 53, median 0.39 s |
+| First step, the 74 in this repository | 58, median 0.39 s |
+| Lab, 21 steps on a real window | 21, 0.25 s from the words to the action |
 | Whole requests, the same 72 | 49: 37 of 48 with one step, 3 of 11 with several, 9 of 13 that should do nothing |
 
 The first-step numbers are the model alone. In the app, rules answer plain commands before it and put some of its slips right after it.
 
-From the version of 2026-12-23, not repeated in full since: 70 of 81 steps in real apps. Test window 21 of 21, calculator and switching apps 9 of 9, writing 11 of 11, browser 9 of 9, op.gg 6 of 6, folders 4 of 7, settings 4 of 6, Bilibili 6 of 12.
+From the version of 2026-12-23, not repeated in full since: 70 of 81 steps in real apps, Lab included. Calculator and switching apps 9 of 9, writing 11 of 11, browser 9 of 9, op.gg 6 of 6, folders 4 of 7, settings 4 of 6, Bilibili 6 of 12.
 
 ## What went wrong, and what it taught
 
