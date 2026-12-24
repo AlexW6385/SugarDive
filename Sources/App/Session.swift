@@ -36,10 +36,20 @@ import SwiftUI
         else { value = "" }
         if speechStatus != value { speechStatus = value }
     }
+    /// The bar below the line about the download. Nil at all other times.
+    var download: Double? {
+        guard case .downloading(let line, let part) = engine.state, detail == line else { return nil }
+        return part
+    }
     var detail: String {
         if listening && !speechStatus.isEmpty && !flow.needsConfirmation &&
             (flow.phase == .idle || mic.recognizing || engine.state == .loading && flow.phase == .planning) {
             return speechStatus
+        }
+        if flow.phase == .idle, flow.message.isEmpty || !listening {
+            if case .downloading(let line, _) = engine.state { return line }
+            if case .failed(let why) = engine.state, !Engine.installed { return why }
+            if flow.message.isEmpty, !AXIsProcessTrusted() { return "点麦克风开始。第一次要允许「辅助功能」" }
         }
         if flow.phase == .planning {
             return flow.message.hasPrefix("第") && flow.message.contains("步 · ") ? flow.message : flow.activity + "…"

@@ -7,3 +7,4 @@ Runs/
 *.gguf
 *.safetensors
 .env
+*.zip

@@ -13,15 +13,14 @@ It works best for short, clear steps in the front window. Complex web pages, lon
 
 ## Install
 
-You need a Mac with Apple silicon, macOS 14 or later, about 6 GB of free space, and Apple's command line tools (`xcode-select --install`), because the app is built from source.
+You need a Mac with Apple silicon, macOS 14 or later and about 4 GB of free space.
 
-```bash
-git clone https://github.com/AlexW6385/SugarDive.git
-cd SugarDive
-Scripts/setup
-```
+1. Download **[SugarDive.zip](https://github.com/AlexW6385/SugarDive/releases/latest/download/SugarDive.zip)**, open it and move SugarDive to Applications.
+2. Open it. The app is not notarized by Apple, so macOS stops it the first time: go to System Settings › Privacy & Security, scroll down and choose **Open Anyway**.
+3. It downloads its model once (2.6 GB) and shows the progress. If you quit in between, it goes on from there.
+4. Click the microphone and allow Accessibility, Microphone and Speech Recognition. Input Monitoring (stops when you take over the mouse) and Screen Recording (reads text that has no label) are optional.
 
-This downloads the model (2.7 GB), builds the app and opens it. Then allow what macOS asks for: Accessibility, Microphone and Speech Recognition. Input Monitoring (stops when you take over the mouse) and Screen Recording (reads text that has no label) are optional.
+To build it yourself, install Apple's command line tools (`xcode-select --install`), clone this repository and run `Scripts/setup`.
 
 ## Use
 
@@ -57,15 +56,14 @@ Audio, screen content and transcripts stay on the Mac. Password fields are not r
 
 ### 安装
 
-需要 Apple 芯片、macOS 14 以上、约 6 GB 空间，以及苹果的命令行工具（`xcode-select --install`），因为要从源码编译。
+需要 Apple 芯片、macOS 14 以上、约 4 GB 空闲空间。
 
-```bash
-git clone https://github.com/AlexW6385/SugarDive.git
-cd SugarDive
-Scripts/setup
-```
+1. 下载 **[SugarDive.zip](https://github.com/AlexW6385/SugarDive/releases/latest/download/SugarDive.zip)**，解压后把 SugarDive 拖进「应用程序」。
+2. 打开它。应用没有做苹果公证，第一次会被系统拦下：到「系统设置 › 隐私与安全性」，往下滚动，点**仍要打开**。
+3. 它会自动下载一次模型（2.6 GB）并显示进度，中途退出下次会接着下。
+4. 点麦克风，按提示允许辅助功能、麦克风和语音识别。输入监控（你动鼠标时自动停下）和屏幕录制（识别没有名字的文字）可选。
 
-它会下载模型（2.7 GB）、编译并打开应用。然后按提示允许辅助功能、麦克风和语音识别。输入监控（你动鼠标时自动停下）和屏幕录制（识别没有名字的文字）可选。
+想自己编译：装好苹果命令行工具（`xcode-select --install`），下载仓库后运行 `Scripts/setup`。
 
 点卡片上的麦克风就可以说话。叫不出名字的按钮，说「显示编号」再报数字。删除、发送、付款会等你说「确定」。完整说明见[使用说明](docs/USAGE.md)。
 

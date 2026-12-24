@@ -21,8 +21,11 @@ struct Control: View {
             .cardSurface()
 
             if !s.detail.isEmpty {
-                bounded(s.detail, height: 165)
-                    .id(s.detail)
+                VStack(alignment: .leading, spacing: 6) {
+                    bounded(s.detail, height: 165)
+                    if let part = s.download { ProgressView(value: part).allowsHitTesting(false) }
+                }
+                    .id(s.download == nil ? s.detail : "download")
                     .cardSurface {
                         if s.flow.phase != .idle { s.stopTask() }
                     }

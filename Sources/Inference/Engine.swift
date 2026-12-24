@@ -2,19 +2,24 @@ import Core
 import Foundation
 
 /// The language model, as a server of its own on this Mac. It only listens on the loopback address, needs a key
-/// that changes with every start, and never goes online.
+/// that changes with every start. Only the download of the model goes online.
 @MainActor public final class Engine: Mind {
     public enum State: Equatable, Sendable {
         case missing, off, loading, ready
         case failed(String)
+        /// What is going on, and how much is done, from 0 to 1.
+        case downloading(String, Double?)
     }
     public private(set) var state = State.off { didSet { if state != oldValue { changed() } } }
     public var changed: () -> Void = {}
     /// For finding problems: how long an answer took and what it was.
     public var note: (String) -> Void = { _ in }
     /// Where Scripts/model puts the server and the weights.
-    nonisolated public static let folder = FileManager.default.urls(
-        for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("SugarDive/model")
+    nonisolated public static let folder =
+        // Another place for trying out the download: -modelFolder /path
+        UserDefaults.standard.string(forKey: "modelFolder").map { URL(fileURLWithPath: $0) }
+        ?? FileManager.default.urls(
+            for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("SugarDive/model")
     private let port = Int.random(in: 20_000...60_000), key = UUID().uuidString
     private var process: Process?, leash: Pipe?, starting: Task<Void, Error>?
     private var reading: (scene: Scene, task: Task<Void, Never>)?, used = 0.0,
@@ -51,11 +56,38 @@ import Foundation
 
     // MARK: Starting and stopping
 
+    private var installing = false, wanted = false
+    /// Downloads what is missing. Plain commands work in the meantime.
+    public func install() {
+        guard !Engine.installed, !installing else { return }
+        installing = true
+        state = .downloading("正在准备下载模型…", nil)
+        Task {
+            do {
+                try await Installer.run(into: Engine.folder) { line, part in
+                    Task { @MainActor in if self.installing { self.state = .downloading(line, part) } }
+                }
+                installing = false
+                note("model installed")
+                state = .off
+                if wanted { start() }
+            } catch {
+                installing = false
+                note("download failed: \(error)")
+                if case Installer.Trouble.space = error {
+                    state = .failed("空间不够，模型需要约 4 GB 空闲空间")
+                } else {
+                    state = .failed("模型没有下载完，点麦克风继续下载")
+                }
+            }
+        }
+    }
     /// Loads the weights, which takes a few seconds. Called when somebody starts to listen.
     public func start() {
         guard starting == nil else { return }
         guard Engine.installed else {
-            state = .missing
+            wanted = true
+            install()
             return
         }
         state = .loading

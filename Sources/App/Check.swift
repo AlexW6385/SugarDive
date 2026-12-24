@@ -31,6 +31,7 @@ import Speech
             _ = CGRequestListenEventAccess()
             _ = CGRequestScreenCaptureAccess()
             status()
+        case "--first-start" where arguments.count >= 2: ok = await firstStart(arguments[1], s)
         case "--test" where arguments.count >= 3:
             ok = await Trial(s, aloud: arguments[2] == "aloud", player: arguments.dropFirst(3).first ?? "")
                 .run(arguments[1])
@@ -42,6 +43,40 @@ import Speech
         await s.hands.desktop.release()
         s.engine.stop()
         exit(ok ? 0 : 1)
+    }
+    /// Downloads the model as a new Mac would, into the folder of -modelFolder, and keeps pictures of the card.
+    private static func firstStart(_ folder: String, _ s: Session) async -> Bool {
+        guard let panel = NSApp.windows.first(where: { $0 is Panel }), let view = panel.contentView else {
+            return false
+        }
+        panel.orderFrontRegardless()
+        var last = "", count = 0
+        func picture(_ name: String) {
+            guard let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+            view.cacheDisplay(in: view.bounds, to: image)
+            try? image.representation(using: .png, properties: [:])?.write(
+                to: URL(fileURLWithPath: folder).appendingPathComponent("card-\(name).png"))
+        }
+        await pause(0.5)
+        s.engine.install()
+        let start = now()
+        while !Engine.installed, now() - start < 1800 {
+            await pause(0.5)
+            let line = "\(s.detail) bar \(s.download.map { String(format: "%.3f", $0) } ?? "none")"
+            guard line != last else { continue }
+            last = line
+            print(line)
+            count += 1
+            if count <= 8 { picture("\(count)") }
+            if case .failed = s.engine.state { return false }
+        }
+        await pause(1)
+        print("after: 「\(s.detail)」 \(s.engine.state)")
+        picture("done")
+        s.engine.start()
+        for _ in 0..<300 where s.engine.state != .ready { await pause(0.1) }
+        print("model \(s.engine.state)")
+        return s.engine.state == .ready
     }
     static func pause(_ seconds: Double) async {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))

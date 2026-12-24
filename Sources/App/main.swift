@@ -44,6 +44,7 @@ final class Host: NSHostingView<Control> {
             Task { await Check.run(arguments, session) }
         } else {
             panel.orderFrontRegardless()
+            session.engine.install()
         }
         if let app = NSWorkspace.shared.frontmostApplication { session.arrived(app) }
         Task { await session.hands.prepare() }
