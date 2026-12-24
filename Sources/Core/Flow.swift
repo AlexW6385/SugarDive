@@ -226,7 +226,7 @@ extension Desk { public var report: String { get async { "" } } }
             let typing = !Reader.typing(heard).isEmpty || !Reader.search(heard).isEmpty
             // An ASR segment or a successful prediction is not an end-of-turn signal.
             // Before the pause its last words are still missing.
-            if settled, !typing, !complete, !Reader.question(heard) { think(ahead: heard) }
+            if settled, !complete, !Reader.question(heard) { think(ahead: heard) }
             let wait = Reader.searchPrefix(heard) ? 2.0 : typing || Reader.bare(heard) ? 1.35 : complete ? 0.85 : 1.1
             if quiet >= wait, steady >= 0.25 {
                 if recognizing() {
@@ -304,8 +304,16 @@ extension Desk { public var report: String { get async { "" } } }
         } else {
             answer = try await mind.think(scene, whole)
         }
-        let step = try Step(answer)
-        let line = answer.split(separator: "\n").first.map(String.init) ?? answer
+        var step = try Step(answer)
+        // The model confuses these two more than any others, and the words tell them apart.
+        if step.action == "type", !Reader.search(text).isEmpty || ["搜索", "搜一", "搜搜", "search for "].contains(where: spoken.contains),
+            Reader.typing(text).isEmpty
+        {
+            step.action = "search"
+            // Typing needed a return after it, searching does not.
+            if Reply.steps(text).1 == nil { step.more = false }
+        }
+        let line = step.action + (answer.split(separator: "\n").first?.drop { $0 != " " } ?? "")
         func judged(_ outcome: Outcome?, more: Bool = false) -> Judged { Judged(outcome: outcome, step: line, more: more) }
         if step.action == "search", Reader.search(text).isEmpty, Reader.siteSearch(text) == nil,
            !["搜", "查", "找", "search", "look up", "find"].contains(where: spoken.contains) {
@@ -645,6 +653,21 @@ extension Desk { public var report: String { get async { "" } } }
                         trace("ROUTE rules: sums on a calculator")
                         present(result, w)
                         return
+                    }
+                    // 帮我搜搜好吃的火锅 is not about 搜好吃的火锅, and 打字说好的 not about 说好的. Only the model can tell
+                    // where the text begins. What the rules make of it stays the way out.
+                    if spoken, mind != nil, Reader.freeText(text) {
+                        progressing("正在思考下一步")
+                        if let found = try await understood(text, w, epoch), case .act(let p) = found,
+                            [.type, .web, .press, .focus].contains(p.action.op)
+                        {
+                            trace("ROUTE the model: it knows best what to write")
+                            proposedByModel = true
+                            present(found, world ?? w)
+                            return
+                        }
+                        try check(epoch)
+                        (more, chosen) = (false, nil)
                     }
                     if case .search(let query, let field)? = explicitSearch, finder.onPage,
                        ["","网页","页面","这里","搜索框","搜索栏"].contains(field), !Reply.negated(text) {

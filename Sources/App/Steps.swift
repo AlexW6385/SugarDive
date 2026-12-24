@@ -14,6 +14,8 @@ import Inference
         guard let data = FileManager.default.contents(atPath: file),
             let list = try? JSONDecoder().decode([Case].self, from: data)
         else { print("cannot read \(file)"); return false }
+        // Otherwise the app reads the real screen as soon as the model is there.
+        engine.changed = {}
         engine.start()
         for _ in 0..<600 where engine.state != .ready { await Check.pause(0.1) }
         var right = 0, all = 0, times = [Double]()

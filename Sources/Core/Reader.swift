@@ -295,6 +295,17 @@ public enum Reader {
         return (field, query)
     }
 
+    /// Something to write or to look up, without a word about where.
+    static func freeText(_ text: String) -> Bool {
+        guard !Reply.negated(text) else { return false }
+        return (typing(text) + search(text)).contains {
+            switch $0 {
+            case .type(_, let field, _), .search(_, let field): return field.isEmpty
+            default: return false
+            }
+        }
+    }
+
     static func stopTask(_ text: String) -> Bool {
         key(text).range(of: #"^(你|请|先|把|帮我|给我|现在|当前|之前|刚才|所有|全部|正在进行|的|这些|这个|任务|操作|都)*(停掉|停下来|停止|取消|中止)(所有|全部|当前|的|任务|操作|吧|一下|了)*$"#,
             options: .regularExpression) != nil && ["任务","操作"].contains(where: text.contains)

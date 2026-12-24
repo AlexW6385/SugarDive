@@ -536,3 +536,15 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     for _ in 0..<4 { await f.job?.value }
     #expect(d.done == ["press 8"], "\(m.asked)")
 }
+@MainActor @Test func theModelCutsOutWhatIsWritten() async {
+    let (f, d, _) = make(["帮我搜搜多伦多好吃的火锅": "type 多伦多好吃的火锅\nmore", "打字说好的收到": "type 好的收到"], page.filter { $0.id != 4 } + [
+        Element(4, "AXTextField", ["搜索"], box(200, 10, 400), parent: 90), Element(90, "AXWebArea", [], box(0, 0, 1200, 800), active: false),
+    ])
+    await f.tell("帮我搜搜多伦多好吃的火锅")
+    #expect(d.done == ["type 4 多伦多好吃的火锅 ↩"], "\(f.message)")
+    await f.tell("打字说好的收到")
+    #expect(d.done.last?.contains(" 好的收到") == true, "\(d.done) \(f.message)")
+    // Without an answer the rules still do it.
+    await f.tell("输入你好")
+    #expect(d.done.last?.contains(" 你好") == true, "\(d.done) \(f.message)")
+}
