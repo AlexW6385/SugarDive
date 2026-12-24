@@ -96,6 +96,8 @@ public enum Echo: Equatable, Sendable {
         if settled { tick(t) }
     }
     /// The last steps, for the model: the words, what was done, and where that led.
+    private var context = TurnContext()
+    public var diagnostic: (String) -> Void = { _ in }
     private var proposedByModel = false
     private var goal: Goal?
     private var paused: Goal?
@@ -109,7 +111,7 @@ public enum Echo: Equatable, Sendable {
             past: past.map { p in
                 "「\(p.words.prefix(60))」 → \(p.done.prefix(65))"
                     + (p.title.map { " → 到了「\($0.prefix(24))」" } ?? "")
-            }, query: w.snapshot.elements.count > 70 ? query : nil)
+            } + context.dialogue, query: query.flatMap { TurnContext.contextual($0) || w.snapshot.elements.count > 70 ? $0 : nil })
     }
     /// What is on screen, for the speech recognizer. Knowing the names makes them much easier to hear.
     public private(set) var labels = [String](), apps = [String]()
@@ -229,6 +231,13 @@ public enum Echo: Equatable, Sendable {
             answer = try await mind.think(scene, text)
         }
         let step = try Step(answer)
+        if step.action == "type", Reader.typing(text).isEmpty,
+           !["输入","填入","打字","写入","键入","type ","enter "].contains(where: text.lowercased().contains) {
+            return (.blocked("没有明确要求输入文字，已停下"), nil)
+        }
+        if step.action == "quit", !["退出","关闭应用","关掉应用","quit"].contains(where: text.lowercased().contains) {
+            return (.blocked("未指定要退出的应用"), nil)
+        }
         if step.action == "slide", let spot = step.to, !step.unnamed.isEmpty,
             let slider = Finder(w).progressSlider {
             return (.act(Plan(Action(.slide, text: spot), slider)), nil)
@@ -315,9 +324,23 @@ public enum Echo: Equatable, Sendable {
     public func submit(_ text: String, spoken: Bool = false, versions: [String] = []) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if ["退出","退出去","退出一下","关掉这个","退出这个"].contains(key(text)),
+           gate.phase != .idle || paused != nil {
+            cancel("已退出当前任务")
+            return
+        }
+        if ["点错了","还是点错了","操作错了","弄错了","你点错了","搞错了"].contains(key(text)) {
+            lastPhrase = ""
+            cancel("已停下，请说明正确目标")
+            return
+        }
         if Reader.question(text) {
             cancel("")
             start(text)
+            return
+        }
+        if key(text).hasPrefix("不是输入") || key(text).hasPrefix("不是让你输入") {
+            cancel("已停止输入，请说明要做的操作")
             return
         }
         if Reader.searchPrefix(text) {
@@ -459,18 +482,48 @@ public enum Echo: Equatable, Sendable {
                 let wide = Reader.read(text).contains {
                     if case .drag = $0 { return true } else { return false }
                 }
-                var w = try await desk.look(fresh: !first, wide: wide)
+                let explicitSearch = Reader.search(text).first
+                let review = TurnContext.contextual(text) || Reader.question(text) || explicitSearch != nil
+                var w = try await desk.look(fresh: !first || review, wide: wide)
                 try check(epoch)
+                let screen = w.snapshot
+                context.observe(screen)
+                if !screen.secret, goal == nil {
+                    let finder = Finder(w)
+                    let k = key(text)
+                    if ["退出","退出去","退出一下","关掉这个","退出这个"].contains(k) {
+                        if screen.elements.contains(where: { !$0.hidden && ["AXSheet","AXDialog","AXPopover"].contains($0.role) }) {
+                            run(Plan(Action(.key, chord: Chord("escape"))), w)
+                        } else if screen.full { present(finder.resolve("退出全屏"), w) }
+                        else { cancel("要退出哪个界面？退出应用请说应用名") }
+                        return
+                    }
+                    if let result = context.related(text, screen, question: Reader.question(text), trace: diagnostic) {
+                        present(result, w)
+                        return
+                    }
+                    if let result = context.arithmetic(text, screen) {
+                        present(result, w)
+                        return
+                    }
+                    if case .search(let query, let field)? = explicitSearch, finder.onPage,
+                       ["","网页","页面","这里","搜索框","搜索栏"].contains(field), !Reply.negated(text) {
+                        if let plan = finder.siteSearch(query) { run(plan,w) }
+                        else { cancel("当前网页没有明确的站内搜索框，未向外搜索") }
+                        return
+                    }
+                }
                 if Reader.question(text) {
                     guard !w.snapshot.secret else { cancel("当前有密码框，已暂停读屏"); return }
                     guard let mind else { cancel("本地问答模型不可用"); return }
                     say("正在回答…")
                     do {
-                        let scene = Scene(w, query: text, question: true)
+                        let scene = Scene(w, past: past.suffix(3).map { $0.words + " → " + $0.done } + context.dialogue, query: text, question: true)
                         let reply = try await mind.think(scene, text)
                         try check(epoch)
                         let step = try Step(reply)
                         guard step.action == "say", step.rest == nil else { throw Problem.invalid }
+                        context.remember(text, step.text)
                         cancel(step.text)
                     } catch {
                         if epoch == gate.epoch { cancel("这次没能回答，请换个说法再问") }
@@ -800,6 +853,10 @@ public enum Echo: Equatable, Sendable {
             let focused = s.get(s.focus)
             let searchReturn = p.action.chord?.key == "return" && p.action.chord?.mods.isEmpty == true
                 && (focused?.role == "AXSearchField" || focused?.names.contains { ["搜索", "search"].contains(key($0)) } == true)
+            if p.action.op == .web, Finder(w).onPage, Plan.address(p.action.text ?? "") == nil,
+               !["全网","上网","浏览器","网页搜索","网上搜"].contains(where: said.contains) {
+                return cancel("未找到明确的站内搜索目标，未向外搜索")
+            }
             if (p.grave && !searchReturn) || (generated && deletion) {
                 ask(p)
             } else if generated && ungrounded(p) {
@@ -917,6 +974,7 @@ public enum Echo: Equatable, Sendable {
                     return
                 }
                 if echo != .silent {
+                    context.performed(plan, on: t.snapshot)
                     past = past.suffix(4) + [(said, plan.words, nil)]
                 }
                 if rest == nil { warm() }
@@ -1018,6 +1076,7 @@ public enum Echo: Equatable, Sendable {
         }
     }
     public func frontChanged() {
+        context = TurnContext()
         world = nil
         if gate.phase == .preview || gate.phase == .asking { cancel("窗口换了，请再说一次") }
     }

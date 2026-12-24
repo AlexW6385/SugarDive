@@ -378,7 +378,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     let finder = Finder(world([bar, own]))
     #expect(short(finder.resolve("搜一下周杰伦")) == "type 2 周杰伦 ↩")
     #expect(short(finder.resolve("输入周杰伦")) == "type 2 周杰伦")
-    #expect(short(Finder(world([bar])).resolve("搜一下周杰伦")) == "type 1 周杰伦 ↩")
+    #expect(short(Finder(world([bar])).resolve("搜一下周杰伦")) == "blocked 未找到站内搜索框，未向外搜索")
     // The only field of a page is the one to search in, even without a name.
     let plain = Element(3, "AXTextField", [], box(100, 80, 400))
     #expect(short(Finder(world([bar, plain])).resolve("搜一下周杰伦")) == "type 3 周杰伦 ↩")

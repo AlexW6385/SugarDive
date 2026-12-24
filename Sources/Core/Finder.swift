@@ -884,6 +884,10 @@ public struct Finder: Sendable {
             ["address", "地址", "网址"].contains(where: n.contains)
         }
     }
+    var onPage: Bool {
+        world.snapshot.elements.contains { $0.role == "AXWebArea" } || fields.contains(where: addressed)
+    }
+
     func matchesSite(_ scope: String) -> Bool {
         let names = [world.snapshot.title] + (world.front?.names ?? [])
         let wanted = Sound.of(scope).joined()
@@ -907,6 +911,16 @@ public struct Finder: Sendable {
         let candidates = fields.filter { f in
             guard f.enabled, !f.secure, !f.hidden, !addressed(f), !up(f, "AXToolbar") else { return false }
             return f.role == "AXSearchField" || f.names.map(key).contains { $0.contains("搜索") || $0.contains("search") }
+        }
+        if candidates.isEmpty {
+            let focused = fields.filter { f in
+                f.id == world.snapshot.focus && f.enabled && !f.hidden && !addressed(f)
+                    && up(f,"AXWebArea") && !up(f,"AXToolbar") && f.role == "AXTextField"
+                    && f.center.y < world.snapshot.bounds.minY + world.snapshot.bounds.height * 0.3
+            }
+            if let field = focused.first, field.names.isEmpty {
+                return Plan(Action(.type, text: query, submit: true), field)
+            }
         }
         let focused = candidates.first { $0.id == world.snapshot.focus }
         guard let field = focused ?? (candidates.count == 1 ? candidates.first : nil) else { return nil }
@@ -937,8 +951,9 @@ public struct Finder: Sendable {
                 own = all
             }
         }
-        let best =
-            list.filter { $0.id == world.snapshot.focus }.first.map { [$0] } ?? (own.isEmpty ? list : own)
+        if onPage && own.isEmpty { return [(3, .blocked("未找到站内搜索框，未向外搜索"))] }
+        let pool = own.isEmpty ? list : Array(own)
+        let best = pool.first { $0.id == world.snapshot.focus }.map { [$0] } ?? pool
         return [(3, .plans(best.isEmpty ? [Plan(Action(.web, text: text))] : best.map { Plan(action, $0) }))]
     }
     private func scroll(_ s: Scroll, _ sides: [Side], _ times: Int) -> [Found] {
@@ -1040,6 +1055,17 @@ public struct Finder: Sendable {
     /// Accept a position only in a media context, with no second drag endpoint.
     func positionRequest(_ words: String) -> Outcome? {
         let t = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.count < 48, playing != nil || progressSlider != nil,
+           ["播放","跳到","拖到","调到","视频","我说","快进到","退到","从"].contains(where: t.contains),
+           let r = t.range(of: #"[0-9]{1,3}分钟(?:[0-9]{1,2}秒)?|[0-9]{1,4}秒"#, options: .regularExpression) {
+            let units = String(t[r])
+            let numbers = units.split { !$0.isNumber }.compactMap { Int($0) }
+            guard let first = numbers.first else { return nil }
+            let seconds = units.contains("分钟") ? first * 60 + (numbers.dropFirst().first ?? 0) : first
+            let spot = String(format: "%d:%02d", seconds / 60, seconds % 60)
+            if let bar = progressSlider { return .act(Plan(Action(.slide, text: spot), bar)) }
+            return seek(spot) ?? .blocked("当前播放时间或时长不明确，未跳转")
+        }
         guard t.count < 48, let range = t.range(
             of: #"^(把)?(视频|播放|影片|音频|进度条|进度|播放进度)?(拖|跳|拉|调|移动|快进)到\s*"#,
             options: .regularExpression) else { return nil }

@@ -140,8 +140,15 @@ public struct Scene: Equatable, Sendable {
             let state = e.kind == .toggle ? e.state.isEmpty ? "" : on ? "（开着）" : "（关着）" : on ? "（选中）" : ""
             let i = groups.firstIndex { $0.kind == kind } ?? groups.count
             if i == groups.count { groups.append((kind, [])) }
-            let place = goal == nil ? "" : e.hidden ? " [屏外]" : " [\(Scene.place(e, s.bounds))]"
-            groups[i].names.append(name + state + place)
+            let place = goal == nil && query == nil ? "" : e.hidden ? " [屏外]" : " [\(Scene.place(e, s.bounds))]"
+            var owner = ""
+            if query != nil, e.parent > 0, e.active, let container = s.get(e.parent),
+               container.rect.height < s.bounds.height / 2 {
+                let siblings = s.elements.filter { $0.parent == e.parent && $0.id != e.id &&
+                    !$0.secure && !$0.hidden && $0.kind == .text && !$0.label.isEmpty }
+                if siblings.count == 1 { owner = " [同组：\(clean(siblings[0].label).prefix(28))]" }
+            }
+            groups[i].names.append(name + state + place + owner)
         }
         var lines = groups.flatMap { ["# \($0.kind)"] + $0.names }
         lines.append("# 光标\n" + (zip(names, items).first { $0.1.id == s.focus }?.0 ?? "无"))
@@ -269,6 +276,7 @@ public enum Prompt {
         none 用户不是在对你说话
         名字照屏幕上的写。要点的东西没列出来，就写 ? 加它的样子
         「刚才」下面是已经做过的事，旧的在前。用户说刚才、那个、不是的时候要看它
+        指代必须结合刚才的记录和当前控件。不要用全局按钮代替行内按钮。找不到对应关系时用 say 说明。没有明确输入指令禁止 type。
         只写一行。用户一口气说了几件事时，才加第二行 then，写还没做的事。
         """
     /// A made-up shop, so that the form of an answer is clear.

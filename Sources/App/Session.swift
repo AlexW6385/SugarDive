@@ -41,6 +41,7 @@ import SwiftUI
         flow = Flow(hands)
         flow.mind = engine
         flow.changed = { [weak self] in self?.refresh() }
+        flow.diagnostic = { [weak self] in self?.write($0) }
         flow.transcribed = { [weak self] text in self?.write("user " + text) }
         flow.recognizing = { [weak self] in self?.mic.recognizing == true }
         flow.phraseEnded = { [weak self] in self?.mic.next() }
@@ -72,10 +73,6 @@ import SwiftUI
         mic.hint = { [weak self] text in
             guard let flow = self?.flow, flow.heard.isEmpty, flow.phase == .idle else { return }
             flow.say(text)
-        }
-        mic.vocabulary = { [weak self] in
-            guard let flow = self?.flow else { return [] }
-            return Transcript.expected(flow.labels, apps: flow.apps, after: flow.heard)
         }
         engine.note = { [weak self] in self?.write($0) }
         engine.changed = { [weak self] in

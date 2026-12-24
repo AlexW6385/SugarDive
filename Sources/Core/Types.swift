@@ -236,6 +236,7 @@ public struct Action: Equatable, Sendable {
 public struct Plan: Equatable, Sendable {
     public var action: Action, target: Element?, to: Element?
     /// Every word was understood and the name matched exactly. Anything else is a guess.
+    public var resetNumber = false
     public var seekSeconds: Double?
     public var sure: Bool
     public init(_ action: Action, _ target: Element? = nil, to: Element? = nil, sure: Bool = true) {

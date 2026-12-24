@@ -1,5 +1,5 @@
 #!/bin/bash
-# Replay labeled files through local Apple Speech. No microphone, playback, or desktop actions.
+# Replay labeled files through local SenseVoice. No microphone, playback, or desktop actions.
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p Runs

@@ -298,6 +298,7 @@ public enum Reader {
     static func question(_ text: String) -> Bool {
         let k = key(text)
         if Sum.said(text) != nil { return false }
+        if ["看不见吗","看得到吗","看到了吗","能看到吗","在哪儿","你看得到","你能看见"].contains(where: k.contains) { return true }
         if ["请问", "我想问", "回答我", "告诉我", "为什么", "怎么", "如何", "什么是", "你能看到",
             "你知道", "你会什么", "你能做什么", "你是谁", "现在几点", "what ", "why ", "how ", "where ", "who "].contains(where: k.hasPrefix) { return true }
         guard typing(text).isEmpty, search(text).isEmpty,

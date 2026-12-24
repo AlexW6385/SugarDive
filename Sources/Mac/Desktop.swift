@@ -200,7 +200,7 @@ public actor Desktop {
     /// Unnamed ones that still matter, as places to scroll or as a hint where something is.
     private static let places: Set<String> = [
         "AXScrollArea", "AXWebArea", "AXToolbar", "AXRow", "AXCell", "AXSheet", "AXTable", "AXOutline",
-        "AXList",
+        "AXList", "AXGroup", "AXDialog", "AXPopover",
     ]
     private func read(
         _ app: AXUIElement, _ w: AXUIElement, _ pid: pid_t, _ bounds: CGRect, _ note: AXUIElement? = nil
@@ -767,6 +767,12 @@ public actor Desktop {
             if a.submit, let ref, (value(ref, "AXValue") as? String)?.isEmpty == false {
                 try strike(Chord("a", .command))
                 usleep(40_000)
+            }
+            if t.plan.resetNumber {
+                guard e == nil, a.text?.allSatisfy({ $0.isNumber || $0 == "." }) == true else { throw Problem.denied }
+                try strike(Chord("escape"))
+                usleep(50_000)
+                try editing()
             }
             try type(a.text!, editing, alone: e == nil)
             if a.submit {
