@@ -236,6 +236,7 @@ public struct Action: Equatable, Sendable {
 public struct Plan: Equatable, Sendable {
     public var action: Action, target: Element?, to: Element?
     /// Every word was understood and the name matched exactly. Anything else is a guess.
+    public var seekSeconds: Double?
     public var sure: Bool
     public init(_ action: Action, _ target: Element? = nil, to: Element? = nil, sure: Bool = true) {
         self.action = action
@@ -263,6 +264,11 @@ public struct Plan: Equatable, Sendable {
             (1...60).contains(action.times)
         else { throw Problem.invalid }
         if let text = action.text {
+            if action.op == .web || action.submit {
+                let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if value.range(of: "^[a-zA-Z][a-zA-Z0-9+.\\-]*:", options: .regularExpression) != nil,
+                    Plan.address(value) == nil { throw Problem.denied }
+            }
             guard !text.isEmpty, text.utf16.count <= 1000,
                 text.rangeOfCharacter(from: .controlCharacters) == nil
             else { throw Problem.invalid }

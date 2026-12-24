@@ -7,5 +7,5 @@ if [[ -z ${BUILD_ROOT:-} ]]; then Scripts/swift build -j 2 -c release --target I
 b="$root/.build/release"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-Scripts/swiftc -parse-as-library -O -I "$b/Modules" Scripts/Replay.swift "$b"/{Inference,Core}.build/*.swift.o -o "$tmp/replay"
+Scripts/swiftc -target arm64-apple-macosx14.0 -sdk "$(xcrun --show-sdk-path)" -parse-as-library -O -I "$b/Modules" Scripts/Replay.swift "$b"/{Inference,Core}.build/*.swift.o -o "$tmp/replay"
 "$tmp/replay" Tests/transfer.json --test "$@"

@@ -24,6 +24,7 @@ import Speech
         var ok = true
         switch arguments[0] {
         case "--permissions": status()
+        case "--editor": ok = await editor(s)
         case "--asr" where arguments.count == 2: ok = await SpeechBenchmark.run(arguments[1])
         case "--request":
             _ = await Microphone.request()
@@ -43,6 +44,34 @@ import Speech
         s.engine.stop()
         exit(ok ? 0 : 1)
     }
+    /// Test the actual card. Mouse and keyboard events are sent only to our own window.
+    private static func editor(_ session: Session) async -> Bool {
+        guard let panel = NSApp.windows.compactMap({ $0 as? Panel }).first else { return false }
+        panel.orderFrontRegardless()
+        await pause(0.4)
+        let point = NSPoint(x: panel.frame.width - 20, y: panel.frame.height / 2)
+        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                timestamp: now(), windowNumber: panel.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: 1) else { return false }
+            NSApp.postEvent(event, atStart: false)
+        }
+        await pause(0.4)
+        guard panel.editing, let field = panel.firstResponder as? NSTextView else {
+            print("editor focus failed editing=\(panel.editing) key=\(panel.isKeyWindow)")
+            return false
+        }
+        field.insertText("取消", replacementRange: NSRange(location: 0, length: 0))
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: now(), windowNumber: panel.windowNumber, context: nil,
+            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
+        else { return false }
+        panel.sendEvent(event)
+        await pause(0.3)
+        print("editor submitted=\(session.flow.message) editing=\(panel.editing) key=\(panel.isKeyWindow)")
+        return !panel.editing && !panel.isKeyWindow && session.flow.message == "已取消"
+    }
+
     static func pause(_ seconds: Double) async {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
     }
@@ -99,11 +128,12 @@ private final class Pulse: @unchecked Sendable {
 
     func run(_ path: String) async -> Bool {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
-            let stories = try? JSONDecoder().decode([Story].self, from: data)
+            var stories = try? JSONDecoder().decode([Story].self, from: data)
         else {
             print("cannot read \(path)")
             return false
         }
+        if CommandLine.arguments.contains("--lab-only") { stories = stories.filter { $0.in == "lab" } }
         guard AXIsProcessTrusted() else {
             print("needs the accessibility permission")
             return false
@@ -114,14 +144,19 @@ private final class Pulse: @unchecked Sendable {
         print("model \(s.engine.state)")
         if aloud { guard await microphone(on: true) else { return false } }
         var (right, all) = (0, 0)
+        var completed = 0, total = 0
         for story in stories {
             if story.needs == "player", player.isEmpty {
                 print("SKIP \(story.name), needs the name of a player")
                 continue
             }
             all += story.steps.count
-            right += await tell(story)
+            let score = await tell(story)
+            right += score
+            total += 1
+            if score == story.steps.count, score > 0 { completed += 1 }
         }
+        print("stories completed=\(completed)/\(total)")
         if aloud { _ = await microphone(on: false) }
         print(
             "\(right) of \(all) steps, median \(times.sorted().dropFirst(times.count / 2).first ?? 0) ms from the words to the action, main thread busy for \(pulse.longest) ms at most"
@@ -157,7 +192,7 @@ private final class Pulse: @unchecked Sendable {
         if story.in == nil || stage != nil {
             var front = NSWorkspace.shared.frontmostApplication
             for (i, step) in story.steps.enumerated() {
-                guard NSWorkspace.shared.frontmostApplication == front else {
+                guard NSWorkspace.shared.frontmostApplication == front, stage == nil || stage == front else {
                     print("STOP another app came to the front, so somebody is there")
                     break
                 }
@@ -219,7 +254,8 @@ private final class Pulse: @unchecked Sendable {
         print(
             "\(missing.isEmpty ? "ok  " : "FAIL") \(number) 「\(q)」 → \(flow.message)\(did ? " (\(ms) ms)" : "")"
         )
-        if s.hands.only != nil { for n in notes { print("  \(n)") } }
+        print("  elapsed_ms=\(Int((now() - end) * 1000)) verified=\(flow.message.hasSuffix("✓"))")
+        if s.hands.only != nil && missing.isEmpty { for n in notes { print("  \(n)") } }
         if missing.isEmpty { return true }
         if aloud { print("  heard: \(s.versions.prefix(3).joined(separator: " / "))") }
         print("  wanted: \(missing)\n  trace: \(trace)")
@@ -482,7 +518,7 @@ private final class Pulse: @unchecked Sendable {
             {
                 break
             }
-            if !front { app.activate() }
+            if !front && !app.isHidden { app.activate() }
             await Check.pause(0.1)
         }
         await Check.pause(1)

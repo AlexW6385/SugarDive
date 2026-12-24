@@ -3,8 +3,11 @@ import Core
 import Mac
 import SwiftUI
 
-/// Never takes the keyboard, which belongs to the app that is being used.
-final class Panel: NSPanel { override var canBecomeKey: Bool { false } }
+/// Only the explicit text editor borrows the keyboard. The front application stays active.
+final class Panel: NSPanel {
+    var editing = false
+    override var canBecomeKey: Bool { editing }
+}
 /// The panel belongs to an app that is never active, so its first click has to count.
 final class Host: NSHostingView<Control> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -26,7 +29,15 @@ final class Host: NSHostingView<Control> {
         panel.isReleasedWhenClosed = false
         // It stays where it is while the other windows make room, as when the desktop is shown.
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        let host = Host(rootView: Control(s: session))
+        let host = Host(rootView: Control(s: session, edit: { [weak self] active in
+            guard let panel = self?.panel else { return }
+            panel.editing = active
+            if active { panel.makeKey() }
+            else {
+                panel.makeFirstResponder(nil)
+                panel.resignKey()
+            }
+        }))
         host.sizingOptions = [.preferredContentSize, .minSize, .maxSize]
         panel.contentView = host
         panel.setContentSize(host.fittingSize)

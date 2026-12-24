@@ -8,13 +8,16 @@ struct Goal {
     var history = [String]()
     var observed = Set<String>()
     var pending = ""
+    private(set) var lastTarget = ""
+    private(set) var previousTitle = ""
+    private(set) var retryUsed = false
     var failures = 0
     var steps = 0
 
     static func matches(_ text: String) -> Bool {
         let q = key(text)
         if q.hasPrefix("任务") || q.hasPrefix("task ") { return true }
-        guard q.count >= 9, Reader.typing(text).isEmpty, !Reply.negated(text) else { return false }
+        guard q.count >= 6, Reader.typing(text).isEmpty, !Reply.negated(text) else { return false }
         return ["找到", "帮我找", "找一下", "查一下", "我想看", "我想调", "找找", "哪里可以", "带我去",
                 "find ", "show me ", "navigate to "].contains(where: q.contains)
             || (q.contains("里") && ["打开", "查看", "看看"].contains(where: q.contains))
@@ -40,7 +43,45 @@ struct Goal {
             !$0.hidden && !$0.secure && $0.place == .window && $0.path.isEmpty &&
             ($0.role == "AXHeading" || $0.state == "selected")
         }.map(\.label)
+        guard !hasLaterTarget(than: proof, in: s) else { return nil }
         return candidates.first { key($0).contains(proof) && Goal.score(request, proof) > 0 }
+    }
+
+    private func hasLaterTarget(than proof: String, in s: Snapshot) -> Bool {
+        let q = key(request)
+        guard let end = q.range(of: proof)?.upperBound else { return false }
+        return s.elements.contains {
+            $0.active && !$0.secure && !$0.hidden && $0.label.count >= 2 &&
+                q[end...].contains(key($0.label))
+        }
+    }
+
+    /// A changed title matching the final noun phrase is stronger than another model guess.
+    func reached(_ s: Snapshot) -> Bool {
+        let title = key(s.title)
+        let q = key(request).replacingOccurrences(of: "的", with: "")
+        guard steps > 0, !lastTarget.isEmpty, title.count >= 2, title.count <= 64,
+              previousTitle != s.title, title.contains(key(lastTarget)), !s.loading, !s.secret,
+              !hasLaterTarget(than: title, in: s) else { return false }
+        return q.hasSuffix(title)
+    }
+
+    /// Only retry an explicitly failed load, once. Never retry a transaction.
+    mutating func recovery(in scene: Scene) -> String? {
+        guard steps > 0, !retryUsed else { return nil }
+        let options = scene.targets.filter {
+            let e = $0.element
+            guard e.kind == .button, !e.hidden else { return false }
+            let name = key(e.label)
+            let failed = ["失败", "错误", "超时", "failed", "timeout", "error"]
+            let network = ["网络", "连接", "加载", "页面", "network", "connect", "load", "page"]
+            let retry = ["重试", "刷新", "重新加载", "retry", "reload", "try again"]
+            return name.count < 36 && network.contains(where: name.contains)
+                && failed.contains(where: name.contains) && retry.contains(where: name.hasSuffix)
+        }
+        guard options.count == 1 else { return nil }
+        retryUsed = true
+        return "click " + options[0].name
     }
 
     static func score(_ query: String, _ label: String) -> Int {
@@ -57,6 +98,8 @@ struct Goal {
         guard attempts.insert(signature).inserted else { return false }
         observed.insert(state)
         steps += 1
+        previousTitle = snapshot.title
+        lastTarget = p.target?.label ?? ""
         pending = p.words
         return true
     }
@@ -65,7 +108,7 @@ struct Goal {
         let changed = Self.signature(before) != Self.signature(after)
         let progress = changed && !observed.contains(Self.signature(after))
         if !progress { failures += 1 }
-        let result = progress ? "界面变化" : changed ? "回到旧页面" : "无变化，换一条路径"
+        let result = progress ? (echo == .silent ? "仅观察到变化" : "界面变化") : changed ? "回到旧页面" : "无变化，换一条路径"
         history.append("\(pending.prefix(55)) → \(result)「\(after.title.prefix(50))」")
         pending = ""
     }

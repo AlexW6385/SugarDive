@@ -13,6 +13,8 @@ extension Plan {
         case .press, .doubleClick, .drag:
             // The title of an article or a video may contain any word.
             let words = [target, to].compactMap { $0 }.flatMap { $0.names }
+                .filter { target?.kind != .link || $0.count <= 16 ||
+                    Plan.final.contains(where: key($0).hasPrefix) }
                 .map { " \(key($0)) " }
             return Plan.final.contains { g in words.contains { $0.contains(g.first!.han ? g : " \(g) ") } }
         default: return false

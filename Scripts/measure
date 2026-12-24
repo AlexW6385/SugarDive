@@ -9,11 +9,16 @@ sample() {
   while true; do
     swap=$(sysctl -n vm.swapusage | awk '{print $6+0}')
     free=$(memory_pressure -Q | awk '/percentage/ {print $NF+0}')
-    proc=$(ps -axo rss,pcpu,comm | awk '/\/(llama-server|SugarDive)$/ {m+=$1;c+=$2} END {print m+0 "," c+0}')
+    proc=$(ps -axo rss,pcpu,comm | awk '/\/(llama-server|SugarDive|replay)$/ {m+=$1;c+=$2} END {print m+0 "," c+0}')
     echo "$(date +%s),$swap,$free,$proc" >> "$file"
     sleep 1
   done
 }
 sample & monitor=$!
 trap 'kill "$monitor" 2>/dev/null || true; echo "$file"' EXIT
-Scripts/check "$@"
+if [[ ${1:-} == replay ]]; then
+  shift
+  Scripts/replay "$@"
+else
+  Scripts/check "$@"
+fi

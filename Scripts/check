@@ -1,6 +1,6 @@
 #!/bin/bash
 # The tests, on this Mac. Keep hands off the mouse and keyboard meanwhile.
-# Usage: Scripts/check [basic|smart|all] [aloud] [player]
+# Usage: Scripts/check [basic|smart|autonomous|lab|all] [aloud] [player]
 #   basic   everyday steps in a test window, Calculator, Finder, TextEdit, System Settings and Chrome
 #   smart   long stories on real sites: find and watch a video on Bilibili, look up a player on op.gg
 #   aloud   speaks through the loudspeaker into the microphone instead of handing over the words
@@ -10,29 +10,27 @@ set -u
 cd "$(dirname "$0")/.."
 app="$PWD/SugarDive.app" which=all how=text player=
 for a in "$@"; do
-  case $a in basic | smart | autonomous | all) which=$a ;; aloud) how=aloud ;; -*) sed -n '2,9p' "$0"; exit 2 ;; *) player=$a ;; esac
+  case $a in basic | smart | autonomous | lab | all) which=$a ;; aloud) how=aloud ;; -*) sed -n '2,9p' "$0"; exit 2 ;; *) player=$a ;; esac
 done
 [[ $which == all ]] && files="basic smart" || files=$which
 mkdir -p Runs
 log="Runs/$which-$(date +%m%d-%H%M).log"
 # The tests close an open SugarDive, because it would hear the same words.
 was=$(pgrep -f "^$app/Contents/MacOS/SugarDive")
-if [[ $how == aloud ]]; then
-  read -r volume muted < <(osascript -e 'set v to get volume settings' -e '(output volume of v as text) & " " & (output muted of v as text)')
-  trap '[[ $volume == [0-9]* ]] && osascript -e "set volume output volume $volume output muted $muted"' EXIT
-  osascript -e 'set volume output volume 50 output muted false'
-fi
+# Preserve the system volume and mute state, including during aloud runs.
 { sw_vers -productVersion; git describe --always --dirty; } > "$log"
 for name in $files; do
   echo "==== $name" | tee -a "$log"
   out=$(mktemp)
   # Started directly it would use the permissions of the terminal instead of its own.
-  open -n -W --stdout "$out" "$app" --args --test "$PWD/Tests/$name.json" "$how" "$player" & pid=$!
-  ( sleep 900; pkill -f 'SugarDive --test'; kill $pid ) 2> /dev/null & guard=$!
+  extra=()
+  if [[ $name == lab ]]; then name=basic; extra=(--lab-only); fi
+  open -n -W --stdout "$out" "$app" --args --test "$PWD/Tests/$name.json" "$how" "$player" ${extra[@]+"${extra[@]}"} & pid=$!
+  ( sleep 900; pkill -f "^$app/Contents/MacOS/SugarDive --test $PWD/Tests/$name.json "; kill $pid ) 2> /dev/null & guard=$!
   tail -n +1 -f "$out" | tee -a "$log" &
   wait $pid 2> /dev/null; sleep 1; pkill -f "tail -n \+1 -f $out"
   pkill -P $guard; kill $guard 2> /dev/null; wait $guard 2> /dev/null; rm -f "$out"
 done
 [[ -z $was ]] || open "$app"
 echo "Saved $log"
-! grep -q '^FAILED' "$log"
+! grep -q '^FAILED' "$log" && [[ $(grep -c '^PASSED' "$log") -eq $(wc -w <<< "$files") ]]

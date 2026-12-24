@@ -41,7 +41,7 @@ import Testing
     f.submit("帮我找到展览里的油画目录")
     await drain(f)
     #expect(d.done == ["press 1", "press 2", "press 3"])
-    #expect(Set(m.calls).count == 1 && m.scenes.count == 4)
+    #expect(Set(m.calls).count == 1 && m.scenes.count == 3)
     #expect(m.scenes.dropFirst().first?.text.contains("无变化") == true)
     #expect(f.message.hasSuffix("✓"))
 }
@@ -78,4 +78,58 @@ import Testing
     let scene = Scene(w, query: "帮我看看明天的航班")
     #expect(scene.targets.contains { $0.element.id == 101 })
     #expect(!scene.text.contains("秘密"))
+}
+
+@Test func noSchemeEscapesAndNoTerminalActionsInNavigation() throws {
+    for value in ["javascript:alert(1)", "file:///etc/", "custom:invoke"] {
+        #expect(throws: Problem.denied) { try Plan(Action(.web, text: value)).check() }
+        #expect(throws: Problem.denied) { try Plan(Action(.type, text: value, submit: true)).check() }
+    }
+    let scene = Scene(world([Element(8, "AXButton", ["Map"], box(0,0))]), goal: "任务 去地图")
+    for unsafe in ["key ", "type ", "scroll ", "search ", "go ", "open "] {
+        #expect(!scene.grammar.contains(unsafe))
+    }
+    #expect(Plan(Action(.key, chord: Chord("return"))).grave)
+    #expect(Plan(Action(.press), Element(8, "AXButton", ["Pay now"], box(0,0))).grave)
+}
+
+@MainActor @Test func dangerousGeneratedContinuationDoesNotAcquireAuthority() async {
+    let d = FakeDesk(world())
+    let f = Flow(d)
+    f.mind = Navigator(["click 分享\nthen 按回车"])
+    f.submit("把这件事告诉别人吧")
+    await drain(f)
+    #expect(d.done == ["press 8"] && f.ticket == nil)
+}
+
+@MainActor @Test func canceledGoalCannotActOnResume() async {
+    let d = FakeDesk(world())
+    let f = Flow(d)
+    f.mind = Navigator(["click 分享"])
+    f.submit("任务 找到分享选项")
+    f.submit("等一下")
+    #expect(f.phase == .idle && f.message.contains("暂停"))
+    f.submit("取消")
+    await drain(f)
+    #expect(d.done.isEmpty && f.phase == .idle)
+}
+
+@MainActor @Test func aMediaRequestUsesTheNamedSliderAndNeverVolume() async {
+    let controls = [
+        Element(1,"AXSlider",["Volume"],box(0,0)),
+        Element(2,"AXSlider",["Playback position"],box(0,80)),
+        Element(3,"AXStaticText",["0:30 / 2:30"],box(0,140),active:false)
+    ]
+    let d = FakeDesk(world(controls))
+    let f = Flow(d)
+    f.submit("快进到72%")
+    await drain(f)
+    #expect(d.done == ["slide 2 72%"])
+}
+
+@Test func aCategoryWithAVisibleDeeperMatchIsNotCompletion() {
+    let g = Goal(request: "任务 找到展览里的水彩画")
+    var w = world([Element(1,"AXButton",["水彩画"],box(0,0))])
+    w.snapshot.title = "展览"
+    #expect(g.evidence(w.snapshot, quote: "展览") == nil)
 }

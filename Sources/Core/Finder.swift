@@ -984,7 +984,8 @@ public struct Finder: Sendable {
     public var playing: (at: Double, total: Double)? {
         func seconds(_ text: String) -> Double? {
             let parts = text.split(separator: ":", omittingEmptySubsequences: false).map { Int($0) }
-            guard (2...3).contains(parts.count), !parts.contains(nil) else { return nil }
+            guard (2...3).contains(parts.count), let first = parts[0], (0...9999).contains(first),
+                  parts.dropFirst().allSatisfy({ (0...59).contains($0 ?? -1) }) else { return nil }
             return Double(parts.reduce(0) { $0 * 60 + $1! })
         }
         var times = [(at: Double, total: Double)]()
@@ -999,14 +1000,41 @@ public struct Finder: Sendable {
         }
         return times.first { $0.total >= $0.at && $0.total > 0 }
     }
-    /// The arrow keys jump five seconds in nearly all players.
+    var progressSlider: Element? {
+        let sliders = world.snapshot.elements.filter { e in
+            e.kind == .slider && e.enabled && !e.secure && !e.hidden &&
+                ["进度", "时间轴", "seek", "playback", "position", "timeline", "progress"]
+                    .contains(where: e.label.lowercased().contains)
+        }
+        return sliders.count == 1 ? sliders[0] : nil
+    }
+
+    /// Accept a position only in a media context, with no second drag endpoint.
+    func positionRequest(_ words: String) -> Outcome? {
+        let t = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.count < 48, let range = t.range(
+            of: #"^(把)?(视频|播放|影片|音频|进度条|进度|播放进度)?(拖|跳|拉|调|移动|快进)到\s*"#,
+            options: .regularExpression) else { return nil }
+        var spot = String(t[range.upperBound...])
+        for tail in ["的位置", "的地方", "处"] where spot.hasSuffix(tail) { spot.removeLast(tail.count) }
+        if ["中间", "一半", "正中间"].contains(spot) { spot = "50%" }
+        guard spot.range(of: #"^([0-9]{1,3}%|[0-9]{1,3}:[0-5][0-9])$"#, options: .regularExpression) != nil,
+              Chord.share(spot, of: 86_400) != nil else { return nil }
+        if let bar = progressSlider { return .act(Plan(Action(.slide, text: spot), bar)) }
+        return seek(spot)
+    }
+
+    /// Arrow-key seeking is approximate. Verify the displayed time before claiming success.
     func seek(_ spot: String) -> Outcome? {
         guard let (at, total) = playing, let share = Chord.share(spot, of: total) else { return nil }
         let far = share * total - at
         let n = Int((abs(far) / 5).rounded())
         if n == 0 { return .say("已经在那里了") }
         guard n <= 60 else { return .blocked("太远了，要按 \(n) 次方向键") }
-        return .act(Plan(Action(.key, chord: Chord(far > 0 ? "right" : "left"), times: n)))
+        guard world.snapshot.get(world.snapshot.focus)?.kind != .field else { return nil }
+        var plan = Plan(Action(.key, chord: Chord(far > 0 ? "right" : "left"), times: n))
+        plan.seekSeconds = share * total
+        return .act(plan)
     }
 
     /// What the step means on this screen. It goes through the same checks as a phrase that was understood by

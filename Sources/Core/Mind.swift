@@ -18,6 +18,10 @@ import Foundation
 public struct Scene: Equatable, Sendable {
     public let text: String
     public let navigating: Bool
+    private let canScroll: Bool
+    private let canSearch: Bool
+    private let canBrowse: Bool
+    private let destinations: [String]
     /// Everything that can be named. The name is as short as it can be without meaning something else, because
     /// the model writes it piece by piece.
     public internal(set) var targets: [(name: String, element: Element)]
@@ -38,6 +42,18 @@ public struct Scene: Equatable, Sendable {
     public init(_ w: World, limit: Int = 70, past: [String] = [], goal: String? = nil, query: String? = nil) {
         navigating = goal != nil
         let s = w.snapshot
+        canScroll = s.partial || !s.hidden.isEmpty || s.elements.contains {
+            ["AXScrollArea", "AXWebArea", "AXScrollBar", "AXList", "AXTable"].contains($0.role)
+        }
+        let intent = goal?.lowercased() ?? ""
+        canBrowse = ["网站", "网页", "浏览器", "上网", "官网", "http", ".", "web"].contains(where: intent.contains)
+        canSearch = canBrowse || s.elements.contains {
+            $0.kind == .field && !$0.secure && ($0.role == "AXSearchField" ||
+                ["搜索", "查找", "search", "find"].contains(where: $0.label.lowercased().contains))
+        }
+        destinations = goal == nil ? [] : w.apps.elements.filter { app in
+            app.id != w.front?.id && app.names.contains { $0.count >= 2 && intent.contains($0.lowercased()) }
+        }.prefix(6).map(\.label).filter { $0.rangeOfCharacter(from: .controlCharacters) == nil }
         // A slider or a field is worth something without a name as well.
         // Back/Forward is one group with two buttons in it.
         let buttons = s.elements.filter { $0.active && $0.kind == .button }
@@ -168,7 +184,15 @@ public struct Scene: Equatable, Sendable {
             let points = targets.filter { $0.element.kind != .text && Scene.frame[$0.element.role] == nil }
                 .map { quoted($0.name) }
             let click = points.isEmpty ? "" : #""click " ("# + points.joined(separator: " | ") + ") | "
-            return #"root ::= "# + click + #""scroll down" | "scroll up" | ("done " | "ask " | "search " | "open " | "go ") [^\n]{1,100}"#
+            var rules = click
+            if canScroll { rules += #""scroll down" | "scroll up" | "# }
+            if !destinations.isEmpty {
+                rules += #""open " ("# + destinations.map(quoted).joined(separator: " | ") + ") | "
+            }
+            var options = ["done ", "ask "]
+            if canSearch { options.append("search ") }
+            if canBrowse { options.append("go ") }
+            return "root ::= " + rules + "(" + options.map(quoted).joined(separator: " | ") + #") [^\n]{1,100}"#
         }
         // A lone letter does something different in every app, so nobody can mean it without saying it.
         let keys = Chord.spoken.map(quoted).joined(separator: " | ")

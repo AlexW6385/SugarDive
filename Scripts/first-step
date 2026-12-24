@@ -1,0 +1,30 @@
+#!/bin/bash
+# Reuse the historical scorer with a blank translation dictionary and no desktop.
+set -eu
+cd "$(dirname "$0")/.."
+root=${BUILD_ROOT:-.}
+if [[ -z ${BUILD_ROOT:-} ]]; then Scripts/swift build -j 2 -c release --target Inference; fi
+b="$root/.build/release"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+git show b614915:Tests/requests.json > "$tmp/requests.json"
+git show b614915:Sources/App/Requests.swift | sed -e 's/let names = (try?.*/let names = Names()/' -e 's/for r in list.requests {/for r in list.requests where r.set == "new" {/' > "$tmp/Probe.swift"
+cat >> "$tmp/Probe.swift" <<'SWIFT'
+
+import Inference
+@MainActor struct Session { let engine = Engine() }
+@main @MainActor enum Check {
+    static func pause(_ seconds: Double) async {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
+    }
+    static func main() async {
+        setvbuf(stdout, nil, _IONBF, 0)
+        let s = Session()
+        let ok = await requests(s, CommandLine.arguments[1])
+        s.engine.stop()
+        if !ok { exit(1) }
+    }
+}
+SWIFT
+Scripts/swiftc -target arm64-apple-macosx14.0 -sdk "$(xcrun --show-sdk-path)" -parse-as-library -O -I "$b/Modules" "$tmp/Probe.swift" "$b"/{Inference,Core}.build/*.swift.o -o "$tmp/probe"
+"$tmp/probe" "$tmp/requests.json" --test "$@"

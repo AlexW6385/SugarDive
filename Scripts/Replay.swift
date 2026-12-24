@@ -51,10 +51,19 @@ struct Case: Decodable {
             flow.mind = engine
             let start = now()
             flow.submit(item.goal)
-            while [.planning, .executing, .verifying].contains(flow.phase) {
-                try await Task.sleep(nanoseconds: 20_000_000)
-                flow.tick()
+            let timer = Task {
+                while !Task.isCancelled {
+                    try await Task.sleep(nanoseconds: 50_000_000)
+                    flow.tick()
+                }
             }
+            for _ in 0..<40 {
+                let pending = flow.job
+                await pending?.value
+                await Task.yield()
+                if flow.job == pending && [.idle, .preview, .asking].contains(flow.phase) { break }
+            }
+            timer.cancel()
             let correct = graph.title == item.expect
             let checked = flow.message.hasSuffix("✓")
             if correct { hit += 1 }

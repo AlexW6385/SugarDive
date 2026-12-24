@@ -3,21 +3,59 @@ import Core
 import Mac
 import SwiftUI
 
-/// The whole interface: a microphone that is on or off, and one line that says what was heard or done.
+/// A nonactivating card with an optional keyboard editor.
 struct Control: View {
     @ObservedObject var s: Session
+    let edit: (Bool) -> Void
+    @State private var writing = false
+    @State private var input = ""
+    @FocusState private var focused: Bool
+    private func closeEditor() {
+        writing = false
+        focused = false
+        input = ""
+        edit(false)
+    }
     private static let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
     var body: some View {
         HStack(spacing: 10) {
-            Button(action: s.toggle) {
+            Button(action: { if writing { closeEditor() }; s.toggle() }) {
                 Image(systemName: s.listening ? "mic.fill" : "mic.slash.fill").font(.title3)
                     .foregroundStyle(.white).frame(width: 34, height: 34)
                     .background(s.listening ? Color.red : .gray, in: Circle())
                     .background { Circle().fill(Color.red.opacity(0.35)).scaleEffect(1 + s.level * 0.55) }
             }.buttonStyle(.plain).accessibilityLabel(s.listening ? "停止听" : "开始听")
-            Text(s.line).font(s.flow.heard.isEmpty ? .callout : .callout.weight(.semibold)).lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading).allowsHitTesting(false)
+            if writing {
+                TextField("输入指令，回车执行", text: $input)
+                    .focused($focused).textFieldStyle(.roundedBorder)
+                    .onSubmit {
+                        let request = input.trimmingCharacters(in: .whitespacesAndNewlines)
+                        closeEditor()
+                        if !request.isEmpty { s.flow.submit(request) }
+                    }
+                    .onExitCommand { closeEditor() }
+                Button { closeEditor() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.plain).accessibilityLabel("取消输入")
+            } else {
+                Text(s.line).font(s.flow.heard.isEmpty ? .callout : .callout.weight(.semibold)).lineLimit(s.flow.phase == .preview ? nil : 3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading).allowsHitTesting(false)
+                if s.flow.phase == .preview {
+                    Button("确定") { s.flow.confirm() }.controlSize(.small)
+                }
+                if s.flow.phase != .idle {
+                    Button { s.flow.cancel() } label: { Image(systemName: "stop.circle.fill") }
+                        .buttonStyle(.plain).accessibilityLabel("停止任务")
+                }
+                Button {
+                    if s.listening { s.sleep() }
+                    if [.planning, .executing, .verifying].contains(s.flow.phase) { s.flow.cancel() }
+                    writing = true
+                    edit(true)
+                    DispatchQueue.main.async { focused = true }
+                } label: { Image(systemName: "keyboard") }
+                    .buttonStyle(.plain).accessibilityLabel("输入指令")
+            }
         }.padding(10).frame(width: 300).fixedSize(horizontal: false, vertical: true)
             .background(Handle()).background(Color(nsColor: .windowBackgroundColor))
             .clipShape(Control.shape).overlay {
