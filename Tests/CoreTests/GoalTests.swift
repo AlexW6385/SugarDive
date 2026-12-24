@@ -133,3 +133,45 @@ import Testing
     w.snapshot.title = "展览"
     #expect(g.evidence(w.snapshot, quote: "展览") == nil)
 }
+
+/// Intentionally ignores cancellation and returns an old result after the stop.
+@MainActor private final class LateNavigator: Mind {
+    var pending: CheckedContinuation<String, Never>?
+    func look(_ s: Scene) {}
+    func think(_ s: Scene, _ words: String) async throws -> String {
+        await withCheckedContinuation { pending = $0 }
+    }
+}
+
+@MainActor @Test func interruptionWithLateModelReplies() async {
+    let d = FakeDesk(world())
+    let f = Flow(d)
+    let m = LateNavigator()
+    f.mind = m
+    var stopped = 0
+    for i in 0..<20 {
+        f.submit("任务 找到分享选项")
+        for _ in 0..<1000 where m.pending == nil { await Task.yield() }
+        guard m.pending != nil else { Issue.record("No pending request"); return }
+        if i.isMultiple(of: 2) { f.touched() }
+        else { f.hearing(["停止"], settled: true) }
+        let late = m.pending
+        m.pending = nil
+        late?.resume(returning: "click 分享")
+        await drain(f)
+        if d.done.isEmpty && f.phase == .idle { stopped += 1 }
+    }
+    #expect(stopped == 20)
+}
+
+@MainActor @Test func resumeReobservesAndCompletesOnlyThePendingGoal() async {
+    let d = FakeDesk(world())
+    let f = Flow(d)
+    f.mind = Navigator(["click 分享"])
+    f.submit("任务 找到分享")
+    f.submit("等一下")
+    d.onPerform = { $0.world.snapshot.title = "分享" }
+    f.submit("继续")
+    await drain(f)
+    #expect(f.message.hasSuffix("✓") && d.done == ["press 8"])
+}
