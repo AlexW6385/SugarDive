@@ -89,14 +89,15 @@ import Testing
     for unsafe in ["key ", "type ", "scroll ", "search ", "go ", "open "] {
         #expect(!scene.grammar.contains(unsafe))
     }
-    #expect(Plan(Action(.key, chord: Chord("return"))).grave)
+    #expect(Plan(Action(.key, chord: Chord("delete", .command))).grave)
+    #expect(!Plan(Action(.key, chord: Chord("return"))).grave && !Plan(Action(.press), Element(8, "AXButton", ["Send"], box(0,0))).grave)
     #expect(Plan(Action(.press), Element(8, "AXButton", ["Pay now"], box(0,0))).grave)
 }
 
 @MainActor @Test func dangerousGeneratedContinuationDoesNotAcquireAuthority() async {
     let d = FakeDesk(world())
     let f = Flow(d)
-    f.mind = Navigator(["click 分享\nthen 按回车"])
+    f.mind = Navigator(["click 分享\nmore", "none"])
     f.submit("把这件事告诉别人吧")
     await drain(f)
     #expect(d.done == ["press 8"] && f.ticket == nil)

@@ -20,6 +20,8 @@ import Foundation
         UserDefaults.standard.string(forKey: "modelFolder").map { URL(fileURLWithPath: $0) }
         ?? FileManager.default.urls(
             for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("SugarDive/model")
+    /// The speech recognizer and its model.
+    nonisolated public static var speech: URL { folder.appendingPathComponent("speech") }
     private let port = Int.random(in: 20_000...60_000), key = UUID().uuidString
     private var process: Process?, leash: Pipe?, starting: Task<Void, Error>?
     private var reading: (scene: Scene, task: Task<Void, Never>)?, used = 0.0,
@@ -50,7 +52,7 @@ import Foundation
     }
     public static var installed: Bool {
         FileManager.default.isExecutableFile(atPath: server.path)
-            && FileManager.default.fileExists(atPath: weights.path)
+            && [weights, speech].allSatisfy { FileManager.default.fileExists(atPath: $0.path) }
     }
     public var memory: Int32? { process.flatMap { $0.isRunning ? $0.processIdentifier : nil } }
 
@@ -100,7 +102,6 @@ import Foundation
                 }
                 // The instructions are the same every time. Reading them once by themselves keeps them ready.
                 _ = try await read(Prompt.start)
-                _ = try await read(Prompt.joiner, slot: 1)
                 used = now()
                 state = .ready
             } catch {
@@ -133,9 +134,8 @@ import Foundation
                 "--model", Engine.weights.path, "--host", "127.0.0.1", "--port", String(port), "--api-key",
                 key,
                 // A checkpoint is where reading can go on after the screen has changed.
-                // The first slot reads the screen, the second one joins transcripts, so neither forgets what it
-                // has read when the other one is asked.
-                "--ctx-size", "8192", "--parallel", "2", "--kv-unified", "--ctx-checkpoints", "8", "--cache-ram", "0",
+                // One request at a time gets all of the graphics processor.
+                "--ctx-size", "8192", "--parallel", "1", "--ctx-checkpoints", "8", "--cache-ram", "0",
                 "--offline", "--no-webui", "--reasoning", "off", "--log-disable",
             ]
         p.standardInput = pipe
@@ -174,9 +174,9 @@ import Foundation
             }
         )
     }
-    private func read(_ text: String, slot: Int = 0) async throws -> String {
+    private func read(_ text: String) async throws -> String {
         let start = now()
-        let body: [String: Any] = ["prompt": text, "n_predict": 0, "cache_prompt": true, "id_slot": slot]
+        let body: [String: Any] = ["prompt": text, "n_predict": 0, "cache_prompt": true, "id_slot": 0]
         return Engine.spent(try await send("completion", body, timeout: 30), since: start)
     }
     /// What an answer cost: tokens read, tokens written and the time.
@@ -217,22 +217,6 @@ import Foundation
             detail(
                 "MODEL OUTPUT for「\(words)」\n<<<\n\(text)\n>>>\n  known already \(n("cache_n")) tokens, read \(n("prompt_n")) in \(n("prompt_ms")) ms, wrote \(n("predicted_n")) in \(n("predicted_ms")) ms, \(Int((now() - start) * 1000)) ms in all")
         }
-        return text
-    }
-    /// One sentence out of two transcripts, see `Prompt.joining`.
-    public func join(_ both: String, names: [String]) async throws -> String {
-        if state == .off { start() }
-        guard let starting else { throw Problem.unavailable }
-        try await starting.value
-        used = now()
-        let start = now()
-        let answer = try await completion(
-            [
-                "stream": true, "id_slot": 1, "prompt": Prompt.joining(both, names: names), "n_predict": 60, "temperature": 0,
-                "cache_prompt": true, "grammar": #"root ::= [^\n]{1,120}"#, "stop": ["<|im_end|>"],
-            ], start: start)
-        guard let text = answer["content"] as? String, !text.isEmpty else { throw Problem.invalid }
-        note("joined → \(text), \(Engine.spent(answer, since: start))")
         return text
     }
     // Measure first content separately. Only a complete, validated response may reach the executor.

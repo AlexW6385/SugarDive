@@ -1,5 +1,5 @@
 #!/bin/bash
-# Downloads the language model and the server that runs it into ~/Library/Application Support/SugarDive/model.
+# Downloads the speech recognizer, the language model and what runs them into ~/Library/Application Support/SugarDive/model.
 # Nothing else is needed, and deleting that folder removes everything.
 set -eu
 folder="$HOME/Library/Application Support/SugarDive/model"
@@ -10,6 +10,15 @@ get() { # address, file, checksum
   echo "$3  $2.part" | shasum -a 256 -c - > /dev/null || { rm -f "$2.part"; echo "Wrong checksum: $1"; exit 1; }
   mv "$2.part" "$2"
 }
+# sherpa-onnx, which runs the recognizer, and X-ASR for Chinese and English.
+if [[ ! -d $folder/speech ]]; then
+  releases=https://github.com/k2-fsa/sherpa-onnx/releases/download
+  get $releases/v2.0.4/sherpa-onnx-v2.0.4-osx-arm64-shared-no-tts-lib.tar.bz2 "$folder/speech-library.tbz" 2862e2cbd00c5a94e1a939b48f56b9d15f3a7361535e63deb92937d1928539b5
+  get $releases/asr-models/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2 "$folder/speech-model.tbz" 14919f03b74d9001fc8f2689c2ab1ea42c436db269e8c809144492f41612bfff
+  rm -rf "$folder/speech.part"; mkdir "$folder/speech.part"
+  for f in library model; do tar -xf "$folder/speech-$f.tbz" -C "$folder/speech.part" --strip-components 1; rm "$folder/speech-$f.tbz"; done
+  mv "$folder/speech.part" "$folder/speech"
+fi
 # llama.cpp, and Qwen3.5 4B in 4 bits from the Ollama library, whose addresses are the checksums.
 server=39eb218b6bc096a6697427407d19c45969eb9e2f7eb4e1d1bb767f7807746c0a
 weights=a9d0a3e1d8c91732a3812becd31f8d4a8ff57414903f226306069f0437e2ac50

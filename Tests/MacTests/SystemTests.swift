@@ -1,6 +1,5 @@
 import AVFoundation
 import Core
-import Speech
 import Testing
 
 @testable import Audio
@@ -41,6 +40,7 @@ private func sound(_ level: Float, _ n: AVAudioFrameCount = 320) -> AVAudioPCMBu
     for i in 0..<Int(n) { b.floatChannelData![0][i] = level * sin(Float(i) * 0.7) }
     return b
 }
+private final class Deaf: Hearer { func append(_ b: AVAudioPCMBuffer) {} }
 @Test func speechOpensTheGateAndNoiseDoesNot() {
     // The hardware decides how long the pieces are: 20 ms, 32 ms or 5 ms here.
     for piece: AVAudioFrameCount in [320, 512, 80] {
@@ -53,7 +53,7 @@ private func sound(_ level: Float, _ n: AVAudioFrameCount = 320) -> AVAudioPCMBu
             #expect((play(room, ms: 2000) + play(0.2, ms: 20) + play(room, ms: 1000)).isEmpty, "room \(room)")
             // Once, even though nobody has opened a request yet.
             #expect(play(speech, ms: 400) == [.onset], "room \(room)")
-            gate.open(SFSpeechAudioBufferRecognitionRequest())
+            gate.open(Deaf())
             #expect(Set(play(speech, ms: 400)) == [.loud])
             // 420 ms of silence end the part, and speaking again opens the next one.
             #expect(play(room, ms: 380).allSatisfy { $0 == .loud })
@@ -66,7 +66,7 @@ private func sound(_ level: Float, _ n: AVAudioFrameCount = 320) -> AVAudioPCMBu
             _ = play(room, ms: 500)
             // Mixed into speech it does not count as such.
             #expect(play(speech, ms: 200) == [.onset])
-            gate.open(SFSpeechAudioBufferRecognitionRequest())
+            gate.open(Deaf())
             for _ in 0..<20 { _ = play(speech, ms: 20) + play(room, ms: 120) }
             #expect(!gate.voiced)
             _ = gate.close()
@@ -83,9 +83,15 @@ private func sound(_ level: Float, _ n: AVAudioFrameCount = 320) -> AVAudioPCMBu
     #expect(play(0.0026, ms: 300) == [.onset])
     _ = gate.close()
     #expect((play(0.0005, ms: 200) + play(0.0026, ms: 300)) == [.onset])
-    gate.open(SFSpeechAudioBufferRecognitionRequest())
+    gate.open(Deaf())
     // The end of the word is heard although the room is louder than silence.
     #expect(play(0.2, ms: 200).allSatisfy { $0 == .loud })
     #expect(play(0.009, ms: 440) == [.pause])
     #expect(gate.close().1 > 0.01)
+}
+@Test func piecesOfTheVocabularyAreReadFromTheModel() {
+    // Two pieces, each with a text and a score, then a field that does not matter.
+    let one: [UInt8] = [0x0A, 0x03, 0xE7, 0x9A, 0x84, 0x15, 0x00, 0x00, 0x80, 0xBF], two: [UInt8] = [0x0A, 0x01, 0x41, 0x18, 0x02]
+    let list = Speech.pieces([0x0A, UInt8(one.count)] + one + [0x0A, UInt8(two.count)] + two + [0x12, 0x01, 0x00])
+    #expect(list.map(\.text) == ["的", "A"] && list.map(\.score) == [-1, 0])
 }

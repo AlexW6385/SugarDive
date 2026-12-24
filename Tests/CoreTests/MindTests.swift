@@ -12,7 +12,9 @@ import Testing
         asked.append(words)
         scenes.append(s)
         if slow > 0 { try await Task.sleep(nanoseconds: UInt64(slow * 1e9)) }
-        guard let a = answers[words] else { throw Problem.unavailable }
+        // Earlier requests and their marks may come before the words.
+        guard let a = answers[words] ?? answers.filter({ words.hasSuffix($0.key) }).max(by: { $0.key.count < $1.key.count })?.value
+        else { throw Problem.unavailable }
         return a
     }
 }
@@ -42,9 +44,9 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 @Test func sceneListsWhatCanBeNamed() {
     let s = Scene(world(focus: 4))
     #expect(s.text.contains("应用：Google Chrome"))
-    #expect(s.text.contains("# 按钮\n") && s.text.contains("\n分享\n"))
+    #expect(s.text.contains("# 按钮\n") && s.text.contains("\n分享 [左边]\n"))
     // Twins are told apart by where they are, switches by their state.
-    #expect(s.text.contains("收藏（左上）") && s.text.contains("收藏（右上）") && s.text.contains("蓝牙（关着）"))
+    #expect(s.text.contains("收藏（左上）") && s.text.contains("收藏（右上）") && s.text.contains("蓝牙（关着） [下边]"))
     #expect(s.text.contains("# 光标\n搜索"))
     #expect(s.text.contains("# 其他应用\nSafari、微信"))
     #expect(s.grammar.contains(#""收藏（左上）" | "收藏（右上）""#))
@@ -138,7 +140,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 @MainActor @Test func theModelKnowsWhatWasJustDone() async {
     let (f, _, m) = make(["把刚才那个关掉": "click 分享"])
     for q in ["打开 Safari", "把刚才那个关掉"] { await f.tell(q) }
-    #expect(m.scenes.last?.text.contains("# 刚才\n「打开 Safari」 → 打开「Safari」") == true)
+    #expect(m.asked.last == "打开 Safari【已做完：open Safari，画面变了】把刚才那个关掉")
 }
 @Test func aPieceOfATitleIsEnough() {
     let w = world([
@@ -300,21 +302,22 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     }
 }
 @MainActor @Test func graveStepsOfTheModelAreAskedAbout() async {
-    let list = [Element(1, "AXButton", ["Send"], box(10, 10))]
-    let (f, d, _) = make(["发出去吧": "click Send"], list)
-    await f.tell("发出去吧")
+    let list = [Element(1, "AXButton", ["Empty Trash"], box(10, 10))]
+    let (f, d, _) = make(["那些不要的都扔了吧": "click Empty Trash"], list)
+    await f.tell("那些不要的都扔了吧")
     #expect(d.done.isEmpty && f.message.contains("说「确定」"))
     await f.tell("确定")
     #expect(d.done == ["press 1"])
 }
 @MainActor @Test func theRestComesAfterTheFirstStep() async {
     let (f, d, m) = make([
-        "到浏览器里瞅瞅有没有新消息": "open Safari\nthen 有没有新消息",
-        "有没有新消息": "key cmd+r",
+        "到浏览器里瞅瞅有没有新消息": "open Safari\nmore",
+        "到浏览器里瞅瞅有没有新消息【已做完：open Safari，画面变了】": "key cmd+r\nmore",
+        "到浏览器里瞅瞅有没有新消息【已做完：open Safari，画面变了】【已做完：key cmd+r，画面变了】": "none",
     ])
     await f.tell("到浏览器里瞅瞅有没有新消息")
     #expect(d.done == ["open Safari", "key ⌘R"])
-    #expect(m.asked == ["到浏览器里瞅瞅有没有新消息", "有没有新消息"])
+    #expect(m.asked.count == 3 && f.message.hasSuffix("✓"), "\(m.asked) \(f.message)")
 }
 @MainActor @Test func talkingToSomebodyElseChangesNothing() async {
     let (f, d, _) = make(["妈你先吃吧": "none"], page + [Element(99, "AXButton", ["删除"], box(500, 700))])
@@ -403,12 +406,11 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     for q in ["", "a+b", "1/0", "3+", "os.exit"] { #expect(Sum.of(q) == nil, "\(q)") }
 }
 @MainActor @Test func stoppingWithNothingToStopIsAboutTheScreen() async {
-    let (f, d, _) = make(["停一下": "key pause", "瞅瞅有没有新的": "open Safari\nthen 瞅瞅有没有新的"])
+    let (f, d, _) = make(["停一下": "key pause", "瞅瞅有没有新的": "open Safari"])
     var slept = 0
     f.sleep = { slept += 1 }
     await f.tell("停一下")
     #expect(slept == 0 && d.done == ["key 暂停"])
-    // The same words again, because they are now said to another app.
     await f.tell("瞅瞅有没有新的")
     #expect(d.done.prefix(2) == ["key 暂停", "open Safari"])
     await f.tell("停止")
@@ -455,8 +457,9 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 }
 
 @Test func stepsAsTheModelWritesThem() throws {
-    let s = try Step("drag a → b → c\nthen 打开它")
-    #expect(s.action == "drag" && s.text == "a → b" && s.to == "c" && s.rest == "打开它")
+    let s = try Step("drag a → b → c\nmore")
+    #expect(s.action == "drag" && s.text == "a → b" && s.to == "c" && s.more)
+    #expect(try !Step("scroll down").more)
     for bad in ["", "click", "none of it", "delete everything", "slide 进度"] {
         #expect(throws: Problem.invalid) { try Step(bad) }
     }
@@ -495,4 +498,41 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     #expect(d.done.isEmpty)
     #expect(Transcript.alternatives(["打开Crome"], apps: ["Chrome"]).contains("打开Chrome"))
     #expect(Transcript.alternatives(["打开Crome"], apps: ["Chrome","Cromex","Crome"]) == ["打开Crome"])
+}
+@Test func theListIsTheSameWhateverWasSaid() {
+    // Otherwise it could not be read before somebody speaks.
+    let links = (0..<200).map { Element(100 + $0, "AXLink", ["第 \($0) 篇讲黑洞的文章"], box(10, 10 + Double($0) * 3, 200)) }
+    let w = world(page + links)
+    let plain = Scene(w, limit: 30), asked = Scene(w, limit: 30, query: "打开第 187 篇讲黑洞的文章")
+    #expect(plain == asked && plain.text == asked.text && plain.extra.isEmpty)
+    #expect(asked.extra.hasPrefix("屏幕上还有：") && asked.extra.contains("第 187 篇讲黑洞的文章 ["))
+    #expect(Prompt.whole(asked, "x").hasPrefix(Prompt.beginning(plain)))
+    #expect(asked.targets.contains { $0.element.label == "第 187 篇讲黑洞的文章" })
+}
+@Test func marksTellWhatWasReallyDone() {
+    var t = Talk()
+    t.begin("先收藏再分享", at: 0)
+    t.did("click 收藏", at: 1)
+    t.saw("画面没变")
+    #expect(t.text == "先收藏再分享【已做完：click 收藏，画面没变】")
+    t.failed("click ?分享", "没找到", at: 2)
+    #expect(t.text(adding: "算了", at: 3).hasSuffix("【没做成：click ?分享，没找到】算了"))
+    // Half a sentence is only kept for a moment, and nothing for longer than ten minutes.
+    t.begin("帮我把那个", at: 4)
+    #expect(t.text(adding: "关了", at: 6).hasSuffix("】帮我把那个关了"))
+    #expect(t.text(adding: "关了", at: 60) == "先收藏再分享【已做完：click 收藏，画面没变】【没做成：click ?分享，没找到】关了")
+    #expect(t.text(adding: "关了", at: 700) == "关了")
+}
+@MainActor @Test func speakingAgainStopsTheThinkingAndKeepsTheWords() async {
+    let (f, d, m) = make(["帮我把那个弄一下": "click \(name(6))", "帮我把那个弄一下还有分享": "click 分享"])
+    m.slow = 0.2
+    f.hearing(["帮我把那个弄一下"], settled: true)
+    f.finish()
+    try? await Task.sleep(nanoseconds: 60_000_000)
+    #expect(f.phase == .planning)
+    f.hearing(["还有分享"])
+    #expect(f.phase == .idle)
+    f.finish()
+    for _ in 0..<4 { await f.job?.value }
+    #expect(d.done == ["press 8"], "\(m.asked)")
 }

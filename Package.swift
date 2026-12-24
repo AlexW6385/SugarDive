@@ -8,7 +8,8 @@ var targets: [Target] = [
 // Core stays portable, so everything about understanding and flow is also tested without a Mac.
 #if os(macOS)
     targets += [
-        .target(name: "Mac", dependencies: ["Core"]), .target(name: "Audio", dependencies: ["Core"]),
+        .target(name: "Mac", dependencies: ["Core"]), .target(name: "Sherpa"),
+        .target(name: "Audio", dependencies: ["Core", "Sherpa"]),
         .target(name: "Inference", dependencies: ["Core"]),
         .executableTarget(
             name: "SugarDive", dependencies: ["Core", "Mac", "Audio", "Inference"], path: "Sources/App"),

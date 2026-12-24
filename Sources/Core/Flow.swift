@@ -62,32 +62,6 @@ extension Desk { public var report: String { get async { "" } } }
     public var changed: () -> Void = {}
     /// The phrase is complete. The microphone should start a new one.
     public var transcribed: (String) -> Void = { _ in }
-    /// The same sound is still being heard as English.
-    public var alsoHearing: () -> Bool = { false }
-    private var english: English?
-    /// The sentence that the model makes of both transcripts, begun before the phrase is over.
-    private var joining: (both: String, sentence: Task<String?, Never>)?, joiner: Task<Void, Never>?
-    public func hearingEnglish(_ e: English) {
-        english = e
-        guard !heard.isEmpty, let both = e.both(heard), let world, !world.snapshot.secret,
-            !fits(heard, world)
-        else { return }
-        // The answer to the Chinese words alone is not needed any more, and it would hold this one up.
-        ahead?.answer.cancel()
-        ahead = nil
-        join(both)
-    }
-    /// Has the model put one sentence together. Asking again for the same two costs nothing.
-    @discardableResult private func join(_ both: String) -> Task<String?, Never>? {
-        guard let mind else { return nil }
-        if let joining, joining.both == both { return joining.sentence }
-        joining?.sentence.cancel()
-        // Names that are written in Latin letters are the ones that get lost between the languages.
-        let names = apps.prefix(16) + labels.filter { $0.count <= 24 && $0.allSatisfy(\.isASCII) }.prefix(14)
-        let task = Task { try? await mind.join(both, names: Array(names)) }
-        joining = (both, task)
-        return task
-    }
     public var recognizing: () -> Bool = { false }
     public var phraseEnded: () -> Void = {}
     /// The person asked to stop listening.
@@ -102,6 +76,14 @@ extension Desk { public var report: String { get async { "" } } }
     public var mind: Mind?
     /// An answer that was asked for while the person was still speaking.
     private var ahead: (words: String, scene: Scene, answer: Task<String, Error>)?
+    /// What was said and done lately, for the model.
+    private var talk = Talk()
+    /// The step the model asked for, in its own words, and whether it wants to see the screen again after it.
+    private var chosen: String?, more = false
+    /// Words whose request was stopped because the person went on speaking.
+    private var held: (words: String, at: Double)?
+    /// More steps than this are a loop and not a request.
+    private static let longest = 20
     private let lock = Interlock()
     private var gate = Gate()
     private var rest: String?, stepNumber = 0, queued: String?, retries = 0
@@ -132,7 +114,10 @@ extension Desk { public var report: String { get async { "" } } }
             others = Array(versions.dropFirst())
             return
         }
-        if heard.isEmpty { warm() }
+        if heard.isEmpty {
+            warm()
+            if Reply.of(text) == .request, !Reader.stopTask(text) { interrupt(t) }
+        }
         heard = text
         others = Array(versions.dropFirst())
         lastText = t
@@ -145,7 +130,21 @@ extension Desk { public var report: String { get async { "" } } }
         changed()
         if settled { tick(t) }
     }
-    /// The last steps, for the model: the words, what was done, and where that led.
+    /// Somebody who goes on speaking wants something else, or has not finished. What is only being thought about is
+    /// thrown away, but its words are kept. A step that is already on its way ends, and nothing follows it.
+    private func interrupt(_ t: Double) {
+        switch gate.phase {
+        case .planning:
+            let first = goal == nil && stepNumber == 0 ? said : ""
+            talk.drop()
+            trace("INTERRUPTED, somebody speaks again")
+            cancel("")
+            if !first.isEmpty { held = (first, t) }
+        case .executing, .verifying: (rest, more) = (nil, false)
+        default: break
+        }
+    }
+    /// The last steps, for the questions: what was asked and answered.
     private var context = TurnContext()
     public var diagnostic: (String) -> Void = { _ in }
     /// Set while tracing. Gets everything that was seen and decided, including the text on screen.
@@ -162,17 +161,12 @@ extension Desk { public var report: String { get async { "" } } }
     private var proposedByModel = false
     private var goal: Goal?
     private var paused: Goal?
-    private var said = "", past = [(words: String, done: String, title: String?)]()
+    private var said = ""
     private func scene(_ w: World, query: String? = nil) -> Scene {
         if let goal {
             return Scene(w, limit: w.snapshot.elements.count > 80 ? 110 : 70, past: Array(goal.history.suffix(5)), goal: goal.request)
         }
-        return Scene(
-            w,
-            past: past.map { p in
-                "「\(p.words.prefix(60))」 → \(p.done.prefix(65))"
-                    + (p.title.map { " → 到了「\($0.prefix(24))」" } ?? "")
-            } + context.dialogue, query: query.flatMap { TurnContext.contextual($0) || w.snapshot.elements.count > 70 ? $0 : nil })
+        return Scene(w, query: query)
     }
     /// What is on screen, for the speech recognizer. Knowing the names makes them much easier to hear.
     public private(set) var labels = [String](), apps = [String]()
@@ -192,7 +186,6 @@ extension Desk { public var report: String { get async { "" } } }
                 {
                     $0.names.prefix(2).flatMap { [$0, $0.split(separator: " ").last.map(String.init) ?? $0] }
                 }.filter { seen.insert(key($0)).inserted }
-                if let n = past.indices.last, past[n].title == nil { past[n].title = world.snapshot.title }
                 if !world.snapshot.secret && goal == nil { mind?.look(scene(world)) }
             }
             if !heard.isEmpty {
@@ -232,7 +225,8 @@ extension Desk { public var report: String { get async { "" } } }
             let steady = t - lastText
             let typing = !Reader.typing(heard).isEmpty || !Reader.search(heard).isEmpty
             // An ASR segment or a successful prediction is not an end-of-turn signal.
-            if quiet > 0.25, !typing, !complete, !Reader.question(heard) { think(ahead: heard) }
+            // Before the pause its last words are still missing.
+            if settled, !typing, !complete, !Reader.question(heard) { think(ahead: heard) }
             let wait = Reader.searchPrefix(heard) ? 2.0 : typing || Reader.bare(heard) ? 1.35 : complete ? 0.85 : 1.1
             if quiet >= wait, steady >= 0.25 {
                 if recognizing() {
@@ -241,8 +235,6 @@ extension Desk { public var report: String { get async { "" } } }
                         phraseEnded()
                         cancel("没能听完整句，请再说一次")
                     }
-                } else if !complete, alsoHearing() {
-                    // It is given up after a moment by the microphone.
                 } else if settled || steady >= 0.5 {
                     finish()
                 }
@@ -259,17 +251,19 @@ extension Desk { public var report: String { get async { "" } } }
         }
     }
     private func think(ahead words: String) {
-        guard let mind, let world, !world.snapshot.secret, ahead?.words != words, english?.both(words) == nil, !Reader.bare(words),
+        guard let mind, let world, !world.snapshot.secret, !Reader.bare(words), held == nil,
             !Reply.noise(words), [.idle, .verifying].contains(gate.phase)
         else { return }
+        let whole = talk.text(adding: Reader.command(words))
+        guard ahead?.words != whole else { return }
         ahead?.answer.cancel()
         let scene = self.scene(world, query: words)
-        trace("AHEAD the model is asked about「\(words)」before the phrase is over")
-        let answer = Task { try await mind.think(scene, words) }
-        ahead = (words, scene, answer)
+        trace("AHEAD the model is asked about「\(whole)」before the phrase is over")
+        let answer = Task { try await mind.think(scene, whole) }
+        ahead = (whole, scene, answer)
     }
     public func discardSpeech() {
-        english = nil
+        held = nil
         heard = ""
         others = []
         draft = nil
@@ -279,25 +273,26 @@ extension Desk { public var report: String { get async { "" } } }
         ahead = nil
         changed()
     }
-    /// What the model makes of the words, and what is left to do after it.
-    private func decide(_ text: String, _ w: World) async throws -> (Outcome?, rest: String?) {
+    private struct Judged { let outcome: Outcome?, step: String, more: Bool }
+    /// What the model makes of the words. `whole` is what it reads: the words with what came before them.
+    private func decide(_ text: String, _ w: World, _ whole: String) async throws -> Judged {
         do {
-            let result = try await interpret(text, w)
-            trace("JUDGED the model's answer → \(Trace.outcome(result.0))\(result.rest.map { "\n  left to do:「\($0)」" } ?? "")")
+            let result = try await interpret(text, w, whole)
+            trace("JUDGED the model's answer → \(Trace.outcome(result.outcome))\(result.more ? "\n  and another look after it" : "")")
             return result
         } catch {
             trace("JUDGED no usable answer: \(error)")
             throw error
         }
     }
-    private func interpret(_ text: String, _ w: World) async throws -> (Outcome?, rest: String?) {
+    private func interpret(_ text: String, _ w: World, _ whole: String) async throws -> Judged {
         guard let mind else { throw Problem.unavailable }
-        if let tab = Finder(w).behind(text) { return (.act(tab), "关闭标签页") }
         // The page may have moved on a little since the question was asked, which does not matter as long as the
         // chosen thing is still there. That is checked before it is used.
         let current = self.scene(w, query: text)
-        let spoken = text.lowercased()
-        let early = ahead?.words == text && ahead?.scene == current ? ahead : nil
+        // In a later step the words are those of the whole request.
+        let spoken = (whole == talk.text ? talk.request : text).lowercased().replacingOccurrences(of: "输入法", with: "")
+        let early = ahead?.words == whole && ahead?.scene == current ? ahead : nil
         if early == nil { ahead?.answer.cancel() }
         ahead = nil
         var scene = current
@@ -307,48 +302,44 @@ extension Desk { public var report: String { get async { "" } } }
         if let early {
             answer = try await early.answer.value
         } else {
-            answer = try await mind.think(scene, text)
+            answer = try await mind.think(scene, whole)
         }
         let step = try Step(answer)
+        let line = answer.split(separator: "\n").first.map(String.init) ?? answer
+        func judged(_ outcome: Outcome?, more: Bool = false) -> Judged { Judged(outcome: outcome, step: line, more: more) }
         if step.action == "search", Reader.search(text).isEmpty, Reader.siteSearch(text) == nil,
-           !["搜", "查找", "找找", "帮我找", "查一下", "search", "look up"].contains(where: spoken.contains) {
-            return (.blocked("没有听到搜索指令，已停下"), nil)
+           !["搜", "查", "找", "search", "look up", "find"].contains(where: spoken.contains) {
+            return judged(.blocked("没有听到搜索指令，已停下"))
         }
         if step.action == "scroll",
            !["滑", "滚", "翻", "往下", "往上", "向下", "向上", "往左", "往右", "下面", "上面", "顶部", "底部", "最底", "下一页", "上一页", "scroll", "page up", "page down"].contains(where: spoken.contains) {
-            return (.blocked("没听清滚动方向，已停下"), nil)
+            return judged(.blocked("没听清滚动方向，已停下"))
         }
         if step.action == "key", ["cmd+w", "cmd+q"].contains(step.text.lowercased()),
            ["打开", "访问", "前往"].contains(where: spoken.contains),
            !["关", "退出"].contains(where: spoken.contains) {
-            return (.blocked("没有找到要打开的目标"), nil)
+            return judged(.blocked("没有找到要打开的目标"))
         }
-        if step.action == "say" { return (.say(Reader.checkedReply(step.text)), nil) }
+        if step.action == "say" { return judged(.say(Reader.checkedReply(step.text))) }
         if step.action == "type", Reader.typing(text).isEmpty,
-           !["输入","填入","打字","写入","键入","type ","enter "].contains(where: spoken.contains) {
-            return (.blocked("没有明确要求输入文字，已停下"), nil)
+           !["输入", "填", "打字", "打上", "打个", "打一", "打出", "写", "键入", "type ", "enter ", "write "].contains(where: spoken.contains) {
+            return judged(.blocked("没有明确要求输入文字，已停下"))
         }
-        if step.action == "quit", !["退出","关闭应用","关掉应用","quit"].contains(where: spoken.contains) {
-            return (.blocked("未指定要退出的应用"), nil)
+        if step.action == "quit", !["退", "关", "quit", "close", "exit"].contains(where: spoken.contains) {
+            return judged(.blocked("未指定要退出的应用"))
         }
         if step.action == "slide", let spot = step.to, !step.unnamed.isEmpty,
             let slider = Finder(w).progressSlider {
-            return (.act(Plan(Action(.slide, text: spot), slider)), nil)
+            return judged(.act(Plan(Action(.slide, text: spot), slider)), more: step.more)
         }
         for what in step.unnamed {
-            if step.action == "slide", let jump = Finder(w).seek(step.to ?? "") { return (jump, step.rest) }
+            if step.action == "slide", let jump = Finder(w).seek(step.to ?? "") { return judged(jump, more: step.more) }
             guard let e = try await locate(String(what.dropFirst()), w) else {
-                return (.say("没看到「\(what.dropFirst())」"), nil)
+                return judged(.say("没看到「\(what.dropFirst())」"))
             }
             scene.targets.append((what, e))
         }
-        let more = step.rest?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let outcome = Finder(w, last: last?.target).take(step, scene, text)
-        // The same words again only make sense somewhere else.
-        var moved = false
-        if case .act(let p) = outcome, p.action.op == .open, p.target?.id != w.front?.id { moved = true }
-        let supplied = !more.isEmpty && key(text).contains(key(more))
-        return (outcome, !supplied || (more == text && !moved) ? nil : more)
+        return judged(Finder(w, last: last?.target).take(step, scene, text), more: step.more)
     }
     /// Something that the list does not name, but that is there under another name or as text in the picture.
     private func locate(_ what: String, _ w: World) async throws -> Element? {
@@ -380,45 +371,24 @@ extension Desk { public var report: String { get async { "" } } }
             others = Array(final.dropFirst())
         }
         guard !heard.isEmpty else { return }
-        var versions = Transcript.alternatives([heard] + others, apps: apps)
-        let foreign = english, plain = heard
-        english = nil
-        if let foreign {
-            trace("ENGLISH「\(foreign.text)」 surer=\(foreign.surer) goes first=\(foreign.leads) request=\(foreign.request)")
-            versions = foreign.joining(versions, names: apps + labels)
-        }
+        let versions = Transcript.alternatives([heard] + others, apps: apps)
         // Recognition is less sure than the screen. Take the first version that makes sense here.
         var text = world.map { sensible(versions, $0) } ?? heard
-        // Neither means anything exact here. A whole English request is then for the model to understand.
-        if let foreign, foreign.leads || foreign.request, text != foreign.text, let world, !fits(text, world) {
-            text = foreign.text
-        }
         trace("HEARD「\(text)」 of \(versions.count) versions: \(versions.joined(separator: " / "))")
-        let shown = foreign != nil && versions.contains(text) ? text : versions.first ?? text
+        // They went on speaking before the first half was done, so both halves are one request.
+        var whole = false
+        if let first = held, now() - first.at < 20, Reply.of(text) == .request, !Reader.stopTask(text), !Reader.question(text) {
+            text = Transcript.join([[first.words], [text]])[0]
+            whole = true
+        }
+        held = nil
         heard = ""
         others = []
         settled = false
         draft = nil
-        transcribed(shown)
+        transcribed(text)
         phraseEnded()
-        joiner?.cancel()
-        // What the rules understand is done at once. Otherwise the model first makes one sentence of both.
-        guard let world, [.idle, .verifying].contains(gate.phase), !fits(text, world),
-            let both = foreign?.both(plain), let sentence = join(both)
-        else {
-            submit(text, spoken: true, versions: versions)
-            return
-        }
-        let epoch = gate.epoch
-        say("正在整理这句话…")
-        joiner = Task {
-            let whole = await sentence.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !Task.isCancelled, epoch == gate.epoch else { return }
-            trace("JOINED「\(whole)」 out of\n\(both)")
-            let result = whole.isEmpty ? text : whole
-            transcribed(result)
-            submit(result, spoken: true, versions: [result])
-        }
+        submit(text, spoken: true, versions: whole ? [text] : versions)
     }
     private func sensible(_ versions: [String], _ w: World) -> String {
         if let first = versions.first, Reader.question(first) || !Reader.search(first).isEmpty || Reader.searchPrefix(first) { return first }
@@ -502,6 +472,10 @@ extension Desk { public var report: String { get async { "" } } }
             return
         }
         switch Reply.of(text) {
+        case .confirm where ticket != nil && !["确定", "确认", "confirm"].contains(where: key(text).hasPrefix):
+            // Only deleting and paying are asked about, and 好 or 对 is said too easily for that.
+            changed()
+            return
         case .confirm where ticket != nil:
             // From somewhere else in the room, or from a video.
             if spoken, faint() { changed() } else { confirm() }
@@ -526,8 +500,8 @@ extension Desk { public var report: String { get async { "" } } }
             cancel(had ? "那是哪一个？说位置或名字" : "请再说一次")
             return
         case .again(let n) where !lastPhrase.isEmpty:
-            goal = nil
-            rest = nil
+            (goal, rest, more, stepNumber) = (nil, nil, false, 0)
+            talk.begin(lastPhrase)
             start(lastPhrase, times: n)
             return
         case .numbers:
@@ -556,9 +530,9 @@ extension Desk { public var report: String { get async { "" } } }
             since = now()
             let epoch = gate.epoch
             Task {
-                let step = try? await self.decide(text, world)
+                let step = try? await self.decide(text, world, self.talk.text(adding: text))
                 guard epoch == self.gate.epoch else { return }
-                if step?.0 != nil {
+                if step?.outcome != nil {
                     self.begin(text, spoken: true, versions: versions)
                 } else {
                     self.changed()
@@ -590,29 +564,37 @@ extension Desk { public var report: String { get async { "" } } }
     private func begin(_ text: String, spoken: Bool, versions: [String]) {
         paused = nil
         goal = nil
-        let (first, more) = Reply.steps(text)
-        if mind != nil, more == nil, Reader.siteSearch(first) == nil, Goal.matches(first) {
+        talk.begin(text)
+        var (first, tail) = Reply.steps(text)
+        // Steps that need no thought are done one after the other. Anything else is one request for the model, which
+        // looks at the screen after every step.
+        if mind != nil, tail != nil, !(world.map { clear(answer(first, $0, guesses: false).0) } ?? false) {
+            (first, tail) = (text, nil)
+        }
+        if mind != nil, tail == nil, Reader.siteSearch(first) == nil, Goal.matches(first) {
             goal = Goal(request: first)
             trace("ROUTE a goal: the model picks one step after the other")
             ahead?.answer.cancel()
             ahead = nil
         }
-        rest = more
+        (rest, more) = (tail, false)
         stepNumber = 0
         retries = 0
-        start(first, spoken: spoken, versions: more == nil && !versions.isEmpty ? versions : [first])
+        start(first, spoken: spoken, versions: tail == nil && !versions.isEmpty ? versions : [first])
     }
-    private func start(_ text: String, times: Int = 1, spoken: Bool = false, versions: [String] = []) {
+    /// `again` is another look at the screen for the same request, which only the model can do.
+    private func start(_ text: String, times: Int = 1, spoken: Bool = false, versions: [String] = [], again: Bool = false) {
         // The target on offer, so that 另一个 can leave it out.
         let offered = ticket?.plan
         received = now()
         reset(.planning)
         if let offered { last = offered }
         proposedByModel = false
+        chosen = nil
         planningStatus = "正在读取界面"
         answering = false
         message = text
-        said = text
+        said = talk.request.isEmpty ? text : talk.request
         changed()
         let epoch = gate.epoch
         let first = stepNumber == 0
@@ -627,9 +609,23 @@ extension Desk { public var report: String { get async { "" } } }
                 let review = TurnContext.contextual(text) || Reader.question(text) || explicitSearch != nil
                 var w = try await desk.look(fresh: !first || review, wide: wide)
                 try check(epoch)
+                for _ in 0..<12 where again && w.snapshot.loading {
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                    w = try await desk.look(fresh: true, wide: false)
+                    try check(epoch)
+                }
                 let screen = w.snapshot
                 context.observe(screen)
                 traceScreen(w)
+                if again {
+                    guard !screen.secret else { return cancel("密码输入中，已停下") }
+                    trace("ROUTE the model: step \(stepNumber + 1) of the same request")
+                    progressing("正在思考下一步")
+                    guard let found = try await understood(text, w, epoch) else { return cancel("没有想出下一步，已停下") }
+                    proposedByModel = true
+                    present(found, world ?? w)
+                    return
+                }
                 if !screen.secret, goal == nil {
                     let finder = Finder(w)
                     let k = key(text)
@@ -673,16 +669,17 @@ extension Desk { public var report: String { get async { "" } } }
                                 input = supplemented
                             }
                         }
-                        let scene = Scene(input, past: past.suffix(3).map { $0.words + " → " + $0.done } + context.dialogue, query: text, question: true)
+                        let scene = Scene(input, past: talk.lines.suffix(3) + context.dialogue, query: text, question: true)
                         let ocrCount = input.snapshot.elements.filter { $0.role == "OCR" }.count
                         diagnostic("question elements=\(screen.elements.count) partial=\(screen.partial) ocr=\(ocrCount) selected=\(scene.targets.count) text=\(scene.targets.filter { $0.element.kind == .text }.count)")
                         trace(Trace.offered(scene, input))
                         let reply = try await mind.think(scene, text)
                         try check(epoch)
                         let step = try Step(reply)
-                        guard step.action == "say", step.rest == nil else { throw Problem.invalid }
+                        guard step.action == "say" else { throw Problem.invalid }
                         let replyText = Reader.limitScreenClaim(text, reply: Reader.checkedReply(step.text))
                         context.remember(text, replyText)
+                        talk.drop()
                         cancel(replyText)
                         answering = true
                         changed()
@@ -731,6 +728,11 @@ extension Desk { public var report: String { get async { "" } } }
                     }
                 }
                 trace(clear(outcome) ? "ROUTE rules: every word is explained" : "ROUTE the model: the rules are not sure")
+                if mind != nil, !clear(outcome), let tab = Finder(w).behind(text) {
+                    // It is shown before it goes.
+                    rest = "关闭标签页"
+                    return present(.act(tab), w)
+                }
                 if mind != nil, !clear(outcome) { progressing("正在思考下一步") }
                 if mind != nil, !clear(outcome), let found = try await understood(text, w, epoch) {
                     proposedByModel = true
@@ -792,7 +794,9 @@ extension Desk { public var report: String { get async { "" } } }
         }
     }
     private func completeNavigation(_ title: String) {
-        if let goal { past = past.suffix(4) + [(goal.request, "已定位", title)] }
+        if goal != nil {
+            talk.did("找到「\(title.prefix(24))」")
+        }
         cancel("当前页面「" + String(title.prefix(60)) + "」✓")
     }
 
@@ -838,7 +842,7 @@ extension Desk { public var report: String { get async { "" } } }
         }
         try check(epoch)
         trace("GOAL next step: \(answer)")
-        guard now() < task.deadline, let step = try? Step(answer), step.rest == nil else {
+        guard now() < task.deadline, let step = try? Step(answer) else {
             return cancel("没有可靠的下一步，已停下")
         }
         if step.action == "ask" { return cancel("请补充：" + step.text) }
@@ -878,26 +882,46 @@ extension Desk { public var report: String { get async { "" } } }
     /// model to ask, so that the plain ways can go on.
     private func understood(_ text: String, _ first: World, _ epoch: Int) async throws -> Outcome? {
         var w = first
+        var kept: Outcome?
         for again in [false, true] {
             if again {
                 w = try await desk.look(fresh: true, wide: false)
                 trace("RETRY on a fresh copy of the screen")
                 traceScreen(w)
             }
-            guard let (outcome, more) = try? await decide(text, w) else {
+            guard let judged = try? await decide(text, w, talk.text) else {
                 try check(epoch)
-                return nil
+                return kept
             }
             try check(epoch)
             world = w
-            guard let outcome else { return .unknown(Miss(phrase: text, name: text, verb: false)) }
-            if case .blocked = outcome, !again { continue }
+            guard let outcome = judged.outcome else {
+                // Nothing is left to do.
+                if stepNumber > 0 { return .say((last?.words ?? "") + " ✓") }
+                return .unknown(Miss(phrase: text, name: text, verb: false))
+            }
+            // One more try, which knows what went wrong with the first one.
+            kept = outcome
+            switch outcome {
+            case .blocked(let why) where !again:
+                talk.failed(judged.step, String(why.prefix(16)))
+                continue
+            case .say where !again && judged.step.contains(" ?") && !judged.step.hasPrefix("say"):
+                talk.failed(judged.step, "没找到")
+                continue
+            // It was answered, so the words are done with.
+            case .say: talk.drop()
+            default: break
+            }
             // An app that has just come up may not show its search field yet.
             if searching(outcome), !again {
                 try await Task.sleep(nanoseconds: 700_000_000)
                 continue
             }
-            if let more { rest = rest.map { "\(more)，然后\($0)" } ?? more }
+            chosen = judged.step
+            more = judged.more
+            // It knows about everything that was said, so nothing is left over for later.
+            rest = nil
             lastPhrase = text
             if case .act(let p) = outcome, let e = p.target, e.place == .window, !e.label.isEmpty {
                 // So that 左边那个 or 另一个 can go on from here.
@@ -1025,15 +1049,11 @@ extension Desk { public var report: String { get async { "" } } }
             choices = []
             let generated = proposedByModel || goal != nil
             trace("PLAN \(Trace.plan(p)), chosen by \(generated ? "the model" : "rules or the person")")
-            let deletion = p.action.chord.map { ["delete", "forwarddelete"].contains($0.key) } == true
-            let focused = s.get(s.focus)
-            let searchReturn = p.action.chord?.key == "return" && p.action.chord?.mods.isEmpty == true
-                && (focused?.role == "AXSearchField" || focused?.names.contains { ["搜索", "search"].contains(key($0)) } == true)
             if p.action.op == .web, Finder(w).onPage, Plan.address(p.action.text ?? "") == nil,
                !["全网","上网","浏览器","网页搜索","网上搜"].contains(where: said.contains) {
                 return cancel("未找到明确的站内搜索目标，未向外搜索")
             }
-            if (p.grave && !searchReturn) || (generated && deletion) {
+            if p.grave {
                 ask(p)
             } else if generated && ungrounded(p) {
                 cancel("无法从原话核实操作内容，请说出具体内容")
@@ -1119,6 +1139,7 @@ extension Desk { public var report: String { get async { "" } } }
                 ticket = nil
                 last = plan
                 world = nil
+                if goal == nil { talk.did(chosen ?? plan.step) }
 
                 let opening = plan.action.op == .open
                 say(opening ? "正在\(plan.words)…" : plan.words)
@@ -1130,6 +1151,7 @@ extension Desk { public var report: String { get async { "" } } }
                 trace("WINDOW \(echo) \(Int((now() - acted) * 1000)) ms after the action")
                 try check(t.epoch)
                 if case .waiting(let why) = echo { return cancel(why) }
+                if goal == nil { talk.saw(plan.effect(echo)) }
                 if goal != nil, queued == nil {
                     let after = try await desk.look(fresh: true, wide: false)
                     try check(t.epoch)
@@ -1155,6 +1177,14 @@ extension Desk { public var report: String { get async { "" } } }
                     goOn(next)
                     return
                 }
+                if more, rest == nil {
+                    more = false
+                    context.performed(plan, on: t.snapshot)
+                    guard stepNumber < Flow.longest else { return cancel("做了 \(stepNumber) 步还没做完，先停下") }
+                    stepNumber += 1
+                    start(talk.request, again: true)
+                    return
+                }
                 if echo == .silent, !quiet(plan) || rest != nil {
                     rest = nil
                     say(opening ? "\(plan.words)，但它一直没出现" : "\(plan.words)，但没看到窗口有反应")
@@ -1162,7 +1192,6 @@ extension Desk { public var report: String { get async { "" } } }
                 }
                 if echo != .silent {
                     context.performed(plan, on: t.snapshot)
-                    past = past.suffix(4) + [(said, plan.words, nil)]
                 }
                 if rest == nil { warm() }
                 if rest != nil, stepNumber >= 8 { return cancel("达到步数上限，仍有步骤未完成") }
@@ -1184,7 +1213,12 @@ extension Desk { public var report: String { get async { "" } } }
                 if p == .stale, gate.phase == .preview, !lastPhrase.isEmpty, retries < 2 {
                     // It moved between showing and doing. Find it again and ask again.
                     retries += 1
-                    start(lastPhrase)
+                    start(lastPhrase, again: stepNumber > 0 && rest == nil && goal == nil)
+                } else if let step = chosen, goal == nil, p != .denied, retries < 1 {
+                    // The model gets one more try, and is told what did not work.
+                    retries += 1
+                    talk.failed(step, "没有反应")
+                    start(talk.request, again: true)
                 } else {
                     cancel(
                         p == .denied
@@ -1249,13 +1283,12 @@ extension Desk { public var report: String { get async { "" } } }
     // MARK: Ending
 
     public func cancel(_ note: String = "已取消") {
-        joiner?.cancel()
         reset(.idle)
         goal = nil
         paused = nil
         ahead?.answer.cancel()
         ahead = nil
-        rest = nil
+        (rest, more) = (nil, false)
         queued = nil
         say(note)
     }

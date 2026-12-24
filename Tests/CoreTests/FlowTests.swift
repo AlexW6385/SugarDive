@@ -71,7 +71,10 @@ extension Flow {
     await f.tell("确定")
     #expect(d.done.count == 2)
     await f.tell("点删除")
+    // 好的 is said too easily to delete something.
     await f.tell("好的")
+    #expect(d.done.count == 2 && f.ticket != nil)
+    await f.tell("确定")
     #expect(d.done.last == "press 99")
 }
 @MainActor @Test func followUpsKeepTheRequest() async {
@@ -237,12 +240,12 @@ extension Flow {
 }
 @MainActor @Test func theClosestNameIsTaken() async {
     let (f, d) = make([
-        Element(1, "AXButton", ["注销账户"], box(10, 10)), Element(2, "AXButton", ["蓝牙"], box(10, 90)),
+        Element(1, "AXButton", ["删除账户"], box(10, 10)), Element(2, "AXButton", ["蓝牙"], box(10, 90)),
     ])
     await f.tell("点那个南牙")
     #expect(d.done == ["press 2 ?"])
-    await f.tell("点注销账号")
-    #expect(f.message.hasPrefix("要点击「注销账户」吗") && d.done.count == 1)
+    await f.tell("点删除账号")
+    #expect(f.message.hasPrefix("要点击「删除账户」吗") && d.done.count == 1)
 }
 @MainActor @Test func oldAnswersNeverRun() async {
     let (f, d) = make()
@@ -345,12 +348,12 @@ extension Flow {
     f.hearing(["嗯嗯"], settled: true, at: now())
     f.tick(now() + 2)
     #expect(f.ticket != nil && d.done.isEmpty)
-    // 好的 from the other end of the room does not count, from the person it does.
+    // 确定 from the other end of the room does not count, from the person it does.
     f.faint = { true }
-    await f.tell("好的")
+    await f.tell("确定")
     #expect(f.ticket != nil && d.done.isEmpty)
     f.faint = { false }
-    await f.tell("好的")
+    await f.tell("确定")
     #expect(d.done == ["press 99"])
 }
 @MainActor @Test func repeating() async {

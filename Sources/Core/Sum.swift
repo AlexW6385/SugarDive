@@ -8,6 +8,7 @@ enum Sum {
         for w in ["^(请|帮我|给我)*(再)?(算算|算一算|算一下|计算一下|计算|算)?", "(等于)?(是)?(多少|几)?$"] {
             k = k.replacingOccurrences(of: w, with: "", options: .regularExpression)
         }
+        k = Transcript.digits(k)
         for (w, sign) in [
             ("除以", "/"), ("乘以", "*"), ("加上", "+"), ("减去", "-"), ("乘", "*"), ("加", "+"), ("减", "-"),
         ] {

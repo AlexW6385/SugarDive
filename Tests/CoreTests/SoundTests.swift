@@ -69,20 +69,6 @@ import Testing
     await hear(["打开所有"])
     #expect(flow.choices.isEmpty && flow.message.hasPrefix("没"))
 }
-@MainActor @Test func theGuessWhileSpeakingCounts() async {
-    func f(_ final: String, _ guess: String?) -> [String] {
-        Transcript.final(final.components(separatedBy: "/"), after: guess)
-    }
-    #expect(f("切换到处用/切换到用", "切换到Chrome") == ["切换到处用", "切换到用", "切换到Chrome"])
-    // Only the beginning, the same, a verb alone, or far too short.
-    for (final, guess) in [
-        ("退出计算器", "退出计算"), ("往下滚/往下拐", "往下拐"), ("打卡备忘录", "打开"), ("在备注里输入你好", "在被"), ("点分享", nil), ("点分享", ""),
-    ] as [(String, String?)] {
-        #expect(f(final, guess) == final.components(separatedBy: "/"), "\(final)")
-    }
-    let (g, done) = await say(f("切换到处用/切换到所有/切换到", "切换到Safari"))
-    #expect(done == ["open Safari"], "\(g.message)")
-}
 @MainActor @Test func aLostFirstSyllableIsMadeUpFor() async {
     let plain = [Element(1, "AXButton", ["分享"], box(10, 10))]
     for (heard, want) in [("回去/去", "open Safari ?"), ("建标签页", "press New Tab ?"), ("示编号", "nothing")] {
@@ -155,14 +141,24 @@ import Testing
     #expect(taken == ["点一首歌: 下一首 ✓"], "\(taken.joined(separator: "\n"))")
 }
 
-@Test func speechHintsReserveRoomForLongMixedNames() {
-    let labels = (1...80).map { "列表项\($0)" } + ["Purple Planet Archive", "bad\nlabel"]
-    let hints = Transcript.expected(labels, apps: ["Atlas Studio", "atlas studio"])
-    #expect(hints.count <= 100)
-    #expect(hints.contains("Purple Planet Archive"))
-    #expect(hints.contains("打开Atlas Studio"))
-    #expect(Set(hints.map { $0.lowercased() }).count == hints.count)
-    #expect(!Transcript.expected(labels, after: "打开").contains("bad\nlabel"))
+@Test func namesAreSpelledAsTheRecognizerWritesThem() {
+    let hints = Transcript.hints(["Purple Planet Archive", "点赞（12）", "a", "收藏"], apps: ["SugarDive", "sugardive"]).components(separatedBy: "/")
+    #expect(hints.prefix(3) == ["SUGAR DIVE", "打 开 SUGAR DIVE", "切 换 到 SUGAR DIVE"])
+    #expect(hints.contains("PURPLE PLANET ARCHIVE") && hints.contains("点 赞") && hints.contains("收 藏") && !hints.contains("A"))
+    #expect(Transcript.hints((1...300).map { n in "name " + String(repeating: "x", count: n % 20 + 1) + String(repeating: "y", count: n / 20) }, apps: []).components(separatedBy: "/").count <= 120)
+}
+@Test func transcriptsAreWrittenAsPeopleWrite() {
+    let names = ["SugarDive", "GitHub", "Google Chrome", "Chrome", "收藏"]
+    for (raw, want) in [
+        ("打开 GITHUB 找到 SUGAR DIVE 这个项目", "打开GitHub找到SugarDive这个项目"), ("OPEN GOOGLE CHROME", "open Google Chrome"),
+        ("NO I MEAN THE LEFT ONE", "no I mean the left one"), ("往下翻", "往下翻"), ("", ""),
+    ] { #expect(Transcript.tidy(raw, names: names) == want) }
+}
+@Test func sumsAreSpokenInWords() {
+    for (q, a) in [("二十加三十是几", "20+30"), ("一百五乘以三", "150*3"), ("一千零二加九", "1002+9"), ("三点五加二", "3.5+2")] {
+        #expect(Sum.said(q) == a, "\(q)")
+    }
+    for q in ["点一下加号", "三国", "第二个"] { #expect(Sum.said(q) == nil, "\(q)") }
 }
 
 @Test func spacesCanChangeOnlyForAnUnambiguousSpokenAppName() {

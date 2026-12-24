@@ -1,6 +1,6 @@
 # SugarDive
 
-Operate your Mac by voice, in Chinese, English or both. Speech recognition and the language model run on the Mac itself. No account, no API key, no cost per use.
+Operate your Mac by voice, in Chinese, English or both. Speech recognition (X-ASR, one model for both languages) and the language model run on the Mac itself. No account, no API key, no cost per use.
 
 **[中文](#中文)** · [How it works](DESIGN.md) · [Status and measurements](docs/STATUS.md)
 
@@ -17,8 +17,8 @@ You need a Mac with Apple silicon, macOS 14 or later and about 4 GB of free spac
 
 1. Download **[SugarDive.zip](https://github.com/AlexW6385/SugarDive/releases/latest/download/SugarDive.zip)**, open it and move SugarDive to Applications.
 2. Open it. The app is not notarized by Apple, so macOS stops it the first time: go to System Settings › Privacy & Security, scroll down and choose **Open Anyway**.
-3. It downloads its model once (2.6 GB) and shows the progress. If you quit in between, it goes on from there.
-4. Click the microphone and allow Accessibility, Microphone and Speech Recognition. Input Monitoring (stops when you take over the mouse) and Screen Recording (reads text that has no label) are optional.
+3. It downloads its models once (2.8 GB) and shows the progress. If you quit in between, it goes on from there.
+4. Click the microphone and allow Accessibility and Microphone. Input Monitoring (stops when you take over the mouse) and Screen Recording (reads text that has no label) are optional.
 
 To build it yourself, install Apple's command line tools (`xcode-select --install`), clone this repository and run `Scripts/setup`.
 
@@ -37,7 +37,7 @@ Click the microphone on the card and speak.
 | No name on it | 显示编号, then say the number |
 | Stop | 停止 · 取消 |
 
-Deleting, sending and paying wait for a 「确定」. More in the [guide](docs/USAGE.md) (Chinese).
+Only deleting and paying wait for a 「确定」. Everything else runs at once. More in the [guide](docs/USAGE.md) (Chinese).
 
 ## Privacy
 
@@ -45,7 +45,7 @@ Audio, screen content and transcripts stay on the Mac. Password fields are not r
 
 ## 中文
 
-用语音操作 Mac，中文、英文、混着说都可以。语音识别和语言模型都在本机运行，不用账号，不用 API，不花钱。
+用语音操作 Mac，中文、英文、混着说都可以。语音识别（X-ASR，一个模型听两种语言）和语言模型都在本机运行，不用账号，不用 API，不花钱。
 
 - **不挑应用**：读取 macOS 辅助功能列出的控件，没有「支持列表」。
 - **能快就快**：「点分享」「往下翻」这类指令走规则，几毫秒完成，其余交给小模型。
@@ -60,15 +60,15 @@ Audio, screen content and transcripts stay on the Mac. Password fields are not r
 
 1. 下载 **[SugarDive.zip](https://github.com/AlexW6385/SugarDive/releases/latest/download/SugarDive.zip)**，解压后把 SugarDive 拖进「应用程序」。
 2. 打开它。应用没有做苹果公证，第一次会被系统拦下：到「系统设置 › 隐私与安全性」，往下滚动，点**仍要打开**。
-3. 它会自动下载一次模型（2.6 GB）并显示进度，中途退出下次会接着下。
-4. 点麦克风，按提示允许辅助功能、麦克风和语音识别。输入监控（你动鼠标时自动停下）和屏幕录制（识别没有名字的文字）可选。
+3. 它会自动下载一次模型（2.8 GB）并显示进度，中途退出下次会接着下。
+4. 点麦克风，按提示允许辅助功能和麦克风。输入监控（你动鼠标时自动停下）和屏幕录制（识别没有名字的文字）可选。
 
 想自己编译：装好苹果命令行工具（`xcode-select --install`），下载仓库后运行 `Scripts/setup`。
 
-点卡片上的麦克风就可以说话。叫不出名字的按钮，说「显示编号」再报数字。删除、发送、付款会等你说「确定」。完整说明见[使用说明](docs/USAGE.md)。
+点卡片上的麦克风就可以说话。叫不出名字的按钮，说「显示编号」再报数字。只有删除和付款会等你说「确定」，其余直接执行。完整说明见[使用说明](docs/USAGE.md)。
 
 声音、屏幕内容和转写都留在本机，不读取密码框。会话日志在 `~/Library/Logs/SugarDive/`，含转写和部分窗口文字，分享前请检查。
 
 ## License
 
-[MIT](LICENSE). The model and llama.cpp are downloaded separately and have their own licenses.
+[MIT](LICENSE). The models, llama.cpp and sherpa-onnx are downloaded separately and have their own licenses.

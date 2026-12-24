@@ -27,12 +27,11 @@ for product in SugarDive Lab; do
 <key>CFBundleIdentifier</key><string>io.github.AlexW6385.SugarDive.$product</string>
 <key>CFBundleExecutable</key><string>$product</string>
 <key>CFBundleName</key><string>$product</string>
-<key>CFBundleVersion</key><string>3</string>
-<key>CFBundleShortVersionString</key><string>0.3.0</string>
+<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleShortVersionString</key><string>0.4.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSMicrophoneUsageDescription</key><string>只在你开启听写时采集声音。</string>
-<key>NSSpeechRecognitionUsageDescription</key><string>只在这台 Mac 上识别中文指令，不联网。</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST

@@ -1,0 +1,80 @@
+[
+  {"app": "Google Chrome", "title": "孙楠《拯救》百万豪装录音棚大声听_哔哩哔哩_bilibili", "items": [{"role": "Tab", "name": "哔哩哔哩 (゜-゜)つロ 干杯~-bilibili", "x": 0.5, "y": 0.1}, {"role": "Button", "name": "收藏", "x": 0.912, "y": 0.118}, {"role": "Button", "name": "历史", "x": 0.916, "y": 0.124}, {"role": "Button", "name": "投稿", "x": 0.92, "y": 0.1}, {"role": "Button", "name": "稿件举报", "x": 0.924, "y": 0.906}, {"role": "Button", "name": "记笔记", "x": 0.9, "y": 0.912}, {"role": "Button", "name": "充电", "x": 0.904, "y": 0.118}, {"role": "Button", "name": "展开合集详情", "x": 0.908, "y": 0.524}, {"role": "Button", "name": "简介", "x": 0.912, "y": 0.5}, {"role": "Button", "name": "订阅合集", "x": 0.916, "y": 0.506}, {"role": "Button", "name": "首页", "x": 0.1, "y": 0.124}, {"role": "Button", "name": "番剧", "x": 0.104, "y": 0.1}, {"role": "Button", "name": "直播", "x": 0.108, "y": 0.106}, {"role": "Button", "name": "会员购", "x": 0.112, "y": 0.112}, {"role": "Button", "name": "漫画", "x": 0.116, "y": 0.118}, {"role": "Button", "name": "赛事", "x": 0.12, "y": 0.124}, {"role": "Button", "name": "下载客户端", "x": 0.124, "y": 0.1}, {"role": "Button", "name": "大会员", "x": 0.9, "y": 0.106}, {"role": "Button", "name": "游戏中心", "x": 0.108, "y": 0.118}, {"role": "Button", "name": "点赞（Q）", "x": 0.112, "y": 0.924}, {"role": "Button", "name": "投币（W）", "x": 0.116, "y": 0.9}, {"role": "Button", "name": "收藏（E）", "x": 0.12, "y": 0.906}, {"role": "Button", "name": "New Tab（第1个）", "x": 0.524, "y": 0.112}, {"role": "Button", "name": "New Tab（第2个）", "x": 0.5, "y": 0.118}, {"role": "Button", "name": "Back（左上）", "x": 0.504, "y": 0.124}, {"role": "Button", "name": "Reload（左上）", "x": 0.508, "y": 0.1}, {"role": "Button", "name": "Control your music, videos, and more（右上）", "x": 0.512, "y": 0.106}, {"role": "Button", "name": "Chrome（右上）", "x": 0.52, "y": 0.118}, {"role": "Button", "name": "New Tab（第3个）", "x": 0.524, "y": 0.124}, {"role": "Button", "name": "Tab search（第1个）", "x": 0.5, "y": 0.1}, {"role": "Button", "name": "Open Gemini in Chrome（第1个）", "x": 0.504, "y": 0.106}, {"role": "Button", "name": "Back（2）", "x": 0.508, "y": 0.112}, {"role": "Button", "name": "Reload（2）", "x": 0.512, "y": 0.118}, {"role": "Button", "name": "Control your music, videos, and more（2）", "x": 0.516, "y": 0.124}, {"role": "Button", "name": "Chrome（2）", "x": 0.524, "y": 0.106}, {"role": "Button", "name": "New Tab（第4个）", "x": 0.5, "y": 0.112}, {"role": "Button", "name": "Tab search（第2个）", "x": 0.504, "y": 0.118}, {"role": "Button", "name": "Open Gemini in Chrome（第2个）", "x": 0.508, "y": 0.124}, {"role": "Button", "name": "View site information", "x": 0.512, "y": 0.1}, {"role": "Button", "name": "Extensions", "x": 0.516, "y": 0.106}, {"role": "Button", "name": "Tab search（第3个）", "x": 0.52, "y": 0.112}, {"role": "Button", "name": "Open Gemini in Chrome（第3个）", "x": 0.524, "y": 0.118}, {"role": "Link", "name": "创作中心", "x": 0.9, "y": 0.124}, {"role": "Link", "name": "在百万豪装录音棚大声听 金粉世家主题曲 沙宝亮《暗香》【Hi-res】", "x": 0.916, "y": 0.918}, {"role": "Link", "name": "在百万豪装录音棚大声听 信乐团《离歌》【Hi-res】", "x": 0.92, "y": 0.924}, {"role": "Link", "name": "孙楠&韩红《美丽的神话》百万豪装录音棚大声听【Hi-res】（右下）", "x": 0.924, "y": 0.9}, {"role": "Link", "name": "广告 漫剧创作者的秘密武器：一键生成，让你的作品惊艳全网 OiiOii 6000+人感兴趣", "x": 0.9, "y": 0.106}, {"role": "Link", "name": "三国志", "x": 0.104, "y": 0.112}, {"role": "Link", "name": "孙楠&韩红《美丽的神话》百万豪装录音棚大声听【Hi-res】（2）", "x": 0.908, "y": 0.918}, {"role": "StaticText", "name": "《拯救》是孙楠演唱的歌曲，由梁芒作词，周笛作曲", "x": 0.112, "y": 0.924}, {"role": "StaticText", "name": "欢迎Hi-Fi&汽车&专业音响试听、国乐、合唱团、音乐改编、原创音乐、…", "x": 0.916, "y": 0.1}, {"role": "StaticText", "name": "21.4亿播放", "x": 0.92, "y": 0.506}, {"role": "StaticText", "name": "377万", "x": 0.924, "y": 0.912}, {"role": "StaticText", "name": "314万", "x": 0.9, "y": 0.918}, {"role": "TextField", "name": "夏奇拉", "x": 0.504, "y": 0.124}, {"role": "TextField", "name": "Address and search bar", "x": 0.508, "y": 0.1}], "apps": ["Finder", "Spotify", "WeChat", "Notes", "Maps", "System Settings", "Calculator", "Claude"], "asks": [
+    ["全屏", "(key (cmd\\+ctrl\\+f|ctrl\\+cmd\\+f|f)|click .*全屏.*)"],
+    ["往下滑一滑", "(scroll down|key pagedown)"],
+    ["往下滑一滑【已做完：scroll down，画面变了】再往下滑一会儿", "(scroll down|key pagedown)( x\\d+)?"],
+    ["回到顶部", "(scroll (top|up)|key (home|cmd\\+up))"],
+    ["亮度调高一点", "key brightnessup( x\\d+)?"],
+    ["往前退30秒", "key left x\\d+"],
+    ["呃，先把视频暂停了", "(key (space|play|pause)|click .*播放.*)"],
+    ["暂停【已做完：key space，画面变了】继续播放", "(key (space|play|pause)|click .*播放.*)"],
+    ["声音稍微大一点", "key volumeup( x\\d+)?"],
+    ["声音稍微大一点【已做完：key volumeup x1，音量变了】大一点", "key volumeup( x\\d+)?"],
+    ["稍微小声一点", "key volumedown( x\\d+)?"],
+    ["调大一次声音", "key volumeup( x\\d+)?"],
+    ["调大一次音量", "key volumeup( x\\d+)?"],
+    ["给这个视频点个赞", "click 点赞（Q）"],
+    ["把这个标签页关了吧", "key cmd\\+w"],
+    ["把这个标签页关了吧【已做完：key cmd+w，画面变了】恢复刚才那个标签页", "key (shift\\+cmd|cmd\\+shift)\\+t"],
+    ["打开新标签页", "(key cmd\\+t|click New Tab.*)"],
+    ["open a new tab", "(key cmd\\+t|click New Tab.*)"],
+    ["open the Chrome for me【已做完：open Google Chrome，画面变了】no I mean open the new tab", "(key cmd\\+t|click New Tab.*)"],
+    ["搜索一下拯救", "search .*拯救.*"],
+    ["搜索一下月光【已做完：search 月光，画面变了】对，搜索拯救", "search .*拯救.*"],
+    ["切换到 Claude", "open Claude"],
+    ["去 GitHub", "(go .*github.*|search github)"],
+    ["打开哔哩哔哩网页", "(go .*bilibili.*|click 首页)"],
+    ["点稍后再看", "click \\?.*稍后.*"],
+    ["把这个 App 关掉", "(quit (Google )?Chrome|key cmd\\+q)"],
+    ["打开计算器", "open Calculator"],
+    ["打开离歌那个视频", "click .*离歌.*"],
+    ["打开美丽的神话那个", "click .*美丽的神话.*"],
+    ["回到 Claude，点一下语音输入", "open Claude"],
+    ["把这个标签页关了，再打开一个新的", "key cmd\\+w"],
+    ["先暂停，然后声音调小一点", "(key (space|play|pause)|click .*播放.*)"],
+    ["给这个视频点个赞，再收藏一下", "click 点赞（Q）"],
+    ["搜一下夜曲，然后打开李克勤那个", "search 夜曲"],
+    ["全屏，然后往前退三十秒", "(key (cmd\\+ctrl\\+f|ctrl\\+cmd\\+f|f)|click .*全屏.*)"],
+    ["关掉这个标签，回到 Claude", "key cmd\\+w"]
+  ]},
+  {"app": "Google Chrome", "title": "夜曲-哔哩哔哩_bilibili", "items": [{"role": "Button", "name": "New Tab", "x": 0.5, "y": 0.1}, {"role": "Button", "name": "Back", "x": 0.104, "y": 0.106}, {"role": "Button", "name": "Forward", "x": 0.108, "y": 0.112}, {"role": "Button", "name": "Reload", "x": 0.112, "y": 0.118}, {"role": "Button", "name": "Extensions", "x": 0.916, "y": 0.124}, {"role": "Button", "name": "Tab search", "x": 0.12, "y": 0.1}, {"role": "Button", "name": "综合排序", "x": 0.524, "y": 0.106}, {"role": "Button", "name": "最多播放", "x": 0.5, "y": 0.112}, {"role": "Button", "name": "最新发布", "x": 0.504, "y": 0.118}, {"role": "Button", "name": "最多弹幕", "x": 0.508, "y": 0.124}, {"role": "Button", "name": "最多收藏", "x": 0.512, "y": 0.1}, {"role": "Button", "name": "搜索", "x": 0.916, "y": 0.106}, {"role": "Button", "name": "收藏", "x": 0.9, "y": 0.124}, {"role": "Button", "name": "历史", "x": 0.904, "y": 0.1}, {"role": "Button", "name": "下一页", "x": 0.508, "y": 0.906}, {"role": "Link", "name": "首页", "x": 0.112, "y": 0.112}, {"role": "Link", "name": "番剧", "x": 0.116, "y": 0.118}, {"role": "Link", "name": "直播", "x": 0.12, "y": 0.124}, {"role": "Link", "name": "视频99+", "x": 0.124, "y": 0.1}, {"role": "Link", "name": "专栏", "x": 0.1, "y": 0.106}, {"role": "Link", "name": "【4K60FPS】周杰伦《夜曲》5奖封神之夜！一个能打的都没有！", "x": 0.104, "y": 0.512}, {"role": "Link", "name": "周杰伦《夜曲》官方 MV", "x": 0.508, "y": 0.518}, {"role": "Link", "name": "李克勤《夜曲》现场版 粤语翻唱", "x": 0.912, "y": 0.524}, {"role": "Link", "name": "夜曲 钢琴独奏 附谱", "x": 0.116, "y": 0.9}, {"role": "Link", "name": "失去你还有什么事好关心——周杰伦《夜曲》歌词版", "x": 0.52, "y": 0.506}, {"role": "Link", "name": "一人分饰六角翻唱夜曲", "x": 0.924, "y": 0.912}, {"role": "Link", "name": "广告 三国志", "x": 0.9, "y": 0.118}, {"role": "TextField", "name": "夜曲", "x": 0.504, "y": 0.124}, {"role": "TextField", "name": "Address and search bar", "x": 0.508, "y": 0.1}], "apps": ["Finder", "Spotify", "WeChat", "Notes", "Maps", "System Settings", "Calculator", "Claude"], "asks": [
+    ["打开第一个视频", "click 【4K60FPS】.*"],
+    ["哎，点击李克勤那个视频", "click 李克勤.*"],
+    ["点击最多播放", "click 最多播放"],
+    ["只搜索夜曲", "search 夜曲"],
+    ["呃，点开第五个视频，周杰伦失去你还有什么事好关心那个", "click 失去你.*"]
+  ]},
+  {"app": "Calculator", "title": "Calculator", "items": [{"role": "Button", "name": "All Clear", "x": 0.5, "y": 0.1}, {"role": "Button", "name": "Change Sign", "x": 0.504, "y": 0.106}, {"role": "Button", "name": "Percent", "x": 0.508, "y": 0.112}, {"role": "Button", "name": "Divide", "x": 0.912, "y": 0.118}, {"role": "Button", "name": "Multiply", "x": 0.916, "y": 0.524}, {"role": "Button", "name": "Subtract", "x": 0.92, "y": 0.5}, {"role": "Button", "name": "Add", "x": 0.924, "y": 0.506}, {"role": "Button", "name": "Equals", "x": 0.9, "y": 0.912}, {"role": "Button", "name": "Square Root", "x": 0.104, "y": 0.518}, {"role": "Button", "name": "Square", "x": 0.108, "y": 0.524}, {"role": "Button", "name": "Point", "x": 0.512, "y": 0.9}, {"role": "Button", "name": "0", "x": 0.516, "y": 0.506}, {"role": "Button", "name": "1", "x": 0.52, "y": 0.512}, {"role": "Button", "name": "2", "x": 0.524, "y": 0.518}, {"role": "Button", "name": "3", "x": 0.5, "y": 0.524}, {"role": "Button", "name": "4", "x": 0.504, "y": 0.5}, {"role": "Button", "name": "5", "x": 0.508, "y": 0.506}, {"role": "Button", "name": "6", "x": 0.512, "y": 0.512}, {"role": "Button", "name": "7", "x": 0.516, "y": 0.518}, {"role": "Button", "name": "8", "x": 0.52, "y": 0.524}, {"role": "Button", "name": "9", "x": 0.524, "y": 0.5}], "apps": ["Finder", "Google Chrome", "Spotify", "WeChat", "Notes", "Maps", "System Settings", "Claude"], "asks": [
+    ["清零", "click All Clear"],
+    ["嗯，算一下三十五加六十四", "calc 35 ?\\+ ?64"],
+    ["把它开个平方", "click Square Root"],
+    ["哎，把计算器关了吧", "(quit Calculator|key cmd\\+[qw])"]
+  ]},
+  {"app": "Google Chrome", "title": "GitHub", "items": [{"role": "Button", "name": "New Tab", "x": 0.5, "y": 0.1}, {"role": "Button", "name": "Back", "x": 0.104, "y": 0.106}, {"role": "Button", "name": "Forward", "x": 0.108, "y": 0.112}, {"role": "Button", "name": "Reload", "x": 0.112, "y": 0.118}, {"role": "Button", "name": "Extensions", "x": 0.916, "y": 0.124}, {"role": "Button", "name": "Tab search", "x": 0.12, "y": 0.1}, {"role": "Button", "name": "Open menu", "x": 0.124, "y": 0.106}, {"role": "Button", "name": "Create new…", "x": 0.9, "y": 0.112}, {"role": "Button", "name": "Open user navigation menu", "x": 0.904, "y": 0.118}, {"role": "Button", "name": "Send feedback", "x": 0.908, "y": 0.524}, {"role": "Button", "name": "Filter", "x": 0.912, "y": 0.5}, {"role": "Link", "name": "Homepage", "x": 0.116, "y": 0.106}, {"role": "Link", "name": "All repositories", "x": 0.12, "y": 0.512}, {"role": "Link", "name": "Your profile", "x": 0.908, "y": 0.106}, {"role": "Link", "name": "Issues", "x": 0.912, "y": 0.112}, {"role": "Link", "name": "Pull requests", "x": 0.916, "y": 0.118}, {"role": "Link", "name": "Notifications", "x": 0.92, "y": 0.124}, {"role": "Link", "name": "Explore", "x": 0.124, "y": 0.5}, {"role": "StaticText", "name": "Top repositories", "x": 0.1, "y": 0.506}, {"role": "StaticText", "name": "Home", "x": 0.104, "y": 0.112}, {"role": "TextField", "name": "Find a repository…", "x": 0.108, "y": 0.518}, {"role": "TextField", "name": "Search or jump to…", "x": 0.512, "y": 0.124}, {"role": "TextField", "name": "Address and search bar", "x": 0.516, "y": 0.1}], "apps": ["Finder", "Spotify", "WeChat", "Notes", "Maps", "System Settings", "Calculator", "Claude"], "asks": [
+    ["打开所有的仓库", "click All repositories"],
+    ["打开我的主页【已做完：click Homepage，画面变了】不是，是打开我的个人页面", "click Your profile"],
+    ["打开 SugarDive 那个仓库", "click octo/SugarDive"]
+  ]},
+  {"app": "Steam", "title": "Special Offers", "items": [{"role": "Button", "name": "关闭窗口", "x": 0.1, "y": 0.1}, {"role": "Button", "name": "最小化窗口", "x": 0.104, "y": 0.106}, {"role": "Button", "name": "Next", "x": 0.908, "y": 0.912}, {"role": "Button", "name": "Previous", "x": 0.112, "y": 0.918}, {"role": "Link", "name": "STORE", "x": 0.116, "y": 0.124}, {"role": "Link", "name": "LIBRARY", "x": 0.12, "y": 0.1}, {"role": "Link", "name": "COMMUNITY", "x": 0.524, "y": 0.106}, {"role": "Link", "name": "Winter Sale -75%", "x": 0.5, "y": 0.512}, {"role": "Link", "name": "View full details", "x": 0.504, "y": 0.918}, {"role": "TextField", "name": "search", "x": 0.908, "y": 0.124}], "apps": ["Finder", "Google Chrome", "Spotify", "WeChat", "Notes", "Maps", "System Settings", "Calculator", "Claude"], "asks": [
+    ["把这个应用现在弹出的这个窗口关掉", "(click 关闭窗口|key cmd\\+w)"],
+    ["搜索极乐迪斯科", "search .*极乐迪斯科.*"]
+  ]},
+  {"app": "Finder", "title": "桌面", "items": [{"role": "Button", "name": "Search", "x": 0.9, "y": 0.1}, {"role": "Button", "name": "View", "x": 0.904, "y": 0.106}, {"role": "Row", "name": "Documents", "x": 0.508, "y": 0.512}, {"role": "Row", "name": "Downloads", "x": 0.512, "y": 0.518}], "apps": ["Google Chrome", "Spotify", "WeChat", "Notes", "Maps", "System Settings", "Calculator", "Claude"], "asks": [
+    ["打开 Chrome", "open (Google )?Chrome"],
+    ["open the Chrome for me", "open (Google )?Chrome"],
+    ["嗯，你好你好，启动一下计算器", "open Calculator"],
+    ["不是打开 UC，打开 Chrome", "open (Google )?Chrome"],
+    ["打开 Chrome，呃，打开哔哩哔哩网页", "(go .*bilibili.*|open 哔哩哔哩)", "open (Google )?Chrome"],
+    ["打开计算器，算一下三十五乘六十四", "calc 35 ?[*×x] ?64", "open Calculator"],
+    ["打开 Chrome，去 GitHub 看看我所有的仓库", "go .*github.*", "open (Google )?Chrome"],
+    ["打开计算器清零", "open Calculator"],
+    ["我刚才吃得有点多", "none", "say .*"],
+    ["你说这个电影到底好不好看", "none", "say .*"],
+    ["等一下啊我接个电话", "none", "say .*"],
+    ["那个谁，明天几点来着", "none", "say .*"],
+    ["that was a long day", "none", "say .*"],
+    ["算了算了，不管它了", "none", "say .*"],
+    ["精灵", "none", "say .*"],
+    ["你好你好，能听到吗", "none", "say .*"]
+  ]}
+]

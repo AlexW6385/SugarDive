@@ -8,5 +8,5 @@ xcrun --find swiftc >/dev/null || { echo '请先运行 xcode-select --install'; 
 Scripts/model
 Scripts/package
 codesign --verify --strict SugarDive.app
-echo '准备就绪。请授予辅助功能、麦克风和语音识别权限。'
+echo '准备就绪。请授予辅助功能和麦克风权限。'
 open "$PWD/SugarDive.app"

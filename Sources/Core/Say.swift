@@ -1,15 +1,12 @@
 import Foundation
 
 extension Plan {
-    /// Whether it cannot be taken back, so that the person has to agree first. Everything else runs at once.
+    /// Deleting and paying are the only things that wait for a 「确定」. Everything else runs at once: anything that is
+    /// really important is not done by voice. What counts is the control or the shortcut, never what was said.
     public var grave: Bool {
         switch action.op {
         // ⌘⌫ and its relatives throw things away.
-        case .key:
-            guard let chord = action.chord else { return true }
-            return chord.key == "return" || chord.key == "delete" && chord.mods.contains(.command)
-        case .type: return action.submit && !action.harmless && target?.role != "AXSearchField"
-            && !(target?.names.contains { ["搜索", "search"].contains(key($0)) } ?? false)
+        case .key: return ["delete", "forwarddelete"].contains(action.chord?.key) && action.chord!.mods.contains(.command)
         case .press, .doubleClick, .drag:
             // The title of an article or a video may contain any word.
             let words = [target, to].compactMap { $0 }.flatMap { $0.names }
@@ -21,11 +18,9 @@ extension Plan {
         }
     }
     private static let final = [
-        "提交", "同意授权", "确认订单", "删除", "清空", "抹掉", "废纸篓", "发送", "发布", "购买", "支付", "付款", "转账", "下单", "结账", "注销", "退出登录", "卸载", "还原",
-        "重置", "重新启动", "关机", "delete", "erase", "trash", "send", "publish", "buy", "purchase", "pay",
-        "checkout", "submit", "authorize", "discard",
-        "place order", "transfer", "log out", "sign out", "uninstall", "reset", "restart", "shut down",
-        "format",
+        "删除", "清空", "抹掉", "废纸篓", "卸载", "delete", "erase", "trash", "uninstall",
+        "购买", "支付", "付款", "转账", "下单", "结账", "确认订单", "提交订单",
+        "buy", "purchase", "pay", "checkout", "place order", "transfer",
     ]
     /// The page behind bilibili.com or https://github.com/x. Nil for words to look up.
     public static func address(_ text: String) -> URL? {

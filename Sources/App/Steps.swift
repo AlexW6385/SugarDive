@@ -1,0 +1,49 @@
+import Core
+import Foundation
+import Inference
+
+/// What the model answers to a list of requests, without doing anything. Every case has a made-up window.
+@MainActor enum Steps {
+    private struct Case: Decodable {
+        struct Item: Decodable { let role: String, name: String, x: Double, y: Double, on: Bool? }
+        let app: String, title: String, items: [Item], apps: [String]
+        /// What was said, with the marks of earlier steps, and patterns of the first steps that are right.
+        let asks: [[String]]
+    }
+    static func run(_ file: String, _ engine: Engine) async -> Bool {
+        guard let data = FileManager.default.contents(atPath: file),
+            let list = try? JSONDecoder().decode([Case].self, from: data)
+        else { print("cannot read \(file)"); return false }
+        engine.start()
+        for _ in 0..<600 where engine.state != .ready { await Check.pause(0.1) }
+        var right = 0, all = 0, times = [Double]()
+        for c in list {
+            let window = c.items.enumerated().map { i, e in
+                Element(i + 1, "AX" + e.role, [e.name], CGRect(x: e.x * 1200 - 40, y: e.y * 800 - 15, width: 80, height: 30),
+                    active: e.role != "StaticText", state: e.on.map { $0 ? "1" : "0" } ?? "")
+            }
+            let apps = Index((c.apps + [c.app]).enumerated().map { Element(900 + $0, "app", [$1], state: "running", place: .app) })
+            var shot = Snapshot(1, window)
+            shot.title = c.title
+            let world = World(shot, apps: apps, front: apps.elements.last)
+            engine.look(Scene(world))
+            for ask in c.asks {
+                let start = now()
+                let scene = Scene(world, query: ask[0])
+                var answer = (try? await engine.think(scene, ask[0])) ?? "failed"
+                times.append(now() - start)
+                // A long name is only written as far as it is needed.
+                let first = answer.split(separator: "\n").first.map(String.init) ?? ""
+                if let t = scene.targets.first(where: { first.hasSuffix(" " + $0.name) }) {
+                    answer = answer.replacingOccurrences(of: t.name, with: t.element.label)
+                }
+                let ok = ask.dropFirst().contains { answer.range(of: "^(\($0))( x1)?(\n|$)", options: [.regularExpression, .caseInsensitive]) != nil }
+                (right, all) = (right + (ok ? 1 : 0), all + 1)
+                print("\(ok ? "ok  " : "MISS")「\(ask[0])」 → \(answer.replacingOccurrences(of: "\n", with: " / ")) (\(Int(times.last! * 1000)) ms)")
+            }
+        }
+        times.sort()
+        print("\(right) of \(all), median \(Int((times.dropFirst(times.count / 2).first ?? 0) * 1000)) ms")
+        return right * 10 >= all * 7
+    }
+}

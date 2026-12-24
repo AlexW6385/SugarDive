@@ -1,79 +1,67 @@
+import AVFoundation
 import Core
-import Speech
 
-/// Offline, labeled WAV replay. Does not open a microphone, speak, or submit any commands.
+/// How well and how fast the recognizer writes down recorded sentences. The folder holds WAV files and samples.json,
+/// which Tests/record.html makes. Opens no microphone and does nothing on the screen.
 @MainActor public enum SpeechBenchmark {
     private struct Sample: Decodable { let file: String, text: String }
     private struct Dataset: Decodable { let names: [String], apps: [String], samples: [Sample] }
 
-    /// Old samples from the repository's historical Scripts/speech-bench (ce07386^).
-    private static let legacy = Dataset(
-        names: ["分享", "收藏", "搜索", "备注", "Star", "项目", "目标文件夹"],
-        apps: ["Notes", "Calculator", "TextEdit"],
-        samples: [
-            "点右边的收藏", "点左边的收藏", "下翻半页", "停止", "第二个", "点右边不左边的", "打开算了", "选择Star", "移到右上角", "不要删除",
-        ].enumerated().map { Sample(file: "\($0.offset + 1).wav", text: $0.element) })
-
-    public static func run(_ directory: String) async -> Bool {
+    public static func run(_ directory: String, _ model: URL) async -> Bool {
         let root = URL(fileURLWithPath: directory, isDirectory: true)
-        let manifest = root.appendingPathComponent("samples.json")
-        let dataset: Dataset
-        if FileManager.default.fileExists(atPath: manifest.path) {
-            do { dataset = try JSONDecoder().decode(Dataset.self, from: Data(contentsOf: manifest)) }
-            catch { print("Invalid samples.json"); return false }
-        } else { dataset = legacy }
-        guard !dataset.samples.isEmpty, dataset.samples.allSatisfy({
-            !$0.file.contains("/") && $0.file.lowercased().hasSuffix(".wav") && !$0.text.isEmpty
-                && FileManager.default.fileExists(atPath: root.appendingPathComponent($0.file).path)
-        }) else { print("Missing WAV files or labels"); return false }
-        guard SFSpeechRecognizer.authorizationStatus() == .authorized,
-            let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")),
-            recognizer.supportsOnDeviceRecognition, recognizer.isAvailable
-        else { print("On-device zh-CN speech unavailable"); return false }
-
-        func replay(_ sample: Sample, _ hints: [String]) async -> ([String], Int) {
-            let request = SFSpeechURLRecognitionRequest(url: root.appendingPathComponent(sample.file))
-            request.requiresOnDeviceRecognition = true
-            request.shouldReportPartialResults = false
-            request.addsPunctuation = false
-            request.contextualStrings = hints
-            let start = now()
-            var versions: [String]?
-            let task = recognizer.recognitionTask(with: request) { result, error in
-                guard result?.isFinal == true || error != nil else { return }
-                let words = result?.transcriptions.map(\.formattedString) ?? []
-                DispatchQueue.main.async { versions = words }
-            }
-            while versions == nil && now() - start < 15 { try? await Task.sleep(nanoseconds: 10_000_000) }
-            task.cancel()
-            return (versions ?? [], Int((now() - start) * 1000))
+        guard let data = try? Data(contentsOf: root.appendingPathComponent("samples.json")),
+            let set = try? JSONDecoder().decode(Dataset.self, from: data)
+        else { print("no samples.json in \(directory)"); return false }
+        let speech = Speech(model)
+        let start = now()
+        if let why = await withCheckedContinuation({ c in speech.load { c.resume(returning: $0) } }) {
+            print("cannot load: \(why)")
+            return false
         }
-        func normalized(_ text: String) -> String {
-            text.lowercased().filter { $0.isLetter || $0.isNumber }
-        }
-        let warm = await replay(dataset.samples[0], [])
-        print("warmup ok=\(!warm.0.isEmpty) ms=\(warm.1)")
-        var old = Words.spoken
-        for app in dataset.apps.prefix(10) { old += ["切换到" + app, "打开" + app] }
-        for name in dataset.names where (1...14).contains(name.count) { old += ["点" + name, name] }
-        let current = Transcript.expected(dataset.names, apps: dataset.apps)
-        var successful = true
-        for (mode, hints) in [("plain", []), ("baseline", Array(old.prefix(100))), ("current", current)] {
-            var exact = 0, any = 0, errors = 0, times = [Int]()
-            for (index, sample) in dataset.samples.enumerated() {
-                let (words, ms) = await replay(sample, hints)
-                let list = words.map(normalized)
-                let expected = normalized(sample.text)
-                if list.first == expected { exact += 1 }
-                if list.contains(expected) { any += 1 }
-                if list.isEmpty { errors += 1; successful = false }
-                print("\(mode) case=\(index + 1) exact=\(list.first == expected) any=\(list.contains(expected)) ms=\(ms)")
-                times.append(ms)
+        print("loaded in \(ms(since: start)) ms")
+        func plain(_ text: String) -> String { text.lowercased().filter { $0.isLetter || $0.isNumber } }
+        for (mode, hints) in [("without hints", ""), ("with hints", Transcript.hints(set.names, apps: set.apps))] {
+            var right = 0, times = [Int]()
+            for sample in set.samples {
+                guard let sound = read(root.appendingPathComponent(sample.file)) else {
+                    print("cannot read \(sample.file)")
+                    return false
+                }
+                let (raw, spent) = await listen(speech, hints, sound)
+                let text = Transcript.tidy(raw, names: set.apps + set.names)
+                let ok = plain(text) == plain(sample.text)
+                if ok { right += 1 } else { print("  \(sample.file) wanted「\(sample.text)」 heard「\(text)」") }
+                times.append(spent)
             }
             times.sort()
-            let n = times.count
-            print("\(mode) exact=\(exact)/\(n) any=\(any)/\(n) empty=\(errors) p50=\(times[(n-1)/2]) p95=\(times[(95*n-1)/100]) ms")
+            print("\(mode): \(right) of \(set.samples.count), the last words take \(times[times.count / 2]) ms after a pause, \(times.last!) at most")
         }
-        return successful
+        speech.unload()
+        return true
+    }
+    private static func ms(since start: Double) -> Int { Int((now() - start) * 1000) }
+    /// The transcript, and how long the end of it took once all the sound was there.
+    private static func listen(_ speech: Speech, _ hints: String, _ sound: [AVAudioPCMBuffer]) async -> (String, Int) {
+        var ended = 0.0
+        let text = await withCheckedContinuation { (c: CheckedContinuation<String, Never>) in
+            let part = speech.listen(hints) { text, over in if over { c.resume(returning: text) } }
+            for b in sound { part.append(b) }
+            speech.wait()
+            ended = now()
+            part.end()
+        }
+        return (text, ms(since: ended))
+    }
+    /// In pieces of 10 ms, as the microphone delivers them.
+    private static func read(_ file: URL) -> [AVAudioPCMBuffer]? {
+        guard let f = try? AVAudioFile(forReading: file) else { return nil }
+        var out = [AVAudioPCMBuffer]()
+        while f.framePosition < f.length {
+            guard let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.fileFormat.sampleRate / 100)),
+                (try? f.read(into: b)) != nil, b.frameLength > 0
+            else { break }
+            out.append(b)
+        }
+        return out
     }
 }

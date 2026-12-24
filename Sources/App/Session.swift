@@ -12,11 +12,11 @@ import SwiftUI
     @Published private(set) var level = 0.0
     let hands = Hands()
     let flow: Flow
-    let mic = Microphone()
+    let mic = Microphone(Engine.speech)
     /// The language model, for everything that is not a plain command.
     let engine = Engine()
-    /// All versions of the last transcript, for tests.
-    private(set) var versions = [String]()
+    /// The last transcript, for tests.
+    private(set) var last = ""
     /// The question that is open, and how loud the request for it was.
     private var asked = (question: UUID?.none, strength: Float(0))
     /// The last moment somebody spoke, for tests.
@@ -29,7 +29,7 @@ import SwiftUI
     private func updateSpeechStatus() {
         let value: String
         if !listening { value = "" }
-        else if !mic.running { value = flow.message.isEmpty ? "正在启动系统听写…" : "" }
+        else if !mic.running { value = flow.message.isEmpty ? "正在打开麦克风…" : "" }
         else if mic.recognizing && flow.heard.isEmpty { value = "正在识别…" }
         else if engine.state == .loading { value = "正在加载操作模型…" }
         else if case .failed(let message) = engine.state { value = message }
@@ -90,24 +90,19 @@ import SwiftUI
             self?.lastVoice = now()
             self?.flow.voice()
         }
-        mic.heard = { [weak self] versions, final in
+        mic.heard = { [weak self] text, final in
             guard let self, listening else { return }
-            self.versions = versions
-            flow.hearing(versions, settled: final)
+            last = text
+            flow.hearing([text], settled: final)
         }
-        mic.vocabulary = { [weak self] in
+        mic.hints = { [weak self] in
+            guard let flow = self?.flow else { return "" }
+            return Transcript.hints(flow.labels, apps: flow.apps)
+        }
+        mic.names = { [weak self] in
             guard let flow = self?.flow else { return [] }
-            return Transcript.expected(flow.labels, apps: flow.apps, after: flow.heard)
+            return flow.apps + flow.labels
         }
-        mic.englishVocabulary = { [weak self] in
-            guard let flow = self?.flow else { return [] }
-            return English.expected(flow.labels, apps: flow.apps)
-        }
-        mic.heardEnglish = { [weak self] english in
-            guard let self, listening else { return }
-            flow.hearingEnglish(english)
-        }
-        flow.alsoHearing = { [weak self] in self?.mic.hearingEnglish == true }
         mic.failed = { [weak self] why in
             self?.flow.discardSpeech()
             self?.listening = false
@@ -220,7 +215,10 @@ import SwiftUI
     // MARK: Events
 
     func tick() {
-        if !listening { engine.rest() }
+        if !listening {
+            engine.rest()
+            if engine.state == .off { mic.rest() }
+        }
         if log != nil {
             // Nothing can be heard or clicked while the main thread is busy.
             let late = now() - ticked - (busy ? 0.04 : 0.5)

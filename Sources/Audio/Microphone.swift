@@ -1,16 +1,15 @@
 import AVFoundation
 import Core
-import Speech
 
-/// Listens until told to stop. While it is quiet only the loudness is measured. Speech opens a
-/// recognition request, which also gets the half second before it, so the first syllable is not lost.
-/// A short pause closes the request, because a closed one answers much sooner. If the person goes on,
-/// the next part is added to the same phrase.
+/// Listens until told to stop. While it is quiet only the loudness is measured. Speech opens a part of a phrase,
+/// which also gets the half second before it, so the first syllable is not lost. A short pause closes the part,
+/// because only then the last words are written at once. If the person goes on, the next part is added to the
+/// same phrase.
 public final class Microphone {
     /// Somebody started to speak.
     public var began: () -> Void = {}
-    /// Transcripts of the current phrase, best first, and whether they can still change.
-    public var heard: ([String], Bool) -> Void = { _, _ in }
+    /// The current phrase so far, and whether only new words can still change it.
+    public var heard: (String, Bool) -> Void = { _, _ in }
     /// Sound above the background level.
     public var voice: () -> Void = {}
     public var failed: (String) -> Void = { _ in }
@@ -22,14 +21,10 @@ public final class Microphone {
     public var note: ((String) -> Void)? { didSet { gate.tracing = note != nil } }
     /// The loudest moment of the words that were heard last. Zero when unknown.
     public private(set) var strength: Float = 0
-    /// Names on screen and command words. They bias the on-device recognizer and are not stored.
-    public var vocabulary: () -> [String] = { [] }
-    /// The same for the English one.
-    public var englishVocabulary: () -> [String] = { [] }
-    /// What the English recognizer makes of the current phrase. Comes shortly after the Chinese transcript.
-    public var heardEnglish: (English) -> Void = { _ in }
-    /// It still listens to a part of this phrase.
-    public var hearingEnglish: Bool { !translating.isEmpty }
+    /// Names of apps and controls that may be said, see `Transcript.hints`. They are not stored.
+    public var hints: () -> String = { "" }
+    /// The same names as they are written.
+    public var names: () -> [String] = { [] }
     public private(set) var active = false
     /// Sound is coming in. Right after `start` it can still be missing permissions or a language pack.
     public var recognizing: Bool { parts.values.contains { !$0.done } }
@@ -44,34 +39,17 @@ public final class Microphone {
     /// Opening a device can take seconds, and nothing can be clicked while the main thread waits for it.
     private let opener = DispatchQueue(label: "SugarDive.device", qos: .userInitiated)
     private let gate = VoiceGate(), queue = DispatchQueue(label: "SugarDive.sound", qos: .userInteractive)
-    /// Chinese hears English names as well.
-    private static let chinese = Locale(identifier: "zh-CN")
-    private var recognizer = SFSpeechRecognizer(locale: chinese)
-    /// A recognizer knows one language. Each part of a phrase goes to this one as well when it is over.
-    private static let american = Locale(identifier: "en-US")
-    private var second = SFSpeechRecognizer(locale: american), asked = false
-    private var translating = [Int: SFSpeechRecognitionTask]()
-    private var foreign = [Int: (text: String, surer: Bool, score: Float, chinese: Float)]()
-    private struct Part {
-        let id: Int, task: SFSpeechRecognitionTask, opened: Double, versions: [String], done: Bool
-    }
+    private let speech: Speech
+    private struct Part { let sound: Speech.Part, text: String, done: Bool }
     /// Of the current phrase, in the order they were spoken, and how loud each one was.
     private var parts = [Int: Part](), serial = 0, tops = [Int: Float]()
-    private var observer: NSObjectProtocol?, failures = [Double]()
+    private var observer: NSObjectProtocol?
     private var started = 0, opened = 0, retried = false
 
-    public init() {}
-    public static var allowed: Bool {
-        AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-            && SFSpeechRecognizer.authorizationStatus() == .authorized
-    }
-    public static func request() async -> Bool {
-        let sound = await AVCaptureDevice.requestAccess(for: .audio)
-        let speech = await withCheckedContinuation { c in
-            SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0 == .authorized) }
-        }
-        return sound && speech
-    }
+    /// `folder` is where the recognizer and its model are.
+    public init(_ folder: URL) { speech = Speech(folder) }
+    public static var allowed: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
+    public static func request() async -> Bool { await AVCaptureDevice.requestAccess(for: .audio) }
     public func start() {
         guard !active else { return }
         active = true
@@ -82,100 +60,23 @@ public final class Microphone {
             let allowed = await Microphone.request()
             // Turned off again, and maybe on, while the system was asking.
             guard active, turn == started else { return }
-            guard allowed else { return fail("需要麦克风和语音识别权限") }
-            if !ready { await install() }
-            if active, turn == started { open() }
-            // Chinese works without it, so nobody waits for this.
-            if !secondReady, !asked {
-                asked = true
-                await installSecond()
+            guard allowed else { return fail("需要麦克风权限") }
+            // Nobody has to wait for the model, because what is said meanwhile is kept.
+            let begun = now()
+            speech.load { [weak self] why in
+                self?.note?("recognizer \(why ?? "ready") after \(Int((now() - begun) * 1000)) ms")
+                if why != nil { self?.fail("语音识别没有启动起来，退出后重新打开试试") }
             }
+            open()
         }
     }
-    private var secondReady: Bool {
-        second?.supportsOnDeviceRecognition == true && second?.isAvailable == true
-    }
-    private func installSecond() async {
-        #if compiler(>=6.2)
-            if #available(macOS 26, *) {
-                let module = DictationTranscriber(locale: Microphone.american, preset: .shortDictation)
-                do {
-                    try await AssetInventory.assetInstallationRequest(supporting: [module])?.downloadAndInstall()
-                } catch { note?("english download \(error)") }
-                second = SFSpeechRecognizer(locale: Microphone.american)
-            }
-        #endif
-        note?("english ready \(secondReady)")
-        if !secondReady { hint("英文听写包没装好，现在只听中文。可在「系统设置 › 键盘 › 听写」里添加英文") }
-    }
-    private static func sureness(_ t: SFTranscription?) -> Float {
-        guard let s = t?.segments, !s.isEmpty else { return 0 }
-        return s.map(\.confidence).reduce(0, +) / Float(s.count)
-    }
-    /// Has the sound of one part heard as English. Whatever goes wrong here only means that there is no English.
-    private func translate(_ id: Int, _ sound: [AVAudioPCMBuffer], against chinese: Float) {
-        guard secondReady, let second, translating[id] == nil else { return }
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.requiresOnDeviceRecognition = true
-        request.shouldReportPartialResults = false
-        request.addsPunctuation = false
-        request.contextualStrings = englishVocabulary()
-        let begun = now()
-        let task = second.recognitionTask(with: request) { [weak self] result, error in
-            DispatchQueue.main.async {
-                guard let self, self.translating[id] != nil, error != nil || result?.isFinal == true else { return }
-                self.translating[id] = nil
-                let text = result?.bestTranscription.formattedString ?? ""
-                let sure = Microphone.sureness(result?.bestTranscription)
-                self.note?(
-                    "part \(id) english「\(text)」 \(String(format: "%.2f", sure)), chinese \(String(format: "%.2f", chinese)), \(Int((now() - begun) * 1000)) ms \(error.map { "\(($0 as NSError).domain) \(($0 as NSError).code)" } ?? "")"
-                )
-                guard !text.isEmpty else { return }
-                self.foreign[id] = (text, sure >= 0.5 && sure > chinese + 0.05, sure, chinese)
-                self.tellEnglish()
-            }
-        }
-        translating[id] = task
-        for b in sound { request.append(b) }
-        request.endAudio()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
-            guard let self, self.translating[id] === task else { return }
-            self.translating[id] = nil
-            self.note?("part \(id) english took too long")
-            task.cancel()
-        }
-    }
-    private func tellEnglish() {
-        let list = foreign.sorted { $0.key < $1.key }.map(\.value)
-        let english = English(list.map(\.text).joined(separator: " "), surer: list.allSatisfy(\.surer),
-            score: list.map(\.score).reduce(0, +) / Float(max(1, list.count)),
-            chinese: list.map(\.chinese).reduce(0, +) / Float(max(1, list.count)))
-        heardEnglish(english)
-        // The Chinese recognizer can find no words at all in English.
-        if english.request, parts.values.allSatisfy({ $0.versions.isEmpty }) { heard([english.text], true) }
-    }
-    private var ready: Bool {
-        recognizer?.supportsOnDeviceRecognition == true && recognizer?.isAvailable == true
-    }
-    /// Chinese dictation is a part of macOS that has to be downloaded once.
-    private func install() async {
-        #if compiler(>=6.2)
-            guard #available(macOS 26, *) else { return }
-            hint("正在下载系统的中文听写包，只需要一次…")
-            let module = DictationTranscriber(locale: Microphone.chinese, preset: .shortDictation)
-            do {
-                try await AssetInventory.assetInstallationRequest(supporting: [module])?.downloadAndInstall()
-            } catch { note?("download \(error)") }
-            recognizer = SFSpeechRecognizer(locale: Microphone.chinese)
-            if active, ready { hint("中文听写包装好了，直接说") }
-        #endif
-    }
+    /// Gives the memory of the recognizer back.
+    public func rest() { if !active { speech.unload() } }
     private func fail(_ why: String) {
         stop()
         failed(why)
     }
     private func open() {
-        guard ready else { return fail("这台 Mac 还没有中文听写包，请在「系统设置 › 键盘 › 听写」里添加中文") }
         close()
         opened += 1
         let turn = opened
@@ -306,101 +207,40 @@ public final class Microphone {
             }
         }
     }
-    /// Usually the sound comes from the gate while somebody speaks. `again` is a part that was kept.
-    private func begin(again: (id: Int, sound: [AVAudioPCMBuffer])? = nil) {
-        guard active, let recognizer else { return }
-        if again == nil { serial += 1 }
-        let id = again?.id ?? serial
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.requiresOnDeviceRecognition = true
-        request.shouldReportPartialResults = true
-        request.addsPunctuation = false
-        request.contextualStrings = again == nil ? vocabulary() : []
-        let task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            DispatchQueue.main.async {
-                guard let self, self.active else { return }
-                let over = error != nil || result?.isFinal == true
-                // A request that has ended hears nothing more, so the next word needs a new one.
-                if over { self.gate.drop(request) }
-                let sound = over ? self.gate.kept(request) : nil
-                self.note?(
-                    "part \(id) final \(result?.isFinal == true) \(result?.transcriptions.map(\.formattedString) ?? []) \(error.map { "\(($0 as NSError).domain) \(($0 as NSError).code)" } ?? "")"
-                )
-                guard let part = self.parts[id] else { return }
-                var versions = [String]()
-                for t in result?.transcriptions ?? [] where !t.formattedString.isEmpty {
-                    if !versions.contains(t.formattedString) { versions.append(t.formattedString) }
-                }
-                if versions.isEmpty { versions = part.versions }
-                // Before the update, which can end the phrase.
-                if over, again == nil, let sound, versions.isEmpty || !Reply.noise(versions[0]) {
-                    self.translate(id, sound, against: Microphone.sureness(result?.bestTranscription))
-                }
-                self.update(id, versions, over)
-                if over, versions.isEmpty {
-                    // Now and then the recognizer finds nothing in a clear phrase, but does the second time.
-                    if let sound, again == nil, error.map({ ($0 as NSError).code == 1110 }) ?? true {
-                        self.begin(again: (id, sound))
-                    } else if sound != nil || again != nil {
-                        self.hint("听到了声音，但没听出字，再说一次")
-                    }
-                }
-                if let error { self.judge(error as NSError) }
-            }
-        }
-        parts[id] = Part(id: id, task: task, opened: now(), versions: [], done: false)
-        if let again {
-            note?("part \(id) once more")
-            for b in again.sound { request.append(b) }
-            request.endAudio()
-        } else {
-            gate.open(request)
-            began()
-        }
+    private func begin() {
+        guard active else { return }
+        serial += 1
+        let id = serial
+        let sound = speech.listen(hints()) { [weak self] text, over in self?.update(id, text, over) }
+        parts[id] = Part(sound: sound, text: "", done: false)
+        gate.open(sound)
+        began()
     }
-    /// Most errors only mean that there were no words, as after a cough. The others must not pass in
-    /// silence, because then nothing that is said has any effect.
-    private func judge(_ e: NSError) {
-        switch (e.domain, e.code) {
-        case ("kAFAssistantErrorDomain", 1110), ("kAFAssistantErrorDomain", 216), ("kLSRErrorDomain", 301):
-            break
-        case ("kLSRErrorDomain", 201): fail("系统的听写关着，请在「系统设置 › 键盘 › 听写」里打开")
-        case ("kAFAssistantErrorDomain", 1700): fail("需要语音识别权限")
-        default:
-            failures = failures.filter { now() - $0 < 20 } + [now()]
-            if failures.count > 3 { fail("系统的语音识别一直出错（\(e.code)），已停止听") }
-        }
-    }
-    private func update(_ id: Int, _ versions: [String], _ done: Bool) {
-        if done, Reply.noise(versions.first ?? "") {
-            parts[id] = nil
-        } else if let p = parts[id] {
-            let versions = done ? Transcript.final(versions, after: p.versions.first) : versions
-            parts[id] = Part(id: id, task: p.task, opened: p.opened, versions: versions, done: done)
-        }
-        let list = parts.values.sorted { $0.id < $1.id }
-        let whole = Transcript.join(list.map(\.versions).filter { !$0.isEmpty })
-        if !whole.isEmpty { heard(whole, list.allSatisfy(\.done)) }
+    private func update(_ id: Int, _ raw: String, _ done: Bool) {
+        note?("part \(id) final \(done) \(raw)")
+        guard active, let part = parts[id] else { return }
+        let text = Transcript.tidy(raw, names: names())
+        parts[id] = done && Reply.noise(text) ? nil : Part(sound: part.sound, text: text, done: done)
+        let list = parts.sorted { $0.key < $1.key }.map(\.value)
+        let whole = Transcript.join(list.map(\.text).filter { !$0.isEmpty }.map { [$0] }).first
+        if let whole { heard(whole, list.allSatisfy(\.done)) }
+        if whole == nil, done, gate.voiced { hint("听到了声音，但没听出字，再说一次") }
     }
     /// The phrase is over. Whatever is said from now on belongs to the next one.
     public func next() {
         finish()
-        strength = parts.values.filter { !$0.versions.isEmpty }.compactMap { tops[$0.id] }.max() ?? 0
+        strength = parts.filter { !$0.value.text.isEmpty }.compactMap { tops[$0.key] }.max() ?? 0
         tops = [:]
         let old = parts
         parts = [:]
-        for p in old.values where !p.done { p.task.cancel() }
-        let late = translating
-        translating = [:]
-        foreign = [:]
-        for task in late.values { task.cancel() }
+        for p in old.values where !p.done { p.sound.cancel() }
     }
     /// Asks for the final transcript of what was said so far.
     private func finish() {
-        let (request, top) = gate.close()
-        guard let request else { return }
+        let (sound, top) = gate.close()
+        guard let sound else { return }
         tops[serial] = top
-        request.endAudio()
+        (sound as? Speech.Part)?.end()
     }
     private func close() {
         if let observer { NotificationCenter.default.removeObserver(observer) }
@@ -418,11 +258,12 @@ public final class Microphone {
     public func stop() {
         active = false
         next()
-        gate.discardRecording()
         close()
-        failures = []
     }
 }
+
+/// Takes the sound of somebody who speaks.
+protocol Hearer: AnyObject, Sendable { func append(_ b: AVAudioPCMBuffer) }
 
 /// Decides whether somebody speaks, and keeps the last moments of sound.
 final class VoiceGate: @unchecked Sendable {
@@ -438,8 +279,7 @@ final class VoiceGate: @unchecked Sendable {
     }
     var background: Float { lock.withLock { floor } }
     /// The part that ended last was loud for long enough and without gaps, as speech is. Typing is not.
-    var voiced: Bool { lock.withLock { spoken } }
-    private var spoken: Bool { total >= 15 && total * 5 >= (length - silence) * 3 }
+    var voiced: Bool { lock.withLock { total >= 15 && total * 5 >= (length - silence) * 3 } }
     /// Pieces of sound since the microphone was opened, and the loudest moment.
     var sofar: (pieces: Int, peak: Float) { lock.withLock { (pieces, peak) } }
     private var pieces = 0, peak: Float = 0
@@ -448,7 +288,6 @@ final class VoiceGate: @unchecked Sendable {
     func reset() {
         lock.withLock {
             clear()
-            ended = nil
             (pieces, peak, sum, samples) = (0, 0, 0, 0)
             (silence, spoke, total, length, top) = (0, 0, 0, 0, 0)
             floor = 1e-5
@@ -458,11 +297,8 @@ final class VoiceGate: @unchecked Sendable {
         }
     }
     private let lock = NSLock()
-    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var part: Hearer?
     private var recent = [AVAudioPCMBuffer](), waiting = false, floor: Float = 1e-5
-    /// The sound of the open part, and of the one before it if that was speech. In memory, for seconds.
-    private var said = [AVAudioPCMBuffer]()
-    private var ended: (request: SFSpeechAudioBufferRecognitionRequest, sound: [AVAudioPCMBuffer])?
     /// Loudness is judged in steps of 20 ms, however long the buffers are. These count steps.
     private var silence = 0, spoke = 0, total = 0, length = 0
     /// Before somebody speaks: how clearly, for how many steps, and which of the last ones were loud.
@@ -486,32 +322,14 @@ final class VoiceGate: @unchecked Sendable {
         }
     }
 
-    func open(_ new: SFSpeechAudioBufferRecognitionRequest) {
+    func open(_ new: Hearer) {
         lock.withLock {
             for b in recent { new.append(b) }
-            // A quarter of a second before the first loud step is enough for listening again.
-            let short = Int(
-                0.45 * (recent.last?.format.sampleRate ?? 0) / Double(recent.last?.frameLength ?? 1))
-            (said, recent) = (recent.suffix(short), [])
-            request = new
+            recent = []
+            part = new
             waiting = false
             (silence, spoke, total, length, top) = (0, 0, 0, 0, 0)
         }
-    }
-    /// The request has ended by itself.
-    func drop(_ old: SFSpeechAudioBufferRecognitionRequest) {
-        lock.withLock { if request === old { clear() } }
-    }
-    /// What was said in a part, if it was speech.
-    func kept(_ part: SFSpeechAudioBufferRecognitionRequest) -> [AVAudioPCMBuffer]? {
-        lock.withLock {
-            guard let e = ended, e.request === part else { return nil }
-            ended = nil
-            return e.sound
-        }
-    }
-    func discardRecording() {
-        lock.withLock { ended = nil }
     }
     /// The loudness of the last step, for every fourth one.
     func reading() -> Float? {
@@ -520,18 +338,16 @@ final class VoiceGate: @unchecked Sendable {
             return latest
         }
     }
-    /// The request that was open, and the loudest moment in it.
-    func close() -> (SFSpeechAudioBufferRecognitionRequest?, Float) {
+    /// The part that was open, and the loudest moment in it.
+    func close() -> (Hearer?, Float) {
         lock.withLock {
             defer { clear() }
-            return (request, top)
+            return (part, top)
         }
     }
     private func clear() {
-        // Longer than any phrase would be a video or a conversation.
-        if let request, spoken, length < 400 { ended = (request, said) }
-        request = nil
-        (recent, said) = ([], [])
+        part = nil
+        recent = []
         waiting = false
         (evidence, run, window) = (0, 0, 0)
     }
@@ -539,9 +355,8 @@ final class VoiceGate: @unchecked Sendable {
         guard let data = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return nil }
         let step = max(1, Int(buffer.format.sampleRate / 50))
         return lock.withLock {
-            if let request {
-                request.append(buffer)
-                if length < 400 { said.append(buffer) }
+            if let part {
+                part.append(buffer)
             } else {
                 keep(buffer)
             }
@@ -570,7 +385,7 @@ final class VoiceGate: @unchecked Sendable {
         }
     }
     private func hear(_ power: Float, _ bar: Float) -> Event? {
-        guard request != nil else {
+        guard part != nil else {
             guard begins(power, bar), !waiting else { return nil }
             waiting = true
             return .onset
@@ -583,7 +398,7 @@ final class VoiceGate: @unchecked Sendable {
             return .loud
         }
         silence += 1
-        // Keep short within-sentence pauses in the same recognizer request.
+        // Short pauses within a sentence stay in the same part.
         guard silence >= 21, spoke >= 3 else { return nil }
         spoke = 0
         return .pause
@@ -606,7 +421,7 @@ final class VoiceGate: @unchecked Sendable {
     private func keep(_ buffer: AVAudioPCMBuffer) {
         recent.append(buffer)
         let limit = Int(0.8 * buffer.format.sampleRate / Double(buffer.frameLength)) + 1
-        // Once a request is on its way nothing may be dropped any more.
+        // Once a part is on its way nothing may be dropped any more.
         if !waiting, recent.count > limit { recent.removeFirst(recent.count - limit) }
     }
     /// What counts as loud: a background level that follows quiet sound quickly and loud sound slowly, and

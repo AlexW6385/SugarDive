@@ -5,14 +5,13 @@ import Audio
 import Core
 import Inference
 import Mac
-import Speech
 
 /// The tests on a real screen. A file lists what somebody would say, one thing after the other, and what the
 /// screen should show then. When it does not, everything that is needed to find the reason is printed.
 @MainActor enum Check {
     static func status() {
         print(
-            "accessibility=\(AXIsProcessTrusted()) screen=\(CGPreflightScreenCaptureAccess()) input=\(CGPreflightListenEventAccess()) microphone=\(AVCaptureDevice.authorizationStatus(for: .audio) == .authorized) speech=\(SFSpeechRecognizer.authorizationStatus() == .authorized)"
+            "accessibility=\(AXIsProcessTrusted()) screen=\(CGPreflightScreenCaptureAccess()) input=\(CGPreflightListenEventAccess()) microphone=\(AVCaptureDevice.authorizationStatus(for: .audio) == .authorized)"
         )
     }
     static func run(_ arguments: [String], _ s: Session) async {
@@ -25,14 +24,14 @@ import Speech
         var ok = true
         switch arguments[0] {
         case "--permissions": status()
-        case "--asr" where arguments.count == 2: ok = await SpeechBenchmark.run(arguments[1])
+        case "--asr" where arguments.count == 2: ok = await SpeechBenchmark.run(arguments[1], Engine.speech)
         case "--request":
             _ = await Microphone.request()
             Permission.accessibility()
             _ = CGRequestListenEventAccess()
             _ = CGRequestScreenCaptureAccess()
             status()
-        case "--pairs" where arguments.count >= 2: ok = await pairs(arguments[1], s)
+        case "--steps" where arguments.count >= 2: ok = await Steps.run(arguments[1], s.engine)
         case "--first-start" where arguments.count >= 2: ok = await firstStart(arguments[1], s)
         case "--test" where arguments.count >= 3:
             ok = await Trial(s, aloud: arguments[2] == "aloud", player: arguments.dropFirst(3).first ?? "")
@@ -45,51 +44,6 @@ import Speech
         await s.hands.desktop.release()
         s.engine.stop()
         exit(ok ? 0 : 1)
-    }
-    private struct Pair: Decodable { let zh: String, en: String, zhScore: Float, enScore: Float, want: [String] }
-    /// Whether the model does better with one sentence joined out of both transcripts or with the surer one.
-    private static func pairs(_ file: String, _ s: Session) async -> Bool {
-        guard let data = FileManager.default.contents(atPath: file),
-            let list = try? JSONDecoder().decode([Pair].self, from: data)
-        else { return false }
-        var n = 0
-        func add(_ role: String, _ names: [String]) -> [Element] {
-            names.map { name in
-                n += 1
-                return Element(n, role, [name], CGRect(x: 40 + n % 6 * 180, y: 40 + n / 6 * 60, width: 120, height: 30),
-                    active: role != "AXStaticText")
-            }
-        }
-        let window =
-            add("AXButton", ["Back", "Reload", "Share", "收藏", "Pause", "Next", "Mute", "全屏"])
-            + add("AXTextField", ["搜索"]) + add("AXLink", ["黑洞到底是什么", "十分钟看懂相对论", "首页", "历史记录"])
-            + add("AXStaticText", ["何同学做了一张桌子", "12 万次播放"])
-        let apps = Index(
-            ["Google Chrome", "Safari", "Claude", "Notion", "Music", "WeChat"].enumerated().map {
-                Element(500 + $0, "app", [$1], state: "running", place: .app)
-            })
-        var shot = Snapshot(1, window)
-        shot.title = "哔哩哔哩"
-        let scene = Scene(World(shot, apps: apps, front: apps.elements[0]))
-        s.engine.start()
-        for _ in 0..<600 where s.engine.state != .ready { await pause(0.1) }
-        let names = apps.elements.map(\.label) + window.map(\.label).filter { $0.allSatisfy(\.isASCII) }
-        var right = [0, 0], spent = [0.0, 0.0]
-        for p in list {
-            let e = English(p.en, surer: p.enScore > p.zhScore + 0.05, score: p.enScore, chinese: p.zhScore)
-            for (i, given) in [e.surer ? p.en : p.zh, e.both(p.zh) ?? p.zh].enumerated() {
-                let start = now()
-                // Two steps: first one sentence out of both, then what to do.
-                let words = i == 1 ? (try? await s.engine.join(given, names: names)) ?? p.zh : given
-                let answer = (try? await s.engine.think(scene, words)) ?? "failed"
-                spent[i] += now() - start
-                let ok = p.want.contains { answer.lowercased().hasPrefix($0.lowercased()) }
-                right[i] += ok ? 1 : 0
-                print("\(["one ", "join"][i]) \(ok ? "ok  " : "MISS") \(p.zh) | \(p.en) \(i == 1 ? "= \(words) " : "")→ \(answer.replacingOccurrences(of: "\n", with: " / "))")
-            }
-        }
-        print("one \(right[0]) join \(right[1]) of \(list.count), \(spent.map { String(format: "%.2f s", $0 / Double(list.count)) })")
-        return true
     }
     /// Downloads the model as a new Mac would, into the folder of -modelFolder, and keeps pictures of the card.
     private static func firstStart(_ folder: String, _ s: Session) async -> Bool {
@@ -310,7 +264,7 @@ private final class Pulse: @unchecked Sendable {
         print("  elapsed_ms=\(Int((now() - end) * 1000)) verified=\(flow.message.hasSuffix("✓"))")
         if s.hands.only != nil && missing.isEmpty { for n in notes { print("  \(n)") } }
         if missing.isEmpty { return true }
-        if aloud { print("  heard: \(s.versions.prefix(3).joined(separator: " / "))") }
+        if aloud { print("  heard: \(s.last)") }
         print("  wanted: \(missing)\n  trace: \(trace)")
         for n in notes { print("  \(n)") }
         dump(old, "before")

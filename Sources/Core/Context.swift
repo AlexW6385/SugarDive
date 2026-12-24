@@ -58,7 +58,11 @@ struct TurnContext {
             }
         }
         trace("relation anchors=\(refs.count) actions=\(buttons.count) unnamed=\(visible.filter { $0.active && $0.label.isEmpty }.count)")
-        guard refs.count == 1 else { return .blocked("请读出目标里有辨识度的几个字") }
+        // 那个 and 不对 alone do not make it about a particular row.
+        guard refs.count == 1 else {
+            let owned = q.replacingOccurrences(of: "点个赞", with: "点赞").contains("的" + verb.0)
+            return (owned || retry || nouns.contains(where: q.contains)) && Reply.correction(text) == nil ? .blocked("请读出目标里有辨识度的几个字") : nil
+        }
         let ref = refs[0]
         let linked = buttons.filter { e in
             guard e.id != ref.id, e.parent > 0, ref.parent > 0 else { return false }
@@ -111,6 +115,7 @@ struct TurnContext {
         }
         body = body.replacingOccurrences(of: #"^(请|帮我|再|接着|然后|继续|把它|用结果|等于|算一下|计算|输入|输一下)+"#, with: "", options: .regularExpression)
         body = body.replacingOccurrences(of: #"(输一下|等于多少|是多少|等于|吧|一下)$"#, with: "", options: .regularExpression)
+        body = Transcript.digits(body)
         for (name, symbol) in [("乘以","*"),("除以","/"),("加上","+"),("减去","-"),("乘","*"),("加","+"),("减","-"),("除","/"),("×","*"),("÷","/"),("−","-")] {
             body = body.replacingOccurrences(of: name, with: symbol)
         }

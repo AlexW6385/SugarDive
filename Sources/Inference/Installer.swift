@@ -18,23 +18,45 @@ enum Installer {
             "https://registry.ollama.ai/v2/library/qwen3.5/blobs/sha256:a9d0a3e1d8c91732a3812becd31f8d4a8ff57414903f226306069f0437e2ac50",
         file: "weights.gguf", sum: "a9d0a3e1d8c91732a3812becd31f8d4a8ff57414903f226306069f0437e2ac50")
 
+    // sherpa-onnx, which runs the speech recognizer, and X-ASR itself. Sources/Sherpa only fits this version.
+    private static let library = Piece(
+        url:
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-arm64-shared-no-tts-lib.tar.bz2",
+        file: "speech-library.tbz", sum: "2862e2cbd00c5a94e1a939b48f56b9d15f3a7361535e63deb92937d1928539b5")
+    private static let recognizer = Piece(
+        url:
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2",
+        file: "speech-model.tbz", sum: "14919f03b74d9001fc8f2689c2ab1ea42c436db269e8c809144492f41612bfff")
+
     static func run(into folder: URL, told: @escaping Told) async throws {
         let fm = FileManager.default
         let programs = folder.appendingPathComponent("server")
         try fm.createDirectory(at: programs, withIntermediateDirectories: true)
         let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             .volumeAvailableCapacityForImportantUsage
-        if let free, free < 4_000_000_000 { throw Trouble.space }
+        let whole = !fm.fileExists(atPath: folder.appendingPathComponent(weights.file).path)
+        if let free, free < (whole ? 4_000_000_000 : 1_000_000_000) { throw Trouble.space }
         told("正在准备下载模型…", nil)
-        let archive = try await get(server, folder) { _, _ in }
+        let speech = folder.appendingPathComponent("speech")
+        if !fm.fileExists(atPath: speech.path) {
+            // Moved into place as a whole, so that half of it never looks complete.
+            let part = folder.appendingPathComponent("speech.part")
+            try? fm.removeItem(at: part)
+            try fm.createDirectory(at: part, withIntermediateDirectories: true)
+            for piece in [library, recognizer] {
+                let archive = try await get(piece, folder, "正在下载语音识别", told: told)
+                guard try await unpack(archive, part) else { throw Trouble.damaged }
+                try? fm.removeItem(at: archive)
+            }
+            try fm.moveItem(at: part, to: speech)
+        }
+        let archive = try await get(server, folder, "正在准备下载模型", told: told)
         guard try await unpack(archive, programs) else { throw Trouble.damaged }
-        _ = try await get(weights, folder) { told($0, $1) }
+        _ = try await get(weights, folder, "首次使用，正在下载 2.6 GB 模型", told: told)
     }
     enum Trouble: Error { case space, damaged, refused(Int) }
 
-    private static func get(_ piece: Piece, _ folder: URL, told: @escaping Told) async throws
-        -> URL
-    {
+    private static func get(_ piece: Piece, _ folder: URL, _ name: String, told: @escaping Told) async throws -> URL {
         let file = folder.appendingPathComponent(piece.file)
         if FileManager.default.fileExists(atPath: file.path) {
             if try await sum(file) == piece.sum { return file }
@@ -45,7 +67,7 @@ enum Installer {
         var tries = 0
         while true {
             do {
-                try await Fetch(part, told).run(URL(string: piece.url)!)
+                try await Fetch(part) { told("\(name) \($0)", $1) }.run(URL(string: piece.url)!)
                 break
             } catch let e as URLError where tries < 5 && e.code != .cancelled {
                 tries += 1
@@ -77,7 +99,7 @@ enum Installer {
     private static func unpack(_ archive: URL, _ folder: URL) async throws -> Bool {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
-        p.arguments = ["-xzf", archive.path, "-C", folder.path, "--strip-components", "1"]
+        p.arguments = ["-xf", archive.path, "-C", folder.path, "--strip-components", "1"]
         return try await withCheckedThrowingContinuation { c in
             p.terminationHandler = { c.resume(returning: $0.terminationStatus == 0) }
             do { try p.run() } catch { c.resume(throwing: error) }
@@ -148,7 +170,7 @@ private final class Fetch: NSObject, URLSessionDataDelegate, @unchecked Sendable
         let text = part.map { "\(Int($0 * 100))%" } ?? "\(got / 1_000_000) MB"
         if text != shown {
             shown = text
-            told("首次使用，正在下载模型 \(text)（约 2.6 GB）", part)
+            told(text, part)
         }
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
