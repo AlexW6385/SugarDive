@@ -1,8 +1,16 @@
 # SugarDive 的执行模型
 
-当前语音与上下文版本请看[更新说明](docs/VOICE-CONTEXT.md)。Apple 听写数据仅作历史对比。
+[阶段总结与已知限制](docs/STATUS.md) · [语音与上下文实验](docs/VOICE-CONTEXT.md)
 
 `Session` 把本地听写送给同一个 `Flow`。桌面接口是 `Desk`，推理接口是 `Mind`。两者都可替换，所以真实应用、假桌面和离线任务图共用生产决策逻辑。测试答案由评分器保管。
+
+## 语音和窗口上下文
+
+监听时，AVFoundation 采集麦克风音频，`Sources/Audio/SenseVoice.swift` 通过管道把单声道 PCM 交给本机的 `Scripts/sense-worker.py`。关闭监听时释放识别进程。识别失败不会自动切回 Apple 听写。
+
+`Sources/Core/Context.swift` 按前台进程和窗口限制上下文，保留最近四轮问答和至多五次操作，超时为 120 秒。切换窗口时，旧窗口中的指代可能失效。
+
+操作时优先提供相关控件，读屏问答则优先保留可读文字，有屏幕录制权限时还可用 OCR 补充当前窗口内容。问答路径只返回回复。控件缺少名称、内容被截短或 OCR 没有读到目标时，模型看到的信息可能不完整。
 
 ## 指令和目标
 
@@ -72,12 +80,12 @@ Chromium, Firefox and Electron describe their pages only when asked. SugarDive a
 
 - **Answers as numbers or JSON.** Numbers picked the neighbour of what was meant, and JSON took three times as long to write as a short line.
 - **Sentence embeddings of macOS** for requests in other words: 新写一封信 was as close to 归档 as to 写邮件.
-- **A separate speech engine** (streaming Zipformer): more setup, and 7 of 10 test sentences right where the engine of macOS now gets nearly all.
+- Streaming Zipformer scored 7/10 on the early speech set. The current engine is SenseVoice.
 - **A table with the Chinese names of common buttons**: the tables of the apps cover more and need no care.
 
 ## Limits
 
-- What macOS does not list cannot be used by name, such as icons without a label or the progress bar of some players. 显示编号 and 网格 always work.
+- What macOS does not list cannot be used by name, such as icons without a label or the progress bar of some players. Try 显示编号 or 网格 for manual targeting.
 - A new page historically took the model 1 to 5 seconds to read. Plain commands do not wait for that.
 - Text can only be typed as a whole. There are no commands for editing it by voice.
 - Only the front window is operated. Other windows of the same app can be the end of a drag.
