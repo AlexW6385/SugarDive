@@ -23,8 +23,19 @@ import Testing
 @MainActor @Test func englishNamesInChinese() async {
     #expect(await hear(["打开撒发蕊"], English("dark eye Safari")).1.last?.hasPrefix("open Safari") == true)
 }
+@MainActor @Test func theSurerLanguageGoesFirst() async {
+    // From a real trial. Neither means anything exact on this screen.
+    for (chinese, english) in [
+        ("那老安命来witch part is deciding", "No no no I mean like which part is deciding"),
+        ("嗯like witch witch Paul of you decide", "Like which part of you decides"),
+    ] {
+        #expect(English(english, surer: true).joining([chinese], names: []).first == english)
+        #expect(English(english).joining([chinese], names: []) == [chinese])
+    }
+    #expect(English("because", surer: true).joining(["必考"], names: []) == ["必考"])
+}
 @MainActor @Test func chineseThatMakesSenseWins() async {
-    #expect(await hear(["点分享"], English("open Safari", surer: true)).1 == ["press 8"])
+    #expect(await hear(["点分享"], English("open Safari")).1 == ["press 8"])
     #expect(await hear(["往下翻半页"], English("one shot from Banyan")).1.last == "scroll 0 1 50")
 }
 @Test func onlyRequestsCount() {

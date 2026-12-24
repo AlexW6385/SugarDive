@@ -1,7 +1,8 @@
 import Foundation
 
-/// What the English recognizer made of the same sound. Chinese speech comes out of it as nonsense, so it only
-/// counts where the Chinese transcript means nothing here.
+/// What the English recognizer made of the same sound. Both languages count the same: the recognizer that is
+/// surer of its words goes first. In a first trial with a real voice English scored 0.65 to 0.98 on English and
+/// the Chinese one 0.02 to 0.84, while on Chinese the English one heard nothing or scored 0.
 public struct English: Equatable, Sendable {
     public var text: String
     /// The English recognizer was surer of its words than the Chinese one.
@@ -30,6 +31,8 @@ public struct English: Equatable, Sendable {
         }
         return k
     }
+    /// The person most likely spoke English. One word alone is too little to tell.
+    public var leads: Bool { surer && key(text).split(separator: " ").count > 1 }
     /// Reads like something that is said to a computer in English.
     public var request: Bool {
         let k = core
@@ -61,7 +64,7 @@ public struct English: Equatable, Sendable {
     }
     /// Everything that may have been said, the likeliest first.
     public func joining(_ chinese: [String], names: [String]) -> [String] {
-        var out = chinese
+        var out = leads ? [text] + chinese.filter { $0 != text } : chinese
         for v in mixed(chinese, names: names) + (request ? [text] : []) where !out.contains(v) { out.append(v) }
         return out
     }

@@ -361,13 +361,15 @@ extension Desk { public var report: String { get async { "" } } }
         let foreign = english
         english = nil
         if let foreign {
-            trace("ENGLISH「\(foreign.text)」 surer=\(foreign.surer) request=\(foreign.request)")
+            trace("ENGLISH「\(foreign.text)」 surer=\(foreign.surer) goes first=\(foreign.leads) request=\(foreign.request)")
             versions = foreign.joining(versions, names: apps + labels)
         }
         // Recognition is less sure than the screen. Take the first version that makes sense here.
         var text = world.map { sensible(versions, $0) } ?? heard
         // Neither means anything exact here. A whole English request is then for the model to understand.
-        if text == heard, let foreign, foreign.request, let world, !fits(text, world) { text = foreign.text }
+        if let foreign, foreign.leads || foreign.request, text != foreign.text, let world, !fits(text, world) {
+            text = foreign.text
+        }
         trace("HEARD「\(text)」 of \(versions.count) versions: \(versions.joined(separator: " / "))")
         let shown = foreign != nil && versions.contains(text) ? text : versions.first ?? text
         heard = ""

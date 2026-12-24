@@ -131,7 +131,7 @@ public final class Microphone {
                     "part \(id) english「\(text)」 \(String(format: "%.2f", sure)), chinese \(String(format: "%.2f", chinese)), \(Int((now() - begun) * 1000)) ms \(error.map { "\(($0 as NSError).domain) \(($0 as NSError).code)" } ?? "")"
                 )
                 guard !text.isEmpty else { return }
-                self.foreign[id] = (text, sure > chinese && chinese > 0)
+                self.foreign[id] = (text, sure >= 0.5 && sure > chinese + 0.05)
                 self.tellEnglish()
             }
         }

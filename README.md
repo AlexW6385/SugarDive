@@ -1,26 +1,19 @@
 # SugarDive
 
-在 Apple Silicon Mac 上用中文语音操作前台应用。识别和推理都在本机进行。基础指令可离线执行，访问网站和搜索当然会把相应请求发给网站。仓库中没有内置账号、云模型或付费 API。
+Operate your Mac by voice, in Chinese, English or both. Speech recognition and the language model run on the Mac itself. No account, no API key, no cost per use.
 
-**[阶段总结、实测与后续计划](docs/STATUS.md)**
+**[中文](#中文)** · [How it works](DESIGN.md) · [Status and measurements](docs/STATUS.md)
 
-当前适合在前台窗口做目标明确的短程操作。复杂网页、多轮纠正和相似按钮仍容易出错，请留意执行结果。
+- **Any app.** It reads the controls that macOS lists for accessibility, so there is no list of supported apps.
+- **Fast where it can be.** Plain commands such as "scroll down" or 「点分享」 go through rules in a few milliseconds. Everything else goes to a small language model.
+- **It cannot make up a button.** The model (Qwen3.5 4B) can only choose from what is on the screen at that moment.
+- **Fits in 8 GB.** Developed and measured on a MacBook Air with M2 and 8 GB.
 
-[语音、上下文与视觉实验](docs/VOICE-CONTEXT.md) · [导航实验](docs/RESULTS.md) · [架构](DESIGN.md) · [语音](docs/ASR.md) · [技术选型与召回](docs/RESEARCH.md) · [历史数据](docs/EVALUATION.md)
+It works best for short, clear steps in the front window. Complex web pages, long tasks and look-alike buttons still go wrong, so keep an eye on it.
 
-## 直接使用
+## Install
 
-已打包的机器执行 `open SugarDive.app`。点上方卡片左侧的麦克风开启或暂停监听。灰色表示暂停，红色表示正在监听。麦克风右侧只显示语音转写。下层显示当前操作或回复，执行中点下层可停止任务。拖动可移动，右键可退出。
-
-- 直接说「向下滚半页」「点右边的收藏」。规则明确时无需等模型。
-- 对查找、浏览类目标，试试「帮我找到……」。以「任务」或 `task ` 开头可以显式进入导航。一次说一个终点。模型会在每次操作后重新读屏。看到「尚未核实」时先检查页面。
-- 可以整句说英文（open Safari、scroll down、click Share），也可以中文里夹英文名字（打开 Notion）。同一段声音会再用英文听一遍，中文在当前界面说不通时才采用。首次使用会自动下载系统的英文听写包。
-- 执行中说「等一下」可暂停导航，「继续」会重新观察。说「取消」、点下层卡片或手动接管键鼠可以撤销待执行操作。检测手动接管需要输入监控权限。暂停后如要彻底结束，说「取消」。
-- 看到确认提示请核对动作、目标和输入内容，再说「确定」或在卡片的右键菜单中选择「确定」。不要在登录、金融交易、终端或重要资料窗口里无人看管地使用。语音确认不鉴别说话人。模型有可能选错，风险词典不能覆盖所有语言和图标。
-
-## 安装与构建
-
-需要 Apple Silicon、macOS 14+、Xcode 命令行工具（Swift 5.9+）和系统的中文听写包。缺少开发工具时先运行 `xcode-select --install`。首次安装需要联网，建议预留至少 6 GB 空间。已下载仓库的用户在根目录执行 `Scripts/setup` 即可。
+You need a Mac with Apple silicon, macOS 14 or later, about 6 GB of free space, and Apple's command line tools (`xcode-select --install`), because the app is built from source.
 
 ```bash
 git clone https://github.com/AlexW6385/SugarDive.git
@@ -28,67 +21,56 @@ cd SugarDive
 Scripts/setup
 ```
 
-脚本校验并安装 llama.cpp b13638 和 [Qwen3.5 4B](https://huggingface.co/Qwen/Qwen3.5-4B) 4-bit，再编译、签名、启动。模型位于 `~/Library/Application Support/SugarDive/model/`。语音使用 macOS 本机流式听写，无需 Python 或独立语音模型。首次打开麦克风时请允许语音识别。缺少中文听写包时，可在「系统设置 › 键盘 › 听写」添加中文。
+This downloads the model (2.7 GB), builds the app and opens it. Then allow what macOS asks for: Accessibility, Microphone and Speech Recognition. Input Monitoring (stops when you take over the mouse) and Screen Recording (reads text that has no label) are optional.
 
-默认沿用已有签名身份，没有时使用临时签名，重编译后可能需重新授权。需要固定身份时可自行运行 `Scripts/signing-setup` 后再打包。该步骤会修改登录钥匙串。系统隐私权限需本人授权。
+## Use
 
-| 权限 | 用途 |
-|---|---|
-| 辅助功能 | 读窗口、复核控件、点击和输入 |
-| 输入监控 | 检测手动接管 |
-| 麦克风 | 采集语音 |
-| 语音识别 | macOS 中文和英文本机转写 |
-| 屏幕录制 | 读屏问答和文字定位时用 OCR 补充窗口文字 |
-
-## 在测试窗口试用
-
-先 `open Lab.app`。按难度尝试以下指令。Lab 的蓝牙是测试开关，不会修改系统设置。
-
-| 级别 | 说法 |
-|---|---|
-| 1 | 点分享 |
-| 2 | 帮我点一下右边那个收藏 |
-| 3 | 点收藏。等编号出现，再说「左边的」 |
-| 4 | 点分享然后点右边的收藏 |
-| 5 | 另开 `open -n Lab.app --args --fixture`，说「帮我找到科普书里的星空图鉴并打开详情」 |
-| 6 | 重新打开上述资料库，说「帮我打开旅行指南里的海岛地图」 |
-
-探索日常场景可试「切换到 Safari」「在当前页面搜索框里搜索行星」「回到刚才的页面」「任务 找到帮助中心里的安装指南」。这些依赖当前界面、语言和权限。自主模式目前针对导航，尚不能可靠完成跨应用的开放式事务。
-
-## Say
+Click the microphone on the card and speak.
 
 | | |
 |---|---|
-| Click | 点分享 · 点右边的收藏 · 点第二个播放 · 双击项目 · 右键项目 · 打开蓝牙 |
-| Go on from there | 左边的 · 第二个 · 另一个 · 不，左边的 · 再来一次 |
-| Scroll | 往下翻半页 · 往下滚一点 · 回到顶部 · 滚到最下面 |
-| Write | 输入你好 · 在备注里输入你好 · 搜索天气 |
-| Keys and commands | 复制 · 撤销 · 保存 · 按回车 · 按 command shift t · 声音大一点 · 暂停 · 截图 |
-| Apps and windows | 打开微信 · 打开浏览器 · 切换到 Safari · 切回去 · 退出音乐 · 新建标签页 · 最大化窗口 |
-| Menus | 点文件菜单里的导出图片 |
-| Drag | 把项目拖到目标文件夹 |
-| In your own words | 那个讲黑洞的视频打开看看 · 后面还有吗 · 上 YouTube 看看 · 35 除以 7 是几 |
-| Several steps | 点分享然后点复制链接 · 打开 Chrome 搜索天气 |
-| Things without a name | 显示编号 · 网格 |
-| Stop | 取消 · 停止 · 停止听 |
+| Click | click Share · 点右边的收藏 · 点第二个播放 |
+| Scroll | scroll down · 往下翻半页 · 回到顶部 |
+| Apps and sites | open Safari · 打开 Chrome 搜索天气 |
+| Write | 在备注里输入你好 |
+| In your own words | 那个讲黑洞的视频打开看看 |
+| Several steps | 帮我找到帮助中心里的安装指南 |
+| No name on it | 显示编号, then say the number |
+| Stop | 停止 · 取消 |
 
-## 复测
+Deleting, sending and paying wait for a 「确定」. More in the [guide](docs/USAGE.md) (Chinese).
 
-在仓库目录运行。将前台测试与后台模型评测分开运行，避免两份模型争用 8 GB 内存。
+## Privacy
+
+Audio, screen content and transcripts stay on the Mac. Password fields are not read. Each session writes a log with transcripts and some window text to `~/Library/Logs/SugarDive/`. Look through it before you share it.
+
+## 中文
+
+用语音操作 Mac，中文、英文、混着说都可以。语音识别和语言模型都在本机运行，不用账号，不用 API，不花钱。
+
+- **不挑应用**：读取 macOS 辅助功能列出的控件，没有「支持列表」。
+- **能快就快**：「点分享」「往下翻」这类指令走规则，几毫秒完成，其余交给小模型。
+- **不会凭空点击**：模型（Qwen3.5 4B）只能从当前屏幕上真实存在的控件里选。
+- **8 GB 内存能跑**：在 M2、8 GB 的 MacBook Air 上开发和测试。
+
+目前适合在前台窗口做目标明确的短操作。复杂网页、长任务和相似按钮仍会出错，请留意结果。
+
+### 安装
+
+需要 Apple 芯片、macOS 14 以上、约 6 GB 空间，以及苹果的命令行工具（`xcode-select --install`），因为要从源码编译。
 
 ```bash
-Scripts/swift test -j 2
-Scripts/recall
-Scripts/first-step
-Scripts/measure replay
-Scripts/asr
-Scripts/measure lab
-Scripts/measure autonomous
-Scripts/summary Runs/某次评测.log Runs/某次采样.csv
+git clone https://github.com/AlexW6385/SugarDive.git
+cd SugarDive
+Scripts/setup
 ```
 
-- `first-step` 和 `recall` 需要仓库历史。前者走真实模型，后者只检查候选集合。回放用合成界面，不访问桌面。
-- `asr` 需要已有标注音频，详见 [ASR](docs/ASR.md)。`lab` 和 `autonomous` 需要独占前台，使用独立 Lab 实例。应用内检查会退出其他 SugarDive 实例。
-- 原来的 `Scripts/check basic` 和 `Scripts/check smart "玩家名 #标签"` 仍可运行。前者会操作真实应用，后者会访问外部网站。两者按步骤提供指令，不能作为自主任务成绩。敏感动作不再自动确认。建议使用独立测试账户。可选的 `aloud` 会播放并录入声音，不改变系统音量。
-- 每次启动默认在 `~/Library/Logs/SugarDive/` 新建本机会话日志，记录中间转写、最终指令、识别时序、模型判断和卡片反馈，不保存原音。可能包含背景谈话、搜索内容和窗口文字，不自动清理，分享前请检查隐私。可用 `--log 路径` 指定文件。
-- 想看一次请求的完整过程，双击 `Scripts/trace.command`。它会编译并以 `--trace` 启动，在 `Runs/trace-*.log` 额外记录读到的全部控件、没给模型的控件、模型的完整输入和输出、规则与模型的判断、点击前的核对和点击后的反应。密码框内容不会读取，但屏幕上的其他文字会写进去，分享前请检查。
+它会下载模型（2.7 GB）、编译并打开应用。然后按提示允许辅助功能、麦克风和语音识别。输入监控（你动鼠标时自动停下）和屏幕录制（识别没有名字的文字）可选。
+
+点卡片上的麦克风就可以说话。叫不出名字的按钮，说「显示编号」再报数字。删除、发送、付款会等你说「确定」。完整说明见[使用说明](docs/USAGE.md)。
+
+声音、屏幕内容和转写都留在本机，不读取密码框。会话日志在 `~/Library/Logs/SugarDive/`，含转写和部分窗口文字，分享前请检查。
+
+## License
+
+[MIT](LICENSE). The model and llama.cpp are downloaded separately and have their own licenses.
