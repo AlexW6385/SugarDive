@@ -3,8 +3,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p Runs
-log=$(mktemp "$PWD/Runs/asr-XXXXXX")
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
 dir=$(cd "${1:-.build/samples}" && pwd)
 open -n -W --stdout "$log" "$PWD/SugarDive.app" --args --asr "$dir"
-cat "$log"
+tee "Runs/asr-$(date +%Y%m%d-%H%M%S).log" < "$log"
 grep -qx PASSED "$log"

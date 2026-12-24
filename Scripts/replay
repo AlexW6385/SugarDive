@@ -1,0 +1,11 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p Runs
+root=${BUILD_ROOT:-.}
+if [[ -z ${BUILD_ROOT:-} ]]; then Scripts/swift build -j 2 -c release --target Inference; fi
+b="$root/.build/release"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+Scripts/swiftc -parse-as-library -O -I "$b/Modules" Scripts/Replay.swift "$b"/{Inference,Core}.build/*.swift.o -o "$tmp/replay"
+"$tmp/replay" Tests/transfer.json --test "$@"
