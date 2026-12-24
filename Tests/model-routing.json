@@ -1,0 +1,22 @@
+[
+  {
+    "exact": true, "app": "Google Chrome", "title": "SugarDive · 时间轴",
+    "apps": ["Calculator"], "items": [
+      {"role":"Button","name":"刷新","x":0.83,"y":0.1},
+      {"role":"SearchField","name":"搜索输入和输出","x":0.7,"y":0.1}
+    ],
+    "asks": [
+      ["音量调大一点","key volumeup( x[12])?"],
+      ["打开计算器","open (Calculator|计算器)"],
+      ["点击刷新","click 刷新"],
+      ["回到顶部","scroll top"],
+      ["搜索框里输入加载","type 加载"],
+      ["音量调到百分之十","volume 10"],
+      ["去这个复制的网址啊","clipboard open"]
+    ]
+  },
+  {
+    "exact": true, "app":"Calculator","title":"计算器","apps":[],"items":[],
+    "asks":[["关闭计算器","quit (Calculator|计算器)"]]
+  }
+]

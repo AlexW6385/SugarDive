@@ -68,8 +68,8 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
             Element(7, "AXSlider", [], box(10, 500, 600)),
         ]))
     #expect(s.targets.map(\.element.id) == [1, 5, 6, 7])
-    // The model does not have to write a long title to the end.
-    #expect(s.targets[0].name == "三分钟看懂黑洞是" && s.text.contains(title))
+    // The grammar accepts the same name shown in the prompt.
+    #expect(s.targets[0].name == title && s.text.contains(title))
     #expect(s.targets[3].name == "滑块")
 }
 @MainActor @Test func whatIsNotThereIsSaid() async {
@@ -103,7 +103,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
                 }()
             ).resolve("退出全屏")) == "press Enter Full Screen")
     for (full, step) in [(true, "press AXFullScreenButton"), (false, "key ⎋")] {
-        let (f, d, _) = make([:], page + [Element(77, "AXFullScreenButton", [], box(2, 2))])
+        let (f, d, _) = make(["退出全屏": full ? "click 全屏" : "key escape"])
         d.world.snapshot.full = full
         await f.tell("退出全屏")
         #expect(d.done == [step])
@@ -138,7 +138,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     }
 }
 @MainActor @Test func theModelKnowsWhatWasJustDone() async {
-    let (f, _, m) = make(["把刚才那个关掉": "click 分享"])
+    let (f, _, m) = make(["打开 Safari":"open Safari", "把刚才那个关掉": "click 分享"])
     for q in ["打开 Safari", "把刚才那个关掉"] { await f.tell(q) }
     #expect(m.asked.last == "把刚才那个关掉")
     #expect(m.scenes.last?.historyForLog.joined().contains("已执行 open Safari") == true)
@@ -170,7 +170,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     for q in ["把黑洞那个标签页关掉", "把那个标签页关掉", "回到天气那个标签页", "把天气关掉"] {
         #expect(Finder(w).behind(q) == nil, "\(q)")
     }
-    let (f, d, _) = make(["把刚才查天气的那个标签页关掉": "key cmd+w"], page + tabs)
+    let (f, d, _) = make(["把刚才查天气的那个标签页关掉": "click 滑铁卢天气 - Google 搜索\nmore", "把刚才查天气的那个标签页关掉|已执行 click 滑铁卢天气 - Google 搜索，画面变了": "key cmd+w"], page + tabs)
     await f.tell("把刚才查天气的那个标签页关掉")
     #expect(d.done.first == "press 51" && d.done.count == 2, "\(d.done)")
 }
@@ -196,9 +196,9 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     let text = Element(1, "AXStaticText", ["538 items"], box(0, 700), active: false)
     let file = Element(2, "AXCell", ["Alex_Wang_Resume.pdf"], box(200, 100, 160), active: false)
     let w = world(bar + [text, file])
-    #expect(Scene(w).targets.last?.name == "Alex_Wang" && Scene(w).text.contains("Alex_Wang_Resume.pdf"))
-    for (q, want) in [("打开我的简历", "doubleClick 2"), ("点一下我的简历", "press 2")] {
-        #expect(short(try! #require(Finder(w).take(Step("click Alex_Wang"), Scene(w), q))) == want, "\(q)")
+    #expect(Scene(w).targets.last?.name == "Alex_Wang_Resume.pdf" && Scene(w).text.contains("Alex_Wang_Resume.pdf"))
+    for (verb, q, want) in [("double", "打开我的简历", "doubleClick 2"), ("click", "点一下我的简历", "press 2"), ("click", "打开我的简历", "press 2")] {
+        #expect(short(try! #require(Finder(w).take(Step(verb + " Alex_Wang_Resume.pdf"), Scene(w), q))) == want, "\(q)")
     }
 }
 @Test func aButtonIsNotDraggedByMistake() {
@@ -273,11 +273,11 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     let s = Scene(world([Element(1, "AXSecureTextField", ["密码"], box(0, 0))]))
     #expect(!s.text.contains("密码"))
 }
-@MainActor @Test func plainCommandsNeverWaitForTheModel() async {
-    let (f, d, m) = make([:])
+@MainActor @Test func plainCommandsAlwaysAskTheModel() async {
+    let (f, d, m) = make(["打开 Safari":"open Safari", "下翻半页":"scroll down 50%", "鼠标移到分享":"hover 分享"])
     for q in ["打开 Safari", "下翻半页", "鼠标移到分享"] { await f.tell(q) }
     #expect(d.done == ["open Safari", "scroll 0 1 50", "hover 8"])
-    #expect(m.asked.isEmpty)
+    #expect(m.asked == ["打开 Safari", "下翻半页", "鼠标移到分享"])
 }
 @MainActor @Test func modelStepsUseTheSameChecks() async {
     let (f, d, _) = make([
@@ -321,7 +321,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     #expect(m.asked.count == 3 && f.message.hasSuffix("✓"), "\(m.asked) \(f.message)")
 }
 @MainActor @Test func talkingToSomebodyElseChangesNothing() async {
-    let (f, d, _) = make(["妈你先吃吧": "none"], page + [Element(99, "AXButton", ["删除"], box(500, 700))])
+    let (f, d, _) = make(["点删除":"click 删除", "妈你先吃吧": "none"], page + [Element(99, "AXButton", ["删除"], box(500, 700))])
     await f.tell("点删除")
     await f.tell("妈你先吃吧")
     try? await Task.sleep(nanoseconds: 50_000_000)
@@ -344,11 +344,10 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     await f.tell("算一下35加76")
     #expect(d.done == ["type 0 35+76 ↩"])
 }
-@MainActor @Test func withoutTheModelThePlainWaysGoOn() async {
+@MainActor @Test func modelFailureNeverFallsBackToRules() async {
     let (f, d, m) = make([:])
-    m.answers = [:]
-    await f.tell("点分想")
-    #expect(d.done == ["press 8 ?"])
+    await f.tell("点分享")
+    #expect(m.asked == ["点分享"] && d.done.isEmpty)
 }
 @MainActor @Test func prefillDoesNotGenerateBeforeThePause() async {
     let (f, d, m) = make(["那个再来一页空白的": "key cmd+t"])
@@ -394,7 +393,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     #expect(g.contains(#"key ::= "return" | "space""#))
     // A name never ends in a space, which the model would not write.
     let s = Scene(world([Element(1, "AXTextField", ["Address and search bar"], box(0, 0))]))
-    #expect(s.targets[0].name == "Address and")
+    #expect(s.targets[0].name == "Address and search bar")
 }
 @Test func arithmetic() {
     for (q, a) in [
@@ -489,9 +488,9 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     for i in 1...8 { #expect(s.text.components(separatedBy: "可见正文第\(i)行").count == 2) }
 }
 
-@MainActor @Test func screenClaimsStayLimitedAndUnclearSpeechCannotScroll() async {
+@MainActor @Test func screenClaimsStayLimitedAndNoneDoesNotScroll() async {
     let q = "一共只有这些评论吗"
-    let (f, d, _) = make([q:"say 确实只有两条评论。", "一个目这个到":"scroll down"])
+    let (f, d, _) = make([q:"say 确实只有两条评论。", "一个目这个到":"none"])
     await f.tell(q)
     #expect(f.message.contains("无法确定总数"))
     await f.tell("一个目这个到")
@@ -533,16 +532,16 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     #expect(d.done == ["press 8"], "\(m.asked)")
 }
 @MainActor @Test func theModelCutsOutWhatIsWritten() async {
-    let (f, d, _) = make(["帮我搜搜多伦多好吃的火锅": "type 多伦多好吃的火锅\nmore", "打字说好的收到": "type 好的收到"], page.filter { $0.id != 4 } + [
+    let (f, d, _) = make(["帮我搜搜多伦多好吃的火锅": "type 多伦多好吃的火锅", "打字说好的收到": "type 好的收到"], page.filter { $0.id != 4 } + [
         Element(4, "AXTextField", ["搜索"], box(200, 10, 400), parent: 90), Element(90, "AXWebArea", [], box(0, 0, 1200, 800), active: false),
     ])
     await f.tell("帮我搜搜多伦多好吃的火锅")
-    #expect(d.done == ["type 4 多伦多好吃的火锅 ↩"], "\(f.message)")
+    #expect(d.done == ["type 4 多伦多好吃的火锅"], "\(f.message)")
     await f.tell("打字说好的收到")
     #expect(d.done.last?.contains(" 好的收到") == true, "\(d.done) \(f.message)")
-    // Without an answer the rules still do it.
+    let before = d.done
     await f.tell("输入你好")
-    #expect(d.done.last?.contains(" 你好") == true, "\(d.done) \(f.message)")
+    #expect(d.done == before)
 }
 @Test func speechWindowCountsCharactersNotAnnotations() {
     var stream = SpeechWindow()
@@ -589,7 +588,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     }
     let (f, d, _) = make(["点稍后再看": "click 收藏"], page + [Element(98, "AXButton", ["稍后再看"], box(400, 600))])
     await f.tell("点稍后再看")
-    #expect(d.done == ["press 98"])
+    #expect(d.done.isEmpty) // Never substitute the rule-selected button.
 }
 
 @MainActor @Test func generatedTextPreservesThePayload() async {
@@ -603,10 +602,10 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
         await f.tell(words)
         #expect(d.done.isEmpty, "\(words) \(d.done)")
     }
-    // Direct page search preserves the full query even if the model would shorten it.
+    // A truncated identifier cannot be silently repaired or submitted.
     let (search, desk, _) = make(["搜索订单12345": "search 123"])
     await search.tell("搜索订单12345")
-    #expect(desk.done == ["type 4 订单12345 ↩"])
+    #expect(desk.done.isEmpty)
     let (f, d, _) = make(["输入订单号12345": "type 订单号12345"])
     await f.tell("输入订单号12345")
     #expect(d.done == ["type 4 订单号12345"])
@@ -674,7 +673,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 }
 
 @MainActor @Test func repeatTheLastTabOnce() async {
-    let (f, d, _) = make(["no new ta": "key cmd+t", "uh do it again": "open Chrome\nmore"])
+    let (f, d, _) = make(["no new ta": "key cmd+t", "do it again": "key cmd+t"])
     await f.tell("no new ta")
     await f.tell("uh do it again")
     #expect(d.done == ["key ⌘T", "key ⌘T"], "\(d.done)")
@@ -683,7 +682,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 @MainActor @Test func repeatedAppOpenStopsAndQuitAddressesTheApp() async {
     let q = "瞅瞅有没有新的"
     let (f, d, _) = make([q: "open Safari\nmore", q + "|已执行 open Safari，画面变了": "open Safari\nmore",
-                          "不是这个App把这个App关掉": "key cmd+w x4"])
+                          "不是这个App把这个App关掉": "quit Google Chrome"])
     await f.tell(q)
     #expect(d.done == ["open Safari"])
     await f.tell("不是这个App把这个App关掉")
@@ -692,15 +691,15 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 
 @MainActor @Test func dictateHereKeepsTheLiteral() async {
     let q = "嗯在这里输入一下说嗯你去看一下日志现在还是有些问题你看看是什么原因"
-    let (f, d, _) = make([:])
+    let (f, d, _) = make([Reader.command(q):"type 你去看一下日志现在还是有些问题你看看是什么原因","输入「一下说嗯」":"type 一下说嗯"])
     await f.tell(q)
     #expect(d.done == ["type 4 你去看一下日志现在还是有些问题你看看是什么原因"], "\(d.done)")
     await f.tell("输入「一下说嗯」")
     #expect(d.done.last == "type 4 一下说嗯")
 }
 
-@MainActor @Test func exactVolumeBypassesTheModel() async {
-    let (f, d, _) = make(["音量调到百分之十": "scroll down"])
+@MainActor @Test func exactVolumeUsesTheModel() async {
+    let (f, d, _) = make(["音量调到百分之十": "volume 10"])
     d.echo = .silent
     await f.tell("音量调到百分之十")
     #expect(d.done == ["volume 10"])
@@ -723,7 +722,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 }
 
 @MainActor @Test func browserSpeechRegression() async {
-    let (f, d, _) = make([:])
+    let (f, d, _) = make(["把这个Chrome整个全屏":"key ctrl+cmd+f","我说切换到左边那个标签页":"key shift+ctrl+tab","再新建一个":"key cmd+t"])
     await f.tell("把这个Chrome整个全屏")
     #expect(d.done == ["key " + Chord("f", [.command,.control]).symbol], "\(d.done) \(f.message)")
     await f.tell("我说切换到左边那个标签页")
@@ -735,7 +734,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 }
 
 @MainActor @Test func searchReferenceRegression() async {
-    let (f,d,m) = make(["就是这个搜索框能看到吗":"say 能看到"], [
+    let (f,d,m) = make(["搜索fish on bush":"search fish on bush","不是搜我刚才说的那个名字":"search fish on bush","就是这个搜索框能看到吗":"say 能看到"], [
         Element(1,"AXWebArea",[],box(0,0,1000,760)),
         Element(2,"AXTextField",[],box(150,440,380),parent:1),
         Element(3,"AXButton",["搜索召唤师"],box(540,440,100),parent:1)
@@ -749,13 +748,13 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 }
 
 @MainActor @Test func openActualCopiedLink() async {
-    let (f,d,m) = make([:])
+    let (f,d,m) = make(["去这个复制的网页网址":"clipboard open","去这个复制的网址啊":"clipboard open","我觉得你的这个输入限制太严格了":"none"])
     d.copiedLink = "https://www.bilibili.com/video/example?x=1"
     await f.tell("去这个复制的网页网址")
     await f.tell("去这个复制的网址啊")
     await f.tell("我觉得你的这个输入限制太严格了")
     #expect(d.done == Array(repeating: "web https://www.bilibili.com/video/example?x=1", count: 2))
-    #expect(m.asked.isEmpty)
+    #expect(m.asked.count == 3)
 }
 @MainActor @Test func composeWithoutVerbatimText() async {
     let q = "帮我写一句祝福"

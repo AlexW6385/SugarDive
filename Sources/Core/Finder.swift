@@ -1112,8 +1112,12 @@ public struct Finder: Sendable {
             return outcome([(0, plan(verb, e, 1))]) ?? .blocked(Finder.lost)
         }
         switch s.action {
-        // Two clicks open a file, one is enough for everything else.
-        case "click": return go(key(words).contains("打开") ? .open : .press)
+        case "click": return go(.press)
+        case "hover": return go(.hover)
+        case "volume":
+            guard let n = Int(s.text), (0...100).contains(n) else { return .blocked("音量范围是 0 到 100") }
+            guard Reader.volume(words) == n else { return .blocked("未核实指定的音量百分比") }
+            return .act(Plan(Action(.volume, text: String(n))))
         case "double": return go(.double)
         case "right": return go(.right)
         case "drag":
@@ -1130,9 +1134,8 @@ public struct Finder: Sendable {
             }
             return .act(Plan(Action(.slide, text: s.to!), e))
         case "type":
-            // Nobody wants an address or a question to stay in the bar of the browser.
-            if let f = world.snapshot.get(world.snapshot.focus), addressed(f) {
-                return outcome(search(s.text))
+            for case .type(_, let field, _) in Reader.typing(words) where !field.isEmpty {
+                if let match = outcome(type(s.text, field, false, loose: false)) { return match }
             }
             return outcome(type(s.text, "", false, loose: false))
         case "search": return outcome(search(s.text))
@@ -1150,16 +1153,19 @@ public struct Finder: Sendable {
                 "up": Scroll(0, -1), "down": Scroll(0, 1), "left": Scroll(-1, 0), "right": Scroll(1, 0),
                 "top": Scroll(0, -1, 0), "bottom": Scroll(0, 1, 0),
             ]
-            return ways[s.text].flatMap { outcome(scroll($0, [], 1)) }
-        case "open", "quit":
-            let name = key(s.text)
-            let list = [world.apps.named(name), world.apps.translated(name), world.apps.resembling(name)]
-            guard let app = list.first(where: { !$0.isEmpty })?.first else {
-                // Not an app, so most likely a page.
-                return s.action == "open"
-                    ? .act(Plan(Action(.web, text: s.text))) : .blocked("没有找到「\(s.text)」")
+            let parts = s.text.split(separator: " ")
+            guard let first = parts.first, var move = ways[String(first)] else { return nil }
+            if parts.count == 2, parts[1].last == "%", let percent = Int(parts[1].dropLast()), (1...99).contains(percent) {
+                move.percent = percent
             }
-            return outcome([(0, plan(s.action == "open" ? .open : .quit, app, 1))])
+            return outcome(scroll(move, [], 1))
+        case "open", "quit", "hide":
+            let name = key(s.text)
+            let list = [world.apps.named(name), world.apps.translated(name)]
+            guard let app = list.first(where: { !$0.isEmpty })?.first else {
+                return .blocked("没有找到「\(s.text)」")
+            }
+            return outcome([(0, plan(s.action == "open" ? .open : s.action == "hide" ? .hide : .quit, app, 1))])
         case "say": return .say(s.text)
         default: return nil
         }

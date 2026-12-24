@@ -56,6 +56,14 @@ struct SpeechWindow {
     func history(excluding id: UUID? = nil) -> [String] {
         segments.filter { $0.id != id }.map(\.line)
     }
+    func containsSearch(_ value: String) -> Bool {
+        segments.dropLast().contains { segment in
+            Reader.search(segment.words).contains { request in
+                if case .search(let query, _) = request { return value == query }
+                return false
+            }
+        }
+    }
     mutating func mark(_ id: UUID, _ status: String) {
         guard let i = segments.lastIndex(where: { $0.id == id }) else { return }
         segments[i].status = String(status.prefix(100))

@@ -80,9 +80,8 @@ extension Desk {
     /// When the last request came in, was understood and was carried out. For measuring.
     public private(set) var received = 0.0, planned = 0.0, acted = 0.0
     let desk: Desk
-    /// Understands what the plain commands do not cover. Without it only those work.
-    public var mind: Mind?
-    /// An answer that was asked for while the person was still speaking.
+    /// Production sessions always supply a model.
+    public internal(set) var mind: Mind?
     /// What was said and done lately, for the model.
     private var talk = Talk()
     /// The step the model asked for, in its own words, and whether it wants to see the screen again after it.
@@ -108,7 +107,12 @@ extension Desk {
     private var world: World?, looking: Task<Void, Never>?, running: UUID?
     private var since = 0.0, lastVoice = 0.0, lastText = 0.0, complete = false, settled = false,
         others = [String]()
-    public init(_ desk: Desk) { self.desk = desk }
+    public init(_ desk: Desk, mind: Mind) {
+        self.desk = desk
+        self.mind = mind
+    }
+    // The original model-free interpreter remains available to isolated Core tests.
+    init(_ desk: Desk) { self.desk = desk }
 
     // MARK: Speech
 
@@ -299,24 +303,26 @@ extension Desk {
         var scene = self.scene(w, query: text, current: current)
         trace(Trace.offered(scene, w))
         let answer = try await mind.think(scene, text)
-        var step = try Step(answer)
-        // The model confuses these two more than any others, and the words tell them apart.
-        if step.action == "type", !Reader.search(text).isEmpty || ["搜索", "搜一", "搜搜", "search for "].contains(where: spoken.contains),
-            Reader.typing(text).isEmpty
-        {
-            step.action = "search"
-            // Typing needed a return after it, searching does not.
-            if Reply.steps(text).1 == nil { step.more = false }
-        }
-        let line = step.action + (answer.split(separator: "\n").first?.drop { $0 != " " } ?? "")
+        let step = try Step(answer)
+        let line = String(answer.split(separator: "\n").first ?? "")
         func judged(_ outcome: Outcome?, more: Bool = false) -> Judged { Judged(outcome: outcome, step: line, more: more) }
-        if step.action == "search", Reader.search(text).isEmpty, Reader.siteSearch(text) == nil,
-           !["搜", "查", "找", "search", "look up", "find"].contains(where: spoken.contains) {
-            return judged(.blocked("没有听到搜索指令，已停下"))
+        if step.action == "clipboard" {
+            guard step.text == "open", Reader.openCopiedLink(text), let link = desk.copiedLink, Plan.address(link) != nil else {
+                return judged(.blocked("未确认剪贴板链接"))
+            }
+            var plan = Plan(Action(.web, text: link))
+            plan.currentTab = true
+            return judged(.act(plan), more: step.more)
         }
-        if step.action == "scroll",
-           !["滑", "滚", "翻", "往下", "往上", "向下", "向上", "往左", "往右", "下面", "上面", "顶部", "底部", "最底", "下一页", "上一页", "scroll", "page up", "page down"].contains(where: spoken.contains) {
-            return judged(.blocked("没听清滚动方向，已停下"))
+        if step.action == "search" {
+            let finder = Finder(w)
+            if let target = Reader.siteSearch(text), !finder.matchesSite(target.scope) {
+                return judged(.blocked("当前页面与指定网站不匹配"))
+            }
+            if finder.onPage || Reader.siteSearch(text) != nil {
+                if let plan = finder.siteSearch(step.text) { return judged(.act(plan), more: step.more) }
+                if Reader.siteSearch(text) != nil { return judged(.blocked("没有找到站内搜索框")) }
+            }
         }
         if step.action == "say" { return judged(.say(Reader.checkedReply(step.text))) }
         if step.action == "slide", let spot = step.to, !step.unnamed.isEmpty,
@@ -371,7 +377,7 @@ extension Desk {
         guard !heard.isEmpty else { return }
         let versions = Transcript.alternatives([heard] + others, apps: apps)
         // Recognition is less sure than the screen. Take the first version that makes sense here.
-        let text = Reader.openCopiedLink(heard) ? heard : (world.map { sensible(versions, $0) } ?? heard)
+        let text = mind != nil || Reader.openCopiedLink(heard) ? heard : (world.map { sensible(versions, $0) } ?? heard)
         trace("HEARD「\(text)」 of \(versions.count) versions: \(versions.joined(separator: " / "))")
         heard = ""
         others = []
@@ -419,35 +425,14 @@ extension Desk {
             trace("==== REQUEST「\(text)」 as heard「\(original)」 while \(gate.phase) · \(reason)")
             trace("HISTORY " + speech.history().joined(separator: " ｜ "))
         }
-        if key(text).range(of: #"^(不是)?(买)?(刚才那步回撤|回撤刚才那一步.*|撤回刚才那一步.*)$"#, options: .regularExpression) != nil {
-            cancel("已停下。要返回上一页、恢复标签页还是撤销编辑？")
-            return
-        }
-        if Reader.feedback(text) {
-            lastPhrase = ""
-            repeatTabPID = nil
-            cancel("已停下，请说下一步要做什么")
+        if mind == nil, ["你在干嘛","你在做什么","你在干什么","你现在在做什么"].contains(key(text)) {
+            say(recentActions.last.map { "当前空闲。最近操作：" + $0 } ?? "当前没有在执行的任务")
             return
         }
         if Reader.stopTask(text) { cancel("已停止当前任务"); return }
-        if ["你在干嘛","你在做什么","你在干什么","你现在在做什么"].contains(key(text)) {
-            if gate.phase == .idle {
-                say(recentActions.last.map { "当前空闲。最近操作：" + $0 } ?? "当前没有在执行的任务")
-            } else { changed() }
-            return
-        }
-        if ["打开","点开","点击","双击"].contains(key(text)), spoken, choices.isEmpty {
-            cancel("请说出要操作的目标")
-            return
-        }
         if ["退出","退出去","退出一下","关掉这个","退出这个"].contains(key(text)),
            gate.phase != .idle || paused != nil {
             cancel("已退出当前任务")
-            return
-        }
-        if ["点错了","还是点错了","操作错了","弄错了","你点错了","搞错了"].contains(key(text)) {
-            lastPhrase = ""
-            cancel("已停下，请说明正确目标")
             return
         }
         if Reader.question(text) {
@@ -456,14 +441,6 @@ extension Desk {
             stepNumber = 0
             talk.begin(text, id: speech.latest)
             start(text)
-            return
-        }
-        if key(text).hasPrefix("不是输入") || key(text).hasPrefix("不是让你输入") {
-            cancel("已停止输入，请说明要做的操作")
-            return
-        }
-        if Reader.searchPrefix(text) {
-            cancel("还没听到关键词，请说「搜索」加上要找的内容")
             return
         }
         if paused != nil, ["等一下", "稍等", "暂停一下", "等等"].contains(key(text)) { return }
@@ -506,14 +483,14 @@ extension Desk {
             cancel("已停止听")
             sleep()
             return
-        case .wrong:
+        case .wrong where mind == nil || ticket != nil || !choices.isEmpty:
             let had = ticket != nil || !choices.isEmpty
             cancel(had ? "那是哪一个？说位置或名字" : "请再说一次")
             return
-        case .again(let n) where repeatTabPID != nil && n == 1 && now() - acted < 60:
+        case .again(let n) where mind == nil && repeatTabPID != nil && n == 1 && now() - acted < 60:
             begin("新建标签页", spoken: false, versions: [], repeatIn: repeatTabPID)
             return
-        case .again(let n) where !lastPhrase.isEmpty:
+        case .again(let n) where mind == nil && !lastPhrase.isEmpty:
             previousModelAction = nil
             openedApps.removeAll()
             (goal, rest, more, stepNumber) = (nil, nil, false, 0)
@@ -534,7 +511,7 @@ extension Desk {
             return
         default: break
         }
-        if gate.phase == .preview || gate.phase == .executing,
+        if mind == nil, gate.phase == .preview || gate.phase == .executing,
             let more = Reply.next(text) ?? (spoken ? slurred(versions) : nil)
         {
             rest = rest.map { "\($0)，然后\(more)" } ?? more
@@ -559,7 +536,7 @@ extension Desk {
             }
             return
         }
-        if spoken, gate.phase == .preview || gate.phase == .asking, let world,
+        if mind == nil, spoken, gate.phase == .preview || gate.phase == .asking, let world,
             case .unknown(let miss) = answer(text, world).0, !miss.verb,
             sounding(versions.isEmpty ? [text] : versions, world) == nil
         {
@@ -590,11 +567,7 @@ extension Desk {
         goal = nil
         talk.begin(text, id: speech.latest)
         var (first, tail) = Reply.steps(text)
-        // Steps that need no thought are done one after the other. Anything else is one request for the model, which
-        // looks at the screen after every step.
-        if mind != nil, tail != nil, !(world.map { clear(answer(first, $0, guesses: false).0) } ?? false) {
-            (first, tail) = (text, nil)
-        }
+        if mind != nil { (first, tail) = (text, nil) }
         if mind != nil, tail == nil, !Reader.openCopiedLink(first), Reader.siteSearch(first) == nil, Goal.matches(first) {
             goal = Goal(request: first)
             trace("ROUTE a goal: the model picks one step after the other")
@@ -643,157 +616,13 @@ extension Desk {
                 context.observe(screen)
                 trace("CONTEXT window=\(screen.window) full=\(screen.full) tabTopic=\(context.tabTopic) search=\(context.lastSearch ?? "-") history=\(history(screen))")
                 traceScreen(w)
-                if again {
-                    guard !screen.secret else { return cancel("密码输入中，已停下") }
-                    trace("ROUTE the model: step \(stepNumber + 1) of the same request")
-                    progressing("正在思考下一步")
-                    guard let found = try await understood(text, w, epoch) else { return cancel("没有想出下一步，已停下") }
-                    proposedByModel = true
-                    present(found, world ?? w)
-                    return
+                guard let mind else {
+                    return try await runWithoutModel(text, w, epoch, wide: wide, times: times,
+                                                     spoken: spoken, versions: versions, repeatIn: repeatIn)
                 }
-                if Reader.openCopiedLink(text) {
-                    guard !screen.secret else { return cancel("密码输入中，已停下") }
-                    guard let link = desk.copiedLink, Plan.address(link) != nil else {
-                        return cancel("剪贴板里没有可打开的网页链接")
-                    }
-                    trace("ROUTE open the URL on the clipboard")
-                    var plan = Plan(Action(.web, text: link))
-                    plan.currentTab = true
-                    lastPhrase = text
-                    return run(plan, w)
-                }
-                if !screen.secret, question {
-                    _ = context.related(text, screen, question: true, trace: diagnostic)
-                }
-                if !screen.secret, goal == nil, !question {
-                    let finder = Finder(w)
-                    let k = key(text)
-                    if let pid = repeatIn {
-                        lastPhrase = text
-                        guard screen.pid == pid else { return cancel("应用已切换，请重新说明要做什么") }
-                        return run(Plan(Action(.key, chord: Chord("t", .command))), w)
-                    }
-                    let chrome = w.front?.names.contains { ["google chrome","chrome"].contains(key($0)) } == true
-                    if ["打开屏幕镜像","屏幕镜像","开启屏幕镜像","打开呃镜像打开屏幕镜像"].contains(k) {
-                        return cancel("请从菜单栏打开控制中心，选择「屏幕镜像」和目标设备")
-                    }
-                    if k.range(of: #"^(不是)?(我说|我是说)?(请|帮我)?把?(这个)?(google chrome|chrome|窗口|浏览器)?(整个)?(进入)?全屏(全屏)?(chrome)?$"#, options: .regularExpression) != nil,
-                       chrome || k.contains("chrome") {
-                        guard chrome else { return cancel("请先切到 Chrome 窗口") }
-                        guard !screen.full else { return cancel("Chrome 已在全屏模式") }
-                        return run(Plan(Action(.key, chord: Chord("f", [.command,.control]))), w)
-                    }
-                    if ["不是打开chrome","回到chrome","切回chrome","不是这个大标签页我说chrome你先回到chrome"].contains(k) {
-                        if chrome { return cancel("已经在 Chrome") }
-                        return present(finder.resolve("打开Chrome"), w)
-                    }
-                    if chrome || finder.onPage {
-                        if ["去哔哩哔哩","去网页版哔哩哔哩","去b站"].contains(k) {
-                            return run(Plan(Action(.web, text: "https://www.bilibili.com")), w)
-                        }
-                        if k.range(of: #"^(打开|去网址|进入网址|访问)[a-z0-9 ]+点[a-z ]{2,12}$"#, options: .regularExpression) != nil {
-                            let host = k.filter { $0.isASCII && !$0.isWhitespace || $0 == "点" }.replacingOccurrences(of: "点", with: ".")
-                            guard Plan.address(host) != nil else { return cancel("请再说一遍网址") }
-                            proposedByModel = true
-                            return run(Plan(Action(.web, text: host)), w)
-                        }
-                        if k == "标签页", context.tabTopic { return cancel("要新建、切换还是关闭标签页？") }
-                        if ["对啊搜索召唤师","对搜索召唤师"].contains(k), let query = context.lastSearch,
-                           let plan = finder.siteSearch(query) { return run(plan,w) }
-                        if let (chord, n) = Reader.browserKey(text, context: context) {
-                            guard (1...20).contains(n) else { return cancel("请说明要打开 1 到 20 个标签页") }
-                            context.tabTopic = true
-                            lastPhrase = text
-                            return run(Plan(Action(.key, chord: chord, times: n)), w)
-                        }
-                        if k.contains("标签") { context.tabTopic = true }
-                        if k.range(of: #"^(不是)?(我说)?(请|帮我)?搜(索)?(我)?(刚才|刚刚|之前|上次)(我)?(说|提到|搜过|搜索)?的?(那个)?(名字|名称|词|关键词)?(上下文里不是有吗)?$"#, options: .regularExpression) != nil {
-                            guard let query = context.lastSearch else { return cancel("这个页面还没有搜索记录，请再说一次关键词") }
-                            trace("ROUTE search reference → " + query)
-                            guard let plan = finder.siteSearch(query) else { return cancel("没找到站内搜索框，保留了关键词「\(query)」") }
-                            return run(plan,w)
-                        }
-                        if case .search(let query, let field)? = explicitSearch,
-                           ["","网页","页面","这里","搜索框","搜索栏"].contains(field), !Reply.negated(text),
-                           !query.isEmpty, !TurnContext.contextual(query) {
-                            context.lastSearch = query
-                            if k.hasPrefix("搜索"), !query.hasPrefix("一下"), let p = finder.siteSearch(query) {
-                                return run(p,w)
-                            }
-                        }
-                    }
-                    if let percent = Reader.volume(text) {
-                        lastPhrase = text
-                        return run(Plan(Action(.volume, text: String(percent))), w)
-                    }
-                    if ["声音", "音量", "系统音量", "把音量", "把声音", "volume", "set volume"].contains(where: k.hasPrefix),
-                       ["百分之", "%", "％", "percent"].contains(where: text.contains) {
-                        return cancel("请说明 0 到 100 之间的整数音量百分比")
-                    }
-                    if Reader.quitFront(text) {
-                        lastPhrase = ""
-                        guard let app = w.front else { return cancel("没能确认当前应用") }
-                        return run(Plan(Action(.quit), app), w)
-                    }
-                    if let count {
-                        lastPhrase = ""
-                        guard (1...20).contains(count), let tabs = screen.readableTabs, tabs.count >= count,
-                              w.menu.elements.contains(where: { $0.chord == Chord("w", .command) && $0.enabled }) else {
-                            return cancel("无法核实标签页数量或关闭方式，已停下")
-                        }
-                        fromLastTab = k.contains("最后") || k.contains("最右")
-                        guard !fromLastTab || chrome else { return cancel("无法核实最右侧标签页") }
-                        return closeTab(count, w)
-                    }
-                    if text.contains("输入一下说"), !Reader.typing(text).isEmpty {
-                        lastPhrase = text
-                        return present(finder.resolve(text), w)
-                    }
-                    if ["退出","退出去","退出一下","关掉这个","退出这个"].contains(k) {
-                        if screen.elements.contains(where: { !$0.hidden && ["AXSheet","AXDialog","AXPopover"].contains($0.role) }) {
-                            run(Plan(Action(.key, chord: Chord("escape"))), w)
-                        } else if screen.full && k != "关掉这个" { present(finder.resolve("退出全屏"), w) }
-                        else { cancel("要退出哪个界面？退出应用请说应用名") }
-                        return
-                    }
-                    if let result = context.related(text, screen, question: false, trace: diagnostic) {
-                        trace("ROUTE rules: a button that belongs to the thing that was named")
-                        present(result, w)
-                        return
-                    }
-                    if let result = context.arithmetic(text, screen) {
-                        trace("ROUTE rules: sums on a calculator")
-                        present(result, w)
-                        return
-                    }
-                    // 帮我搜搜好吃的火锅 is not about 搜好吃的火锅, and 打字说好的 not about 说好的. Only the model can tell
-                    // where the text begins. What the rules make of it stays the way out.
-                    if spoken, mind != nil, Reader.freeText(text) {
-                        progressing("正在思考下一步")
-                        if let found = try await understood(text, w, epoch), case .act(let p) = found,
-                            [.type, .web].contains(p.action.op)
-                                // Going to a field first is fine for writing. Looking something up is one step.
-                                || more && [.press, .focus].contains(p.action.op) && Reader.search(text).isEmpty
-                        {
-                            trace("ROUTE the model: it knows best what to write")
-                            proposedByModel = true
-                            present(found, world ?? w)
-                            return
-                        }
-                        try check(epoch)
-                        (more, chosen) = (false, nil)
-                    }
-                    if case .search(let query, let field)? = explicitSearch, finder.onPage,
-                       ["","网页","页面","这里","搜索框","搜索栏"].contains(field), !Reply.negated(text) {
-                        if let plan = finder.siteSearch(query) { run(plan,w) }
-                        else { cancel("当前网页没有明确的站内搜索框，未向外搜索") }
-                        return
-                    }
-                }
+                guard !screen.secret else { return cancel("密码输入中，已停下") }
+                if goal != nil { return try await navigate(w, epoch) }
                 if question {
-                    guard !w.snapshot.secret else { cancel("当前有密码框，已暂停读屏"); return }
-                    guard let mind else { cancel("本地问答模型不可用"); return }
                     trace("ROUTE a question: the model answers and does nothing")
                     progressing("正在组织回答")
                     do {
@@ -824,106 +653,24 @@ extension Desk {
                     }
                     return
                 }
-                if let search = Reader.siteSearch(text), goal == nil {
-                    trace("ROUTE rules: search on this site")
-                    guard !w.snapshot.secret, let plan = Finder(w).siteSearch(search.query) else {
-                        cancel("没有找到明确的站内搜索框，请先打开目标页面或点进搜索框")
-                        return
-                    }
-                    guard Finder(w).matchesSite(search.scope) else {
-                        cancel("当前页面与指定网站不匹配，请先切换到目标页面")
-                        return
-                    }
-                    run(plan, w)
-                    return
+                trace("ROUTE model")
+                progressing("正在思考下一步")
+                guard let found = try await understood(text, w, epoch) else {
+                    return cancel("模型未能给出有效指令，未执行")
                 }
-                if goal != nil {
-                    try await navigate(w, epoch)
-                    return
+                proposedByModel = true
+                let current = world ?? w
+                if case .act(let p) = found, p.action.chord == Chord("w", .command), let count {
+                    guard count == p.action.times, (1...20).contains(count),
+                          let tabs = current.snapshot.readableTabs, tabs.count >= count,
+                          current.menu.elements.contains(where: { $0.chord == Chord("w", .command) && $0.enabled })
+                    else { return cancel("无法核实标签页数量或关闭方式，已停下") }
+                    fromLastTab = text.contains("最后") || text.contains("最右")
+                    guard !fromLastTab || current.front?.label.lowercased().contains("chrome") == true
+                    else { return cancel("无法核实最右侧标签页") }
+                    return closeTab(count, current)
                 }
-                var phrase = text
-                var (outcome, ask) = answer(text, w, guesses: mind == nil)
-                trace("RULES → \(Trace.outcome(outcome))")
-                // A page that still comes in may lack what was asked for, such as its search field.
-                let start = now()
-                var grew = start
-                while w.snapshot.loading && !clear(outcome) && now() - start < 6
-                    || searching(outcome) && now() - start < 6 && (w.snapshot.loading || now() - grew < 1)
-                {
-                    try await Task.sleep(nanoseconds: 250_000_000)
-                    let more = try await desk.look(fresh: true, wide: wide)
-                    try check(epoch)
-                    if more.snapshot.elements.count > w.snapshot.elements.count { grew = now() }
-                    w = more
-                    (outcome, ask) = answer(text, w, guesses: mind == nil)
-                }
-                if w.snapshot.secret {
-                    guard case .act(let p) = outcome, p.target?.place == .app else {
-                        cancel("有密码框在等输入，现在只能打开和切换应用")
-                        return
-                    }
-                }
-                trace(clear(outcome) ? "ROUTE rules: every word is explained" : "ROUTE the model: the rules are not sure")
-                if mind != nil, !clear(outcome), let tab = Finder(w).behind(text) {
-                    // It is shown before it goes.
-                    rest = "关闭标签页"
-                    return present(.act(tab), w)
-                }
-                if mind != nil, !clear(outcome) { progressing("正在思考下一步") }
-                if mind != nil, !clear(outcome), let found = try await understood(text, w, epoch) {
-                    proposedByModel = true
-                    present(found, world ?? w)
-                    return
-                }
-                if mind != nil { (outcome, ask) = answer(text, w) }
-                if guessing(outcome), let (head, tail) = joint(text, w) {
-                    rest = rest.map { "\(tail)，然后\($0)" } ?? tail
-                    phrase = head
-                    (outcome, ask) = answer(head, w)
-                }
-                // Other people talk too. Only words that sound like a request are worth more effort.
-                if spoken, case .unknown(let miss) = outcome, !miss.request, sounding(versions, w) == nil {
-                    cancel("没听懂「\(text.prefix(20))」")
-                    return
-                }
-                // A cached copy can miss it, and so can a window that is still changing after the last step.
-                let deadline = max(now() + (first ? 0 : 3), acted + 1.2)
-                while retry(outcome) {
-                    w = try await desk.look(fresh: true, wide: wide)
-                    try check(epoch)
-                    (outcome, ask) = answer(text, w)
-                    if spoken, outcome.missed, let near = sounding(versions, w) {
-                        (phrase, outcome, ask) = near
-                        break
-                    }
-                    guard retry(outcome), now() < deadline else { break }
-                    try await Task.sleep(nanoseconds: 150_000_000)
-                }
-                // 切换到 can only mean an app, so the pixels of the window do not help.
-                if case .unknown = outcome, let open = Finder(w).others(for: spoken ? versions : [text]) {
-                    (world, lastPhrase) = (w, text)
-                    present(open.count == 1 ? .act(open[0]) : .choose(open), w)
-                    if !choices.isEmpty { say("没听清是哪个应用，说编号，或再说一次") }
-                    return
-                }
-                // Some apps draw their text themselves. An exact match there beats a guess.
-                if phrase == text, guessing(outcome), !Reply.negated(text),
-                    let seen = try await desk.readText(w)
-                {
-                    try check(epoch)
-                    let (o, a) = answer(text, seen)
-                    if !retry(o) || (outcome.missed && !o.missed) { (outcome, ask, w) = (o, a, seen) }
-                }
-                try check(epoch)
-                if spoken, let other = rival(outcome, text, versions, w) { outcome = other }
-                world = w
-                asked = ask ?? asked
-                lastPhrase = phrase
-                if times > 1, case .act(var p) = outcome, [.press, .key, .scroll].contains(p.action.op) {
-                    p.action.times = min(20, p.action.times * times)
-                    outcome = .act(p)
-                }
-                present(outcome, w)
+                return present(found, current)
             } catch let p as Problem {
                 if epoch == gate.epoch { cancel(p == .denied ? Flow.blind : "窗口刚刚变了，请再说一次") }
             } catch { if !Task.isCancelled { cancel("操作中断，未能核实结果") } }
@@ -961,16 +708,7 @@ extension Desk {
         say("第\(task.steps + 1)步 · \(task.request.prefix(42))")
         let answer: String
         do {
-            if let action = goal?.recovery(in: view) { answer = action }
-            else if Goal.loadFailed(w.snapshot) {
-                // A stale error banner can survive a successful reload. Only a uniquely requested
-                // destination may be used while the error is visible. Never click retry twice.
-                guard let exact = task.destinationAfterFailure(view) else {
-                    return cancel("页面加载失败，未核实目标")
-                }
-                answer = "click " + exact
-            }
-            else { answer = try await mind.think(view, "最终目标：" + task.request) }
+            answer = try await mind.think(view, "最终目标：" + task.request)
         }
         catch {
             try check(epoch)
@@ -1014,8 +752,7 @@ extension Desk {
         case .blocked, .unknown: return false
         }
     }
-    /// Asks the model, once more on a fresh copy when the first one had nothing that fits. Nil when there is no
-    /// model to ask, so that the plain ways can go on.
+    /// Retry once with fresh targets. A failed inference never authorizes a rule-based action.
     private func understood(_ text: String, _ first: World, _ epoch: Int) async throws -> Outcome? {
         var w = first
         var kept: Outcome?
@@ -1215,14 +952,17 @@ extension Desk {
                    p.action.chord == Chord("f", [.shift,.command]) || p.action.chord == Chord("f", .command) {
                     return cancel("请说明要全屏显示浏览器窗口还是视频")
                 }
-                if p.conflicts(with: said) { return cancel("操作与原话不符，已停下") }
-                if p.action.op == .web, let url = Plan.address(p.action.text ?? "") {
+                if Reader.feedback(said) || p.conflicts(with: said) { return cancel("操作与原话不符，已停下") }
+                if p.currentTab && Reader.openCopiedLink(said) && p.action.text == desk.copiedLink {
+                    // The URL came directly from the clipboard and was checked above.
+                } else if p.action.op == .web, let url = Plan.address(p.action.text ?? "") {
                     switch Plan.addressDecision(url, in: said) {
                     case .allow: break
                     case .ask: confirm = true
                     case .reject: return cancel("网址与原话不符，请说出完整网址")
                     }
-                } else if [.type, .web].contains(p.action.op), !p.matchesContent(in: said) {
+                } else if [.type, .web].contains(p.action.op), !p.matchesContent(in: said),
+                          !(p.action.submit && chosen?.hasPrefix("search ") == true && p.action.text.map { $0 == context.lastSearch || speech.containsSearch($0) } == true) {
                     return cancel("无法从原话核实操作内容，请说出具体内容")
                 }
             }
@@ -1274,7 +1014,7 @@ extension Desk {
                 trace("DONE「\(plan.words)」 in \(Int((now() - begun) * 1000)) ms")
                 try check(t.epoch)
                 acted = now()
-                if plan.action.submit, let value = plan.action.text, plan.action.harmless, context.lastSearch != nil {
+                if plan.action.submit, let value = plan.action.text, plan.action.harmless || chosen?.hasPrefix("search ") == true {
                     context.lastSearch = value
                 }
                 recentActions = Array(recentActions.suffix(7)) + [plan.words]
@@ -1515,5 +1255,224 @@ extension Desk {
         answering = false
         message = text
         changed()
+    }
+}
+
+// MARK: Legacy interpreter for model-free Core fixtures
+
+private extension Flow {
+    func runWithoutModel(_ text: String, _ initial: World, _ epoch: Int, wide: Bool, times: Int,
+                         spoken: Bool, versions: [String], repeatIn: Int32?) async throws {
+        var w = initial
+        let screen = w.snapshot
+        let first = stepNumber == 0
+        let explicitSearch = Reader.search(text).first
+        let question = Reader.question(text)
+        let count = Reader.tabCount(text)
+        if Reader.openCopiedLink(text) {
+            guard !screen.secret else { return cancel("密码输入中，已停下") }
+            guard let link = desk.copiedLink, Plan.address(link) != nil else {
+                return cancel("剪贴板里没有可打开的网页链接")
+            }
+            trace("ROUTE open the URL on the clipboard")
+            var plan = Plan(Action(.web, text: link))
+            plan.currentTab = true
+            lastPhrase = text
+            return run(plan, w)
+        }
+        if !screen.secret, question {
+            _ = context.related(text, screen, question: true, trace: diagnostic)
+        }
+        if !screen.secret, goal == nil, !question {
+            let finder = Finder(w)
+            let k = key(text)
+            if let pid = repeatIn {
+                lastPhrase = text
+                guard screen.pid == pid else { return cancel("应用已切换，请重新说明要做什么") }
+                return run(Plan(Action(.key, chord: Chord("t", .command))), w)
+            }
+            let chrome = w.front?.names.contains { ["google chrome","chrome"].contains(key($0)) } == true
+            if ["打开屏幕镜像","屏幕镜像","开启屏幕镜像","打开呃镜像打开屏幕镜像"].contains(k) {
+                return cancel("请从菜单栏打开控制中心，选择「屏幕镜像」和目标设备")
+            }
+            if k.range(of: #"^(不是)?(我说|我是说)?(请|帮我)?把?(这个)?(google chrome|chrome|窗口|浏览器)?(整个)?(进入)?全屏(全屏)?(chrome)?$"#, options: .regularExpression) != nil,
+               chrome || k.contains("chrome") {
+                guard chrome else { return cancel("请先切到 Chrome 窗口") }
+                guard !screen.full else { return cancel("Chrome 已在全屏模式") }
+                return run(Plan(Action(.key, chord: Chord("f", [.command,.control]))), w)
+            }
+            if ["不是打开chrome","回到chrome","切回chrome","不是这个大标签页我说chrome你先回到chrome"].contains(k) {
+                if chrome { return cancel("已经在 Chrome") }
+                return present(finder.resolve("打开Chrome"), w)
+            }
+            if chrome || finder.onPage {
+                if ["去哔哩哔哩","去网页版哔哩哔哩","去b站"].contains(k) {
+                    return run(Plan(Action(.web, text: "https://www.bilibili.com")), w)
+                }
+                if k.range(of: #"^(打开|去网址|进入网址|访问)[a-z0-9 ]+点[a-z ]{2,12}$"#, options: .regularExpression) != nil {
+                    let host = k.filter { $0.isASCII && !$0.isWhitespace || $0 == "点" }.replacingOccurrences(of: "点", with: ".")
+                    guard Plan.address(host) != nil else { return cancel("请再说一遍网址") }
+                    proposedByModel = true
+                    return run(Plan(Action(.web, text: host)), w)
+                }
+                if k == "标签页", context.tabTopic { return cancel("要新建、切换还是关闭标签页？") }
+                if ["对啊搜索召唤师","对搜索召唤师"].contains(k), let query = context.lastSearch,
+                   let plan = finder.siteSearch(query) { return run(plan,w) }
+                if let (chord, n) = Reader.browserKey(text, context: context) {
+                    guard (1...20).contains(n) else { return cancel("请说明要打开 1 到 20 个标签页") }
+                    context.tabTopic = true
+                    lastPhrase = text
+                    return run(Plan(Action(.key, chord: chord, times: n)), w)
+                }
+                if k.contains("标签") { context.tabTopic = true }
+                if k.range(of: #"^(不是)?(我说)?(请|帮我)?搜(索)?(我)?(刚才|刚刚|之前|上次)(我)?(说|提到|搜过|搜索)?的?(那个)?(名字|名称|词|关键词)?(上下文里不是有吗)?$"#, options: .regularExpression) != nil {
+                    guard let query = context.lastSearch else { return cancel("这个页面还没有搜索记录，请再说一次关键词") }
+                    trace("ROUTE search reference → " + query)
+                    guard let plan = finder.siteSearch(query) else { return cancel("没找到站内搜索框，保留了关键词「\(query)」") }
+                    return run(plan,w)
+                }
+                if case .search(let query, let field)? = explicitSearch,
+                   ["","网页","页面","这里","搜索框","搜索栏"].contains(field), !Reply.negated(text),
+                   !query.isEmpty, !TurnContext.contextual(query) {
+                    context.lastSearch = query
+                    if k.hasPrefix("搜索"), !query.hasPrefix("一下"), let p = finder.siteSearch(query) {
+                        return run(p,w)
+                    }
+                }
+            }
+            if let percent = Reader.volume(text) {
+                lastPhrase = text
+                return run(Plan(Action(.volume, text: String(percent))), w)
+            }
+            if ["声音", "音量", "系统音量", "把音量", "把声音", "volume", "set volume"].contains(where: k.hasPrefix),
+               ["百分之", "%", "％", "percent"].contains(where: text.contains) {
+                return cancel("请说明 0 到 100 之间的整数音量百分比")
+            }
+            if Reader.quitFront(text) {
+                lastPhrase = ""
+                guard let app = w.front else { return cancel("没能确认当前应用") }
+                return run(Plan(Action(.quit), app), w)
+            }
+            if let count {
+                lastPhrase = ""
+                guard (1...20).contains(count), let tabs = screen.readableTabs, tabs.count >= count,
+                      w.menu.elements.contains(where: { $0.chord == Chord("w", .command) && $0.enabled }) else {
+                    return cancel("无法核实标签页数量或关闭方式，已停下")
+                }
+                fromLastTab = k.contains("最后") || k.contains("最右")
+                guard !fromLastTab || chrome else { return cancel("无法核实最右侧标签页") }
+                return closeTab(count, w)
+            }
+            if text.contains("输入一下说"), !Reader.typing(text).isEmpty {
+                lastPhrase = text
+                return present(finder.resolve(text), w)
+            }
+            if ["退出","退出去","退出一下","关掉这个","退出这个"].contains(k) {
+                if screen.elements.contains(where: { !$0.hidden && ["AXSheet","AXDialog","AXPopover"].contains($0.role) }) {
+                    run(Plan(Action(.key, chord: Chord("escape"))), w)
+                } else if screen.full && k != "关掉这个" { present(finder.resolve("退出全屏"), w) }
+                else { cancel("要退出哪个界面？退出应用请说应用名") }
+                return
+            }
+            if let result = context.related(text, screen, question: false, trace: diagnostic) {
+                trace("ROUTE rules: a button that belongs to the thing that was named")
+                present(result, w)
+                return
+            }
+            if let result = context.arithmetic(text, screen) {
+                trace("ROUTE rules: sums on a calculator")
+                present(result, w)
+                return
+            }
+            if case .search(let query, let field)? = explicitSearch, finder.onPage,
+               ["","网页","页面","这里","搜索框","搜索栏"].contains(field), !Reply.negated(text) {
+                if let plan = finder.siteSearch(query) { run(plan,w) }
+                else { cancel("当前网页没有明确的站内搜索框，未向外搜索") }
+                return
+            }
+        }
+        if let search = Reader.siteSearch(text), goal == nil {
+            trace("ROUTE rules: search on this site")
+            guard !w.snapshot.secret, let plan = Finder(w).siteSearch(search.query) else {
+                cancel("没有找到明确的站内搜索框，请先打开目标页面或点进搜索框")
+                return
+            }
+            guard Finder(w).matchesSite(search.scope) else {
+                cancel("当前页面与指定网站不匹配，请先切换到目标页面")
+                return
+            }
+            run(plan, w)
+            return
+        }
+        var phrase = text
+        var (outcome, ask) = answer(text, w, guesses: true)
+        trace("RULES → \(Trace.outcome(outcome))")
+        // A page that still comes in may lack what was asked for, such as its search field.
+        let start = now()
+        var grew = start
+        while w.snapshot.loading && !clear(outcome) && now() - start < 6
+            || searching(outcome) && now() - start < 6 && (w.snapshot.loading || now() - grew < 1)
+        {
+            try await Task.sleep(nanoseconds: 250_000_000)
+            let more = try await desk.look(fresh: true, wide: wide)
+            try check(epoch)
+            if more.snapshot.elements.count > w.snapshot.elements.count { grew = now() }
+            w = more
+            (outcome, ask) = answer(text, w, guesses: true)
+        }
+        if w.snapshot.secret {
+            guard case .act(let p) = outcome, p.target?.place == .app else {
+                cancel("有密码框在等输入，现在只能打开和切换应用")
+                return
+            }
+        }
+        if guessing(outcome), let (head, tail) = joint(text, w) {
+            rest = rest.map { "\(tail)，然后\($0)" } ?? tail
+            phrase = head
+            (outcome, ask) = answer(head, w)
+        }
+        // Other people talk too. Only words that sound like a request are worth more effort.
+        if spoken, case .unknown(let miss) = outcome, !miss.request, sounding(versions, w) == nil {
+            cancel("没听懂「\(text.prefix(20))」")
+            return
+        }
+        // A cached copy can miss it, and so can a window that is still changing after the last step.
+        let deadline = max(now() + (first ? 0 : 3), acted + 1.2)
+        while retry(outcome) {
+            w = try await desk.look(fresh: true, wide: wide)
+            try check(epoch)
+            (outcome, ask) = answer(text, w)
+            if spoken, outcome.missed, let near = sounding(versions, w) {
+                (phrase, outcome, ask) = near
+                break
+            }
+            guard retry(outcome), now() < deadline else { break }
+            try await Task.sleep(nanoseconds: 150_000_000)
+        }
+        // 切换到 can only mean an app, so the pixels of the window do not help.
+        if case .unknown = outcome, let open = Finder(w).others(for: spoken ? versions : [text]) {
+            (world, lastPhrase) = (w, text)
+            present(open.count == 1 ? .act(open[0]) : .choose(open), w)
+            if !choices.isEmpty { say("没听清是哪个应用，说编号，或再说一次") }
+            return
+        }
+        // Some apps draw their text themselves. An exact match there beats a guess.
+        if phrase == text, guessing(outcome), !Reply.negated(text),
+            let seen = try await desk.readText(w)
+        {
+            try check(epoch)
+            let (o, a) = answer(text, seen)
+            if !retry(o) || (outcome.missed && !o.missed) { (outcome, ask, w) = (o, a, seen) }
+        }
+        try check(epoch)
+        if spoken, let other = rival(outcome, text, versions, w) { outcome = other }
+        world = w
+        asked = ask ?? asked
+        lastPhrase = phrase
+        if times > 1, case .act(var p) = outcome, [.press, .key, .scroll].contains(p.action.op) {
+            p.action.times = min(20, p.action.times * times)
+            outcome = .act(p)
+        }
+        present(outcome, w)
     }
 }

@@ -20,6 +20,7 @@ import Inference
         engine.preloading = true
         engine.start()
         for _ in 0..<600 where engine.state != .ready { await Check.pause(0.1) }
+        var exactMiss = false
         var right = 0, all = 0, times = [Double]()
         for c in list {
             let window = c.items.enumerated().map { i, e in
@@ -38,19 +39,20 @@ import Inference
                 let scene = Scene(world, limit: 26, past: history, query: ask[0], question: c.question ?? false)
                 var answer = (try? await engine.think(scene, ask[0])) ?? "failed"
                 times.append(now() - start)
-                // A long name is only written as far as it is needed.
+                // Preserve the raw response for exact comparisons.
                 let first = answer.split(separator: "\n").first.map(String.init) ?? ""
-                if let t = scene.targets.first(where: { first.hasSuffix(" " + $0.name) }) {
+                if c.exact != true, let t = scene.targets.first(where: { first.hasSuffix(" " + $0.name) }) {
                     answer = answer.replacingOccurrences(of: t.name, with: t.element.label)
                 }
-                let suffix = c.exact == true ? "$" : "(\\n|$)"
-                let ok = ask.dropFirst().contains { answer.range(of: "^(\($0))( x1)?\(suffix)", options: [.regularExpression, .caseInsensitive]) != nil }
+                let suffix = c.exact == true ? "$" : "( x1)?(\\n|$)"
+                let ok = ask.dropFirst().contains { answer.range(of: "^(\($0))\(suffix)", options: [.regularExpression, .caseInsensitive]) != nil }
+                if c.exact == true && !ok { exactMiss = true }
                 (right, all) = (right + (ok ? 1 : 0), all + 1)
                 print("\(ok ? "ok  " : "MISS")「\(ask[0])」 → \(answer.replacingOccurrences(of: "\n", with: " / ")) (\(Int(times.last! * 1000)) ms)")
             }
         }
         times.sort()
         print("\(right) of \(all), median \(Int((times.dropFirst(times.count / 2).first ?? 0) * 1000)) ms")
-        return right * 10 >= all * 7
+        return !exactMiss && all > 0 && right * 10 >= all * 7
     }
 }

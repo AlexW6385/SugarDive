@@ -6,7 +6,7 @@ Operate your Mac by voice, in Chinese, English or both. Speech recognition (X-AS
 
 - **Any app.** It reads the controls that macOS lists for accessibility, so there is no list of supported apps.
 - **Both languages in one sentence.** 「点一下那个 Share 按钮」 works. One recognizer hears Chinese and English while you speak.
-- **Fast.** It reads the window while you talk. Response time depends on how much of the screen can be reused. Plain commands such as "scroll down" can run without the model.
+- **Fast.** It reads the window while you talk. Response time depends on how much of the screen can be reused. Even simple desktop commands go through the model.
 - **It cannot make up a button.** The model (Qwen3.5 4B) can only choose from what is on the screen at that moment.
 - **Fits in 8 GB.** Developed and measured on a MacBook Air with M2 and 8 GB.
 
@@ -52,9 +52,11 @@ Audio, screen content and transcripts stay on the Mac. Password fields are not r
 
 - **不挑应用**：读取 macOS 辅助功能列出的控件，没有「支持列表」。
 - **中英文混着说**：「点一下那个 Share 按钮」也行，一个模型边说边听两种语言。
-- **快**：你说话时它就在读屏幕，模型耗时取决于能复用多少已读内容。「往下翻」这类指令可以直接执行。
+- **快**：你说话时它就在读屏幕，模型耗时取决于能复用多少已读内容。「往下翻」这类简单操作也由模型选择工具。
 - **不会凭空点击**：模型（Qwen3.5 4B）只能从当前屏幕上真实存在的控件里选。
 - **8 GB 内存能跑**：在 M2、8 GB 的 MacBook Air 上开发和测试。
+
+[项目架构与扩展](docs/ARCHITECTURE.md) · [工具说明](docs/COMMANDS.md)
 
 目前适合在前台窗口做目标明确的短操作。复杂网页、长任务和相似按钮仍会出错，请留意结果。
 

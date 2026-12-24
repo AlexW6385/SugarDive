@@ -73,9 +73,8 @@ import SwiftUI
     }
 
     init() {
-        flow = Flow(hands)
+        flow = Flow(hands, mind: engine)
         engine.preloading = false
-        flow.mind = engine
         flow.changed = { [weak self] in self?.refresh() }
         flow.diagnostic = { [weak self] in self?.write($0) }
         flow.transcribed = { [weak self] text in

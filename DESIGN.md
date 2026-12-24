@@ -6,11 +6,9 @@ This page is the blueprint of what is built. Why it is built this way, and what 
 
 ## The idea
 
-A small language model is good at one narrow thing: given a short list and a sentence, pick the right line. So everything around it is arranged to ask only that.
+SugarDive explores how a model chooses tools from the current screen, recent speech and observed results. The desktop session requires a Mind implementation. ToolSpec supplies the standard action descriptions and decoding rules. The executor resolves targets, checks the plan and records the outcome. A failed inference does not trigger a rule-based substitute.
 
-- **Input is text, not pixels.** macOS already keeps a list of every button, link and field for accessibility. SugarDive hands that list to the model instead of a screenshot.
-- **Output is one short line.** `click Share`, `scroll down`, `open Maps`. A grammar makes it impossible to name something that is not on the list.
-- **The program does the rest.** It knows when to ask, checks the target again, moves the mouse, sees what happened and tells the model. It never leaves to the model what it can know for certain.
+[中文架构说明](docs/ARCHITECTURE.md)
 
 ## One request
 
@@ -19,9 +17,7 @@ flowchart TD
     A[Microphone] -->|loud enough to be speech| B["X-ASR<br/>writes Chinese and English while you speak"]
     A -.->|at the same moment| C["Read the window<br/>names and places of all controls"]
     C --> D["Qwen3.5 4B reads the list<br/>before you have finished"]
-    B -->|0.42 s of silence| E{"Do the rules<br/>explain every word?"}
-    E -->|yes| G
-    E -->|no| F["Qwen3.5 4B writes one line<br/>click Share"]
+    B -->|pause| F["Qwen3.5 4B writes one line<br/>click Share"]
     D --> F
     F --> G{"Needs confirmation?"}
     G -->|yes| H[Wait for 确定]
@@ -33,17 +29,17 @@ flowchart TD
 ```
 
 1. **Hear.** While it is quiet only the loudness is measured. Speech opens a part, which also gets the 0.8 s before it, so no first syllable is lost. X-ASR writes along, about every half second.
-2. **Notice the pause.** After 0.42 s of silence the recognizer gets two seconds of artificial silence at once, which makes it write the last words within 0.1 s. The model starts to think right then. The request runs when it has been quiet for 0.85 to 2 s, depending on how complete the sentence is.
-3. **Look.** The window is read when an app comes to the front and when somebody starts to speak. The list goes to the model immediately, so that only the words are left to read afterwards.
-4. **Choose.** Plain commands such as 往下翻 or "click Share", where the rules can explain every single word, need no model. Everything else is one question to the model, including what exactly is to be typed or looked up.
+2. **Notice the pause.** After 0.42 s of silence the recognizer gets two seconds of artificial silence at once, which makes it write the last words within 0.1 s. The request goes to the model when it has been quiet for 0.85 to 2 s, depending on how complete the sentence is.
+3. **Look.** A changed screen can trigger prefill. The actual cache hit depends on the shared prefix.
+4. **Choose.** Each ordinary request goes to the model. It can select a tool, answer, ask for clarification or decline to act.
 5. **Check and act.** The control is looked up again just before the click. If it moved, is covered or is gone, nothing is clicked. The mouse really moves there, so you can see it.
 6. **Mark.** The program writes down what it did and whether the window changed. With `more` the model gets another look after the window responds, up to 20 actions per request. If a step gets no response, the dependent steps stop.
 
-Speaking again at any point stops what is being thought about. The words are kept and become the beginning of the next request.
+Speaking again at any point stops what is being thought about. The interrupted request stays in the history as a separate segment.
 
 ## What the model reads and writes
 
-The instructions and 27 examples come first and never change. Then the window, then the words:
+Instructions, tools and examples precede the screen and recent history. The current request is the final user message. A sample window follows.
 
 ```
 应用：Shop「Shoes」
@@ -67,7 +63,7 @@ Maps、Mail、Clock
 | 打开地图然后搜一下医院【已做完：open Maps，画面变了】 | `search 医院` |
 | 我刚到家在换鞋呢 | `none` |
 
-There are 15 actions: click, double, right, drag, type, key, scroll, search, go, slide, calc, open, quit, say and none. Places such as 右上 are only for the model to tell things apart. The coordinates stay in the program, which turns the name back into a point.
+See [ToolSpec](Sources/Core/Tools.swift) for the standard tools. Places such as 右上 are only for the model to tell things apart. The coordinates stay in the program, which turns the name back into a point.
 
 SpeechWindow keeps the latest 100 transcript characters across pauses. Each pause commits a segment. Action results and interruptions are tracked separately. The current request goes last, in full, after earlier segments and the progress of this turn.
 
@@ -80,7 +76,7 @@ SpeechWindow keeps the latest 100 transcript characters across pauses. Each paus
 | Whether something was really done | Whether anything is left to do |
 | Which actions need a 确定 | Whether it was spoken to at all (`none`) |
 | Stop, cancel, confirm and numbers | What to type and what to look up |
-| Obvious slips, such as `type` after 搜索 | |
+| Execute the selected tool | Choose typing or submitting a search |
 
 ## Why it is fast enough
 

@@ -1,0 +1,47 @@
+import Foundation
+
+/// One description drives the prompt, constrained decoding and the response parser.
+/// Tool selection is independent of the inference backend and the macOS executor.
+struct ToolSpec: Sendable {
+    let name: String
+    let usage: String
+    let arguments: String
+    let terminal: Bool
+
+    init(_ name: String, _ usage: String, _ arguments: String = "text", terminal: Bool = false) {
+        self.name = name
+        self.usage = usage
+        self.arguments = arguments
+        self.terminal = terminal
+    }
+
+    var help: String { name + " " + usage }
+    var rule: String { arguments.isEmpty ? "\"\(name)\"" : "\"\(name) \" " + arguments }
+
+    static let standard: [ToolSpec] = [
+        .init("hover", "名称 移动鼠标", "name"),
+        .init("click", "名称 点击或聚焦输入框", "name"),
+        .init("double", "名称 双击打开文件", "name"),
+        .init("right", "名称 右键", "name"),
+        .init("drag", "起点 → 终点", #"name " → " name"#),
+        .init("slide", "滑块 → 50% 或 1:30", #"bar " → " spot"#),
+        .init("type", "原文 只打字"),
+        .init("search", "关键词 搜索并提交"),
+        .init("go", "网址"),
+        .init("open", "应用名 打开应用"),
+        .init("quit", "应用名 退出应用"),
+        .init("hide", "应用名 隐藏应用"),
+        .init("calc", "算式"),
+        .init("key", "键名 可加 cmd+、ctrl+、option+、shift+ 和次数 x2", #"key (" x" [1-9] [0-9]?)?"#),
+        .init("volume", "整数 仅指定百分比时设置系统音量（0到100）", #"([0-9] [0-9]? | "100")"#),
+        .init("clipboard", "open 打开复制的网址", #""open""#),
+        .init("scroll", "up/down/left/right/top/bottom，半页用 scroll down 50%", #"way (" " [1-9] [0-9]? "%")?"#),
+        .init("say", "回答或追问", terminal: true),
+        .init("none", "无需操作", "", terminal: true)
+    ]
+
+    static let names = Set(standard.map(\.name) + ["done", "ask"])
+    static let instructions = standard.map(\.help).joined(separator: "；")
+    static let actions = standard.filter { !$0.terminal }.map(\.rule).joined(separator: " | ")
+    static let replies = standard.filter(\.terminal).map(\.rule).joined(separator: " | ")
+}

@@ -85,3 +85,5 @@ defaults write io.github.AlexW6385.SugarDive.SugarDive detailedLog -bool YES
 ## Voice replay
 
 After `Scripts/package`, run `SugarDive.app/Contents/MacOS/SugarDive --steps "$PWD/Tests/voice-replay.json"`. This stops the running app. The local model sees simulated windows and prior turns. The check compares its output without executing desktop actions. Restart the app afterwards.
+
+Use `Tests/model-routing.json` in the same command to compare everyday actions. The exact cases check the complete model response, including any additional steps. A single miss in an exact case fails the run.
