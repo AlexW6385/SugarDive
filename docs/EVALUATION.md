@@ -1,4 +1,8 @@
-# Measurements
+# Historical measurements
+
+[本轮对照实验、复现方法和限制](RESULTS.md) · [ASR](ASR.md) · [技术研究](RESEARCH.md)
+
+The figures below predate the goal loop. The original 70/81 combines guided stories from several builds.
 
 2026-12-23, on a MacBook Air with M2 and 8 GB, macOS 27.2.1, with the usual apps open.
 

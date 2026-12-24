@@ -1,23 +1,29 @@
-# How SugarDive works
+# SugarDive 的执行模型
 
-The goal: understand the basic commands reliably, act as fast as possible, and know nothing about particular apps.
+`Session` 把本地听写或卡片输入送给同一个 `Flow`。桌面接口是 `Desk`，推理接口是 `Mind`。两者都可替换，所以真实应用、假桌面和离线任务图共用生产决策逻辑。测试答案由评分器保管。
 
-## The idea
+## 指令和目标
 
-What people ask for is a small closed set: press, scroll, type, drag, hit a key, open an app. The words for these are grammar and can be written down ([Words.swift](Sources/Core/Words.swift)). What they ask it *of* is open. Names of things are never written down here. They come from the Mac at that moment.
+普通指令由 Reader、Finder 和系统词典解析，确定结果直接交给 Gate。其余输入走受语法约束的模型。明确的复合指令保留剩余原话，模型输出的 then 仅接受能在原始请求中找到的片段。模型生成的下一行不再当作可直接执行的动作。实际步骤达到 9 个时若仍有剩余，卡片会提示未完成。
 
-Plain commands go through rules, which take a few milliseconds. They accept a phrase only when every word is explained, either as grammar or as part of a name that exists. Everything else goes to a language model on the Mac.
+`Goal.matches` 根据查找意图选择导航，用户也能用「任务」显式指定。不含分隔步骤的目标由 `Flow.navigate` 处理。每次循环只允许一个动作，子目标是当前选定的控件或搜索动作。没有持久的长计划树。每轮检查依次如下。
 
-## The model
+1. 读当前窗口，短暂等待加载。密码状态、无法观察或仍在加载时停下。
+2. 如果上一步后标题已改变，且包含上一步目标并匹配请求末尾，可直接结束。如果页面明确报告网络或加载错误，并且只有一个对应重试控件，最多尝试一次。
+3. 根据界面生成动作语法。窗口没有滚动证据时不提供滚动，缺少搜索入口且用户未请求浏览时不提供搜索。打开应用仅列出请求中出现过的候选。导航不提供自由输入、任意快捷键和 shell 接口。
+4. 流式接收 llama.cpp 响应，仅在响应完整且经过解析后提出动作。模型可提问，也可给出 done 和证明文字。证明必须存在于当前标题、标题控件或选中项，有至少两个字符与请求相关。如果有更靠后的具体目标仍待点击，会拒绝提前结束。这类词面检查会漏掉跨语言同义词，也可能把中间页误判为终点。
+5. Gate 发放与本轮 epoch 绑定的一次性票据。风险动作、导航中的输入、打开应用、网址、双击和开关需要确认。确认后再次验证。键鼠接管会撤销规划、执行和验证中的票据。已发送给系统的动作无法回滚。
+6. 等待应用反馈后重新读取，比较进程、标题、元素、状态和位置。记录界面变化、无变化或回到旧页。原始目标在内存里完整保留，模型看最近 5 条反馈。相同视图的同一操作不会再发出。两次无进展、8 次操作或 75 秒到期停止。暂停后继续会重置时间预算并保留尝试记录。
 
-The controls of the window, as macOS lists them for accessibility, and the words of the person go in. One step comes out, such as `click Share`, `slide Volume → 30%` or `go wikipedia.org`. It is carried out, and the screen is read again before the next step.
+## 观察与推理
 
-- **It cannot make anything up.** A grammar limits every answer to the actions above and to names that are on the list right now. What is missing from the list it can only describe, and then SugarDive says that it does not see it.
-- **What it says is checked like any other request**: the target is looked up again, and what cannot be taken back still needs a 「确定」.
-- **It knows no app or website.** The instructions are the list of actions and a made-up shop as an example ([Mind](Sources/Core/Mind.swift)).
-- **Reading comes before speaking.** The model reads the screen as soon as it changes, and starts to answer while the person pauses. Things that lead to the same place are listed once, and long names are cut in the answer, because every word costs time.
+普通列表以 70 项为基础配额，密集导航界面超过 80 个元素时扩至 110。查询相关项可补充最多 12 个，焦点和窗口按钮另计。按种类分组，导航附加粗略位置与屏外标记。长名称有 90 字符的上游限制。标题纳入缓存键。模型只能使用当前候选，普通路径可尝试按描述再查找或 OCR。无障碍树为空、页面懒加载或名称严重截断仍会丢失目标。
 
-Qwen3.5 4B in 4 bits, run by llama.cpp as a server of its own ([Engine](Sources/Inference/Engine.swift)). How it was chosen is in the [measurements](docs/EVALUATION.md).
+llama.cpp 通过回环地址和临时密钥运行，单槽、6144 上下文，关闭思考。短指令保留预读、暂停预测和前缀缓存。导航改用独立短提示与 96 token 输出上限。普通路径为 160。TTFT 从发出流式请求开始计算，不包含此前启动、预读和语音时间。敏感输入由系统安全输入和 AX 子角色拦截。程序不会下载网页脚本交给 shell 执行。
+
+## 可验证范围
+
+普通动作在 settle 后才写入近期记录。窗口事件只表示有反应。带勾的普通操作仍不能证明用户的完整意图已满足。导航勾号表示标题或选中项通过了上述检查。滚动和滑块优先查询真实 AX 值，时间跳转的方向键回退会复查时间。无法读到进度时不会声称跳转成功。
 
 ## From sound to action
 
@@ -52,14 +58,6 @@ After 切换到 only an open app can be meant. If its name was not understood, t
 
 A room is never silent. Speech has to be clearly louder than the room for a tenth of a second, or a little louder for most of half a second, before anything is recognized. A key or the mouse is over before that, and nothing is lost by waiting, because the last 0.8 s are kept. What still gets through mostly comes back as 嗯, which therefore means nothing here. A 确定 that is much softer than the request before it came from somewhere else and does not count.
 
-## Safety
-
-- Every plan gets a ticket that works once. A new request, a correction or a stop voids all earlier ones, also in the middle of a drag.
-- Right before acting, the target is looked up again. It must be the same control in the same place, enabled and not covered. If it moved, it is found again.
-- What was understood is done at once. Only steps that cannot be taken back wait for a 「确定」. The words that mark them, such as delete, send and pay, are a short list in the code.
-- An action is never repeated on its own. When the window does not react, SugarDive says so, and the remaining steps are dropped.
-- Nothing that hangs makes it deaf. No step waits for an answer of the system, and one that takes ten seconds is given up. Whatever keeps it from hearing is said on the panel.
-
 ## Speed
 
 - The window is read when an app comes to the front and when somebody starts to speak, not when the phrase is over.
@@ -78,6 +76,6 @@ Chromium, Firefox and Electron describe their pages only when asked. SugarDive a
 ## Limits
 
 - What macOS does not list cannot be used by name, such as icons without a label or the progress bar of some players. 显示编号 and 网格 always work.
-- A new page takes the model 1 to 5 seconds to read. Plain commands do not wait for that.
+- A new page historically took the model 1 to 5 seconds to read. Plain commands do not wait for that.
 - Text can only be typed as a whole. There are no commands for editing it by voice.
 - Only the front window is operated. Other windows of the same app can be the end of a drag.

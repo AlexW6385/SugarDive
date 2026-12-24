@@ -1,32 +1,52 @@
 # SugarDive
 
-Operate a Mac by voice or text, in Chinese, with English names mixed in: 「点右边的收藏」, 「往下翻半页」, 「打开备忘录」.
+在 Apple Silicon Mac 上用中文语音或文字操作前台应用。识别和推理都在本机进行。基础指令可离线执行，访问网站和搜索当然会把相应请求发给网站。仓库中没有内置账号、云模型或付费 API。
 
-It works on whatever app is in front. There is no list of supported apps or buttons. Names come from the window itself, the menus of the app, the installed apps, and the translations that macOS and its apps ship with, so an English button also answers to its Chinese name. A language model on the Mac understands what is said in other words: 「看看何同学做的那个桌子」, 「上B站看看」. Everything runs on the Mac.
+[本轮实测](docs/RESULTS.md) · [架构](DESIGN.md) · [语音](docs/ASR.md) · [技术选型与召回](docs/RESEARCH.md) · [历史数据](docs/EVALUATION.md)
 
-[How it works](DESIGN.md) · [Measurements and open points](docs/EVALUATION.md)
+## 直接使用
 
-## Start
+已打包的机器执行 `open SugarDive.app`。点卡片右侧键盘，输入一句话，按回车。Esc 放弃输入。点麦克风后可连续说话，切回文字时会关闭监听。右键卡片可退出。
 
-macOS 14 or later on Apple silicon, Swift 5.9 or later.
+- 直接说「向下滚半页」「点右边的收藏」。规则明确时无需等模型。
+- 对查找、浏览类目标，试试「帮我找到……」。以「任务」或 `task ` 开头可以显式进入导航。一次说一个终点。模型会在每次操作后重新读屏。看到「尚未核实」时先检查页面。
+- 执行中说「等一下」可暂停导航，「继续」会重新观察。「取消」、停止按钮、手动按键或点击会撤销待执行操作。检测手动接管需要输入监控权限。暂停后如要彻底结束，说「取消」。
+- 看到确认提示请核对动作、目标和输入内容，再点「确定」或口头确认。不要在登录、金融交易、终端或重要资料窗口里无人看管地使用。语音确认不鉴别说话人。模型有可能选错，风险词典不能覆盖所有语言和图标。
+
+## 安装与构建
+
+macOS 14+，Apple Silicon，Swift 5.9+。首次在新机器上执行
 
 ```bash
-Scripts/signing-setup   # once, so that macOS keeps the permissions after a new build
-Scripts/model           # once, downloads the language model and its server (2.7 GB)
-Scripts/package         # builds SugarDive.app and Lab.app, a window for testing
+Scripts/signing-setup
+Scripts/model
+Scripts/package
 open SugarDive.app
 ```
 
-| Permission | Needed for |
+签名脚本会在登录钥匙串建立本地签名身份。模型脚本下载并校验 llama.cpp 与 Qwen3.5 4B，安装在 `~/Library/Application Support/SugarDive/model`。应用包本身不包含权重。运行中不自动下载模型。首次听写需要中文听写语言包。
+
+| 权限 | 用途 |
 |---|---|
-| Accessibility | reading the names on screen and pressing them. Nothing works without it |
-| Microphone, speech recognition | listening. Asked for the first time you turn it on |
-| Input Monitoring | noticing that you took over |
-| Screen Recording | reading text that an app draws itself |
+| 辅助功能 | 读窗口、复核控件、点击和输入 |
+| 输入监控 | 检测手动接管 |
+| 麦克风、语音识别 | 本地听写 |
+| 屏幕录制 | 仅供 OCR 回退 |
 
-Speech needs dictation to be on (System Settings › Keyboard › Dictation). The Chinese language pack is downloaded the first time you listen, or added there by hand before macOS 26.
+## 在测试窗口试用
 
-SugarDive is a small card with a microphone. Press it, and it listens until you press it again. The card shows what was heard and what was done. A right click quits.
+先 `open Lab.app`。按难度尝试以下指令。Lab 的蓝牙是测试开关，不会修改系统设置。
+
+| 级别 | 说法 |
+|---|---|
+| 1 | 点分享 |
+| 2 | 帮我点一下右边那个收藏 |
+| 3 | 点收藏。等编号出现，再说「左边的」 |
+| 4 | 点分享然后点右边的收藏 |
+| 5 | 另开 `open -n Lab.app --args --fixture`，说「帮我找到科普书里的星空图鉴并打开详情」 |
+| 6 | 重新打开上述资料库，说「帮我打开旅行指南里的海岛地图」 |
+
+探索日常场景可试「切换到 Safari」「在当前页面搜索框里搜索行星」「回到刚才的页面」「任务 找到帮助中心里的安装指南」。这些依赖当前界面、语言和权限。自主模式目前针对导航，尚不能可靠完成跨应用的开放式事务。
 
 ## Say
 
@@ -45,31 +65,22 @@ SugarDive is a small card with a microphone. Press it, and it listens until you 
 | Things without a name | 显示编号 · 网格 |
 | Stop | 取消 · 停止 · 停止听 |
 
-Plain commands are carried out by rules within a few milliseconds. Everything else goes to the model, which can only choose something that is on the screen at that moment. Without the model the plain commands still work.
+## 复测
 
-What was understood is done at once. Only what cannot be taken back, such as delete, send or pay, waits for a 「确定」. When several things have the same name, each gets a number to choose by.
-
-Using the mouse or the keyboard yourself stops whatever is going on.
-
-## Privacy
-
-Recognition, reading and the model run on the Mac, and nothing is sent anywhere. The model answers on a local port with a key that changes at every start, and stops when it has not been needed for ten minutes. Recordings, transcripts, pictures and names from the screen are kept in memory only as long as they are needed. Only a copy of the public translations of macOS is stored. Password fields are never read or filled, and while one is active SugarDive stays out. While the microphone is on, it hears everyone in the room.
-
-## Test
+在仓库目录运行。将前台测试与后台模型评测分开运行，避免两份模型争用 8 GB 内存。
 
 ```bash
-Scripts/check basic                        # everyday steps, about five minutes
-Scripts/check smart "Hide on bush #KR1"    # long stories on real sites
-Scripts/check basic aloud                  # the same through the loudspeaker and the microphone
+Scripts/swift test -j 2
+Scripts/recall
+Scripts/first-step
+Scripts/measure replay
+Scripts/asr
+Scripts/measure lab
+Scripts/measure autonomous
+Scripts/summary Runs/某次评测.log Runs/某次采样.csv
 ```
 
-The tests run on this Mac only, in real apps. Keep hands off the mouse and keyboard meanwhile. What is said and what the screen should show then is in two files, and a new test is one more line in them:
-
-| | |
-|---|---|
-| [Basic](Tests/basic.json) | clicks, menus, drag and lists in a test window, then sums, folders, writing, settings and web pages in Calculator, Finder, TextEdit, System Settings and Chrome |
-| [Smart](Tests/smart.json) | finding a video on Bilibili by a few words of its title and watching it, looking up a player and an opponent on op.gg |
-
-A story ends with the first step that goes wrong. The log in `Runs` then says what was heard, what the model chose, what was done, what was expected, and what was on the screen, so the reason can be found there.
-
-`swift test` checks the code without a screen (`Scripts/swift test` when only the Command Line Tools are installed).
+- `first-step` 和 `recall` 需要仓库历史。前者走真实模型，后者只检查候选集合。回放用合成界面，不访问桌面。
+- `asr` 需要已有标注音频，详见 [ASR](docs/ASR.md)。`lab` 和 `autonomous` 需要独占前台，使用独立 Lab 实例。应用内检查会退出其他 SugarDive 实例。
+- 原来的 `Scripts/check basic` 和 `Scripts/check smart "玩家名 #标签"` 仍可运行。前者会操作真实应用，后者会访问外部网站。两者按步骤提供指令，不能作为自主任务成绩。敏感动作不再自动确认。建议使用独立测试账户。可选的 `aloud` 会播放并录入声音，不改变系统音量。
+- 常规启动不记录对话。调试参数 `--log` 和评测日志可能包含窗口文字、转写和应用名。日志在本机，分享前请检查隐私。

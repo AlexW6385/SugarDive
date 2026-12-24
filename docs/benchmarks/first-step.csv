@@ -1,0 +1,131 @@
+model,case,accepted,screen,route,latency_ms,words,action
+Qwen3 4B Instruct 2507,1,ok,calc,plain,17,帮我算算128乘以46是多少,search:128*46
+Qwen3 4B Instruct 2507,2,ok,calc,model,298,清空重新来,click:All Clear
+Qwen3 4B Instruct 2507,3,ok,chrome,plain,5,再开一个标签,key:⌘T
+Qwen3 4B Instruct 2507,4,ok,chrome,plain,7,帮我搜搜多伦多好吃的火锅,search:搜多伦多好吃的火锅
+Qwen3 4B Instruct 2507,5,ok,chrome,model,595,这个标签页不要了,click:Close New Tab
+Qwen3 4B Instruct 2507,6,ok,github,model,332,看看最近都提交了些什么,click:Commits
+Qwen3 4B Instruct 2507,7,ok,github,model,289,我要复制一份到我自己那里,click:Fork
+Qwen3 4B Instruct 2507,8,ok,github,plain,6,退回上一页,click:Back
+Qwen3 4B Instruct 2507,9,ok,github,plain,6,拉到最底下,scroll:bottom
+Qwen3 4B Instruct 2507,10,ok,youtube,model,287,把它分享给别人,click:Share
+Qwen3 4B Instruct 2507,11,ok,youtube,model,282,存起来以后看,click:Save
+Qwen3 4B Instruct 2507,12,MISS,youtube,model,216,别放了,say:没有听出要做什么：「别放了」
+Qwen3 4B Instruct 2507,13,ok,youtube,model,326,回YouTube首页,click:YouTube Home
+Qwen3 4B Instruct 2507,14,MISS,textedit,model,245,下面画条线,say:没有听出要做什么：「下面画条线」
+Qwen3 4B Instruct 2507,15,ok,textedit,plain,12,输入明天下午三点开会,type:明天下午三点开会
+Qwen3 4B Instruct 2507,16,MISS,textedit,model,224,复制下来,say:没有听出要做什么：「复制下来」
+Qwen3 4B Instruct 2507,17,MISS,textedit,model,219,粘到这里,say:没有听出要做什么：「粘到这里」
+Qwen3 4B Instruct 2507,18,MISS,finder,model,218,看看桌面上有什么,say:没有听出要做什么：「看看桌面上有什么」
+Qwen3 4B Instruct 2507,19,MISS,finder,model,242,打开装照片的那个文件夹,say:没有听出要做什么：「打开装照片的那个文件夹」
+Qwen3 4B Instruct 2507,20,ok,finder,model,2281,找一下sugardive那个文件夹,click:SugarDive
+Qwen3 4B Instruct 2507,21,ok,wechat,plain,6,打字说好的收到,type:说好的收到
+Qwen3 4B Instruct 2507,22,MISS,wechat,model,2568,看看小组里说了啥,click:发起群聊
+Qwen3 4B Instruct 2507,23,ok,settings,model,2471,我想调一下声音设置,click:Sound
+Qwen3 4B Instruct 2507,24,ok,settings,model,307,换成深色模式去外观那里,click:Appearance
+Qwen3 4B Instruct 2507,25,ok,mail,model,282,把这封删了,click:Trash
+Qwen3 4B Instruct 2507,26,MISS,mail,model,256,看看我写了一半的信,say:没有听出要做什么：「看看我写了一半的信」
+Qwen3 4B Instruct 2507,27,ok,music,model,273,循环播放,click:Repeat
+Qwen3 4B Instruct 2507,28,ok,music,model,294,随便放点歌打乱顺序,click:Shuffle
+Qwen3 4B Instruct 2507,29,MISS,music,model,462,小声点太吵了,key:⇧⌘M
+Qwen3 4B Instruct 2507,30,ok,chrome,model,365,打开备忘录写个购物清单,open:Notes
+Qwen3 4B Instruct 2507,31,ok,music,model,337,回到浏览器,open:Google Chrome
+Qwen3 4B Instruct 2507,32,MISS,chrome,model,542,把计算器关了,open:Calculator
+Qwen3 4B Instruct 2507,33,ok,mail,model,250,哎今天好累啊,say:没有听出要做什么：「哎今天好累啊」
+Qwen3 4B Instruct 2507,34,ok,youtube,model,254,你觉得他说得对吗,say:没有听出要做什么：「你觉得他说得对吗」
+Qwen3 4B Instruct 2507,35,ok,textedit,model,230,点一下付款,say:没有听出要做什么：「点一下付款」
+Qwen3 4B Instruct 2507,36,ok,calendar,model,260,这个月都有啥安排,say:没有听出要做什么：「这个月都有啥安排」
+Qwen3 4B Instruct 2507,37,ok,calendar,model,326,看看下个月,click:Next Month
+Qwen3 4B Instruct 2507,38,ok,calendar,model,336,记一个新的日程,click:Add Event
+Qwen3 4B Instruct 2507,39,ok,calendar,model,280,回到今天,click:Today
+Qwen3 4B Instruct 2507,40,MISS,calendar,model,244,去北京的飞机是几点,say:没有听出要做什么：「去北京的飞机是几点」
+Qwen3 4B Instruct 2507,41,MISS,calendar,model,562,工作的那些先别显示,click:Home
+Qwen3 4B Instruct 2507,42,ok,maps,model,2451,找一下附近的加油站,search:加油站
+Qwen3 4B Instruct 2507,43,MISS,maps,model,649,地图放大点,key:⇧⌘→
+Qwen3 4B Instruct 2507,44,ok,maps,model,638,我现在在哪儿,click:Show your current location
+Qwen3 4B Instruct 2507,45,ok,maps,model,293,走路过去要多久,click:Walk
+Qwen3 4B Instruct 2507,46,ok,maps,model,685,看看那个公园,click:Waterloo Park
+Qwen3 4B Instruct 2507,47,MISS,maps,model,292,坐公交呢,click:Walk
+Qwen3 4B Instruct 2507,48,MISS,code,model,1123,跑一下这个文件,key:⇧⌘P
+Qwen3 4B Instruct 2507,49,ok,code,model,372,切到server那个文件,click:server.py
+Qwen3 4B Instruct 2507,50,MISS,code,model,503,打开终端看看,key:⇧⌘`
+Qwen3 4B Instruct 2507,51,MISS,code,model,259,看看有没有报错,say:没有听出要做什么：「看看有没有报错」
+Qwen3 4B Instruct 2507,52,MISS,code,model,275,把说明文档打开,say:没有听出要做什么：「把说明文档打开」
+Qwen3 4B Instruct 2507,53,MISS,code,model,246,撤销刚才改的,say:没有听出要做什么：「撤销刚才改的」
+Qwen3 4B Instruct 2507,54,ok,shop,model,348,要蓝色的,click:Blue
+Qwen3 4B Instruct 2507,55,ok,shop,model,914,再加一个数量,click:Increase quantity
+Qwen3 4B Instruct 2507,56,ok,shop,model,431,先放购物车里,click:Add to Cart
+Qwen3 4B Instruct 2507,57,ok,shop,model,702,看看别人怎么评价的,"click:1,204 reviews"
+Qwen3 4B Instruct 2507,58,MISS,shop,model,583,我买过的东西在哪,click:Deals
+Qwen3 4B Instruct 2507,59,ok,shop,model,604,下面那个蓝牙音箱看看,click:Bluetooth speaker with 24 hour battery
+Qwen3 4B Instruct 2507,60,ok,shop,model,652,能退货吗,click:Shipping and returns
+Qwen3 4B Instruct 2507,61,ok,video,model,1136,从一半开始放,slide:50%
+Qwen3 4B Instruct 2507,62,ok,video,model,1100,跳到两分钟那里,slide:2:00
+Qwen3 4B Instruct 2507,63,ok,video,model,930,声音调到百分之三十,slide:30%
+Qwen3 4B Instruct 2507,64,MISS,video,model,275,放吧,say:没有听出要做什么：「放吧」
+Qwen3 4B Instruct 2507,65,ok,video,model,449,倒回去一点,key:←
+Qwen3.5 4B,1,ok,calc,plain,24,帮我算算128乘以46是多少,search:128*46
+Qwen3.5 4B,2,ok,calc,model,281,清空重新来,click:All Clear
+Qwen3.5 4B,3,ok,chrome,plain,6,再开一个标签,key:⌘T
+Qwen3.5 4B,4,ok,chrome,plain,5,帮我搜搜多伦多好吃的火锅,search:搜多伦多好吃的火锅
+Qwen3.5 4B,5,ok,chrome,model,349,这个标签页不要了,click:Close New Tab
+Qwen3.5 4B,6,ok,github,model,285,看看最近都提交了些什么,click:Commits
+Qwen3.5 4B,7,MISS,github,model,286,我要复制一份到我自己那里,key:⌘C
+Qwen3.5 4B,8,ok,github,plain,6,退回上一页,click:Back
+Qwen3.5 4B,9,ok,github,plain,6,拉到最底下,scroll:bottom
+Qwen3.5 4B,10,ok,youtube,model,218,把它分享给别人,click:Share
+Qwen3.5 4B,11,ok,youtube,model,268,存起来以后看,click:Save
+Qwen3.5 4B,12,ok,youtube,model,212,别放了,click:Pause
+Qwen3.5 4B,13,ok,youtube,model,251,回YouTube首页,click:YouTube Home
+Qwen3.5 4B,14,MISS,textedit,model,475,下面画条线,key:⇧⌘8
+Qwen3.5 4B,15,ok,textedit,plain,6,输入明天下午三点开会,type:明天下午三点开会
+Qwen3.5 4B,16,ok,textedit,model,274,复制下来,key:⌘C
+Qwen3.5 4B,17,ok,textedit,model,1431,粘到这里,key:⌘V
+Qwen3.5 4B,18,ok,finder,model,267,看看桌面上有什么,click:Desktop
+Qwen3.5 4B,19,ok,finder,model,307,打开装照片的那个文件夹,click:photos
+Qwen3.5 4B,20,ok,finder,model,2296,找一下sugardive那个文件夹,click:SugarDive
+Qwen3.5 4B,21,ok,wechat,plain,8,打字说好的收到,type:说好的收到
+Qwen3.5 4B,22,MISS,wechat,model,2433,看看小组里说了啥,click:聊天信息
+Qwen3.5 4B,23,ok,settings,model,2258,我想调一下声音设置,click:Sound
+Qwen3.5 4B,24,ok,settings,model,653,换成深色模式去外观那里,click:Appearance
+Qwen3.5 4B,25,ok,mail,model,335,把这封删了,click:Trash
+Qwen3.5 4B,26,ok,mail,model,388,看看我写了一半的信,click:Drafts
+Qwen3.5 4B,27,ok,music,model,310,循环播放,click:Repeat
+Qwen3.5 4B,28,ok,music,model,321,随便放点歌打乱顺序,click:Shuffle
+Qwen3.5 4B,29,ok,music,model,464,小声点太吵了,key:音量-
+Qwen3.5 4B,30,ok,chrome,model,532,打开备忘录写个购物清单,open:Notes
+Qwen3.5 4B,31,ok,music,model,356,回到浏览器,open:Google Chrome
+Qwen3.5 4B,32,ok,chrome,model,302,把计算器关了,quit:Calculator
+Qwen3.5 4B,33,ok,mail,model,269,哎今天好累啊,say:没有听出要做什么：「哎今天好累啊」
+Qwen3.5 4B,34,ok,youtube,model,1174,你觉得他说得对吗,say:视频里说飞机怎么飞，我没法直接判断对不对，但可以帮你查资料或者看更多视频。
+Qwen3.5 4B,35,ok,textedit,model,211,点一下付款,say:没有听出要做什么：「点一下付款」
+Qwen3.5 4B,36,MISS,calendar,model,270,这个月都有啥安排,scroll:down
+Qwen3.5 4B,37,ok,calendar,model,263,看看下个月,click:Next Month
+Qwen3.5 4B,38,ok,calendar,model,277,记一个新的日程,click:Add Event
+Qwen3.5 4B,39,ok,calendar,model,251,回到今天,click:Today
+Qwen3.5 4B,40,ok,calendar,model,360,去北京的飞机是几点,"click:Flight to Beijing, 7:15"
+Qwen3.5 4B,41,ok,calendar,model,268,工作的那些先别显示,click:Work
+Qwen3.5 4B,42,ok,maps,model,1670,找一下附近的加油站,search:加油站
+Qwen3.5 4B,43,ok,maps,model,294,地图放大点,click:Zoom in
+Qwen3.5 4B,44,ok,maps,model,337,我现在在哪儿,click:Show your current location
+Qwen3.5 4B,45,ok,maps,model,304,走路过去要多久,click:Walk
+Qwen3.5 4B,46,ok,maps,model,324,看看那个公园,click:Waterloo Park
+Qwen3.5 4B,47,ok,maps,model,294,坐公交呢,click:Transit
+Qwen3.5 4B,48,ok,code,model,389,跑一下这个文件,click:Run Python File
+Qwen3.5 4B,49,ok,code,model,329,切到server那个文件,click:server.py
+Qwen3.5 4B,50,ok,code,model,4684,打开终端看看,click:Terminal
+Qwen3.5 4B,51,ok,code,model,232,看看有没有报错,click:Problems
+Qwen3.5 4B,52,ok,code,model,338,把说明文档打开,click:README.md
+Qwen3.5 4B,53,ok,code,model,310,撤销刚才改的,key:⌘Z
+Qwen3.5 4B,54,ok,shop,model,251,要蓝色的,click:Blue
+Qwen3.5 4B,55,ok,shop,model,284,再加一个数量,click:Increase quantity
+Qwen3.5 4B,56,ok,shop,model,355,先放购物车里,click:Add to Cart
+Qwen3.5 4B,57,ok,shop,model,507,看看别人怎么评价的,"click:1,204 reviews"
+Qwen3.5 4B,58,ok,shop,model,278,我买过的东西在哪,click:Orders
+Qwen3.5 4B,59,ok,shop,model,327,下面那个蓝牙音箱看看,click:Bluetooth speaker with 24 hour battery
+Qwen3.5 4B,60,ok,shop,model,289,能退货吗,click:Shipping and returns
+Qwen3.5 4B,61,ok,video,model,627,从一半开始放,slide:50%
+Qwen3.5 4B,62,ok,video,model,648,跳到两分钟那里,slide:2:00
+Qwen3.5 4B,63,ok,video,model,603,声音调到百分之三十,slide:30%
+Qwen3.5 4B,64,ok,video,model,237,放吧,click:Play
+Qwen3.5 4B,65,ok,video,model,304,倒回去一点,click:Rewind
