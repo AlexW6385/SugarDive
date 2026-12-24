@@ -203,3 +203,18 @@ import Testing
     s.elements = [Element(2, "AXButton", ["Route"], box(0, 0))]
     #expect(!g.reached(s) && g.evidence(s, quote: s.title) == nil)
 }
+
+@Test func staleBannerAfterRetryOnlyAllowsUniqueRequestedDestination() {
+    var g = Goal(request: "任务 找到已归档的季度报告")
+    let error = Element(1,"AXButton",["连接超时，请重新加载"],box(10,20))
+    g.steps = 1
+    let failed = Scene(world([error]), goal: g.request)
+    let retried = g.recovery(in: failed)
+    #expect(retried != nil && g.destinationAfterFailure(failed) == nil)
+    let report = Element(2,"AXLink",["季度报告"],box(10,80))
+    let stale = Element(3,"AXStaticText",["网络错误"],box(10,140),active:false)
+    let loaded = Scene(world([report,stale]), goal:g.request)
+    #expect(g.destinationAfterFailure(loaded) == "季度报告")
+    let duplicate = Element(4,"AXLink",["季度报告"],box(10,240))
+    #expect(g.destinationAfterFailure(Scene(world([report,stale,duplicate]), goal:g.request)) == nil)
+}

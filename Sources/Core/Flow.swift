@@ -548,7 +548,14 @@ public enum Echo: Equatable, Sendable {
         let answer: String
         do {
             if let action = goal?.recovery(in: view) { answer = action }
-            else if Goal.loadFailed(w.snapshot) { return cancel("页面加载失败，未核实目标") }
+            else if Goal.loadFailed(w.snapshot) {
+                // A stale error banner can survive a successful reload. Only a uniquely requested
+                // destination may be used while the error is visible. Never click retry twice.
+                guard let exact = task.destinationAfterFailure(view) else {
+                    return cancel("页面加载失败，未核实目标")
+                }
+                answer = "click " + exact
+            }
             else { answer = try await mind.think(view, "最终目标：" + task.request) }
         }
         catch {

@@ -113,6 +113,19 @@ struct Goal {
         return "click " + options[0].name
     }
 
+    func destinationAfterFailure(_ scene: Scene) -> String? {
+        guard retryUsed else { return nil }
+        let q = key(request)
+        let options = scene.targets.filter { target in
+            let e = target.element
+            let name = key(e.label)
+            return e.active && !e.hidden && [.button, .link, .row].contains(e.kind)
+                && name.count >= 2 && !Self.networkError(name) && q.hasSuffix(name)
+                && !isPartialSuffix(name) && !Plan(Action(.press), e).grave
+        }
+        return options.count == 1 ? options[0].name : nil
+    }
+
     static func score(_ query: String, _ label: String) -> Int {
         let q = query.lowercased(), text = label.lowercased()
         guard text.count >= 2 else { return 0 }
