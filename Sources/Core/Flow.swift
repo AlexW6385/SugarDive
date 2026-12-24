@@ -1319,6 +1319,8 @@ extension Desk { public var report: String { get async { "" } } }
     public func touched() {
         switch gate.phase {
         case .preview, .asking: cancel("你在操作，已取消")
+        // While it only thinks about a first step, a scroll or a click of the person is in nobody's way.
+        case .planning where goal == nil && stepNumber == 0: break
         case .planning, .executing, .verifying: cancel("你在操作，已停下")
         default: break
         }

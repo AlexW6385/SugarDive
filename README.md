@@ -2,10 +2,11 @@
 
 Operate your Mac by voice, in Chinese, English or both. Speech recognition (X-ASR, one model for both languages) and the language model run on the Mac itself. No account, no API key, no cost per use.
 
-**[中文](#中文)** · [How it works](DESIGN.md) · [Status and measurements](docs/STATUS.md)
+**[中文](#中文)** · [Design](DESIGN.md) · [Decisions](docs/DECISIONS.md) · [Testing](docs/TESTING.md) · [Guide](docs/USAGE.md)
 
 - **Any app.** It reads the controls that macOS lists for accessibility, so there is no list of supported apps.
-- **Fast where it can be.** Plain commands such as "scroll down" or 「点分享」 go through rules in a few milliseconds. Everything else goes to a small language model.
+- **Both languages in one sentence.** 「点一下那个 Share 按钮」 works. One recognizer hears Chinese and English while you speak.
+- **Fast.** It reads the window while you talk. A small model then answers in about 0.4 s, and plain commands such as "scroll down" need no model at all.
 - **It cannot make up a button.** The model (Qwen3.5 4B) can only choose from what is on the screen at that moment.
 - **Fits in 8 GB.** Developed and measured on a MacBook Air with M2 and 8 GB.
 
@@ -48,7 +49,8 @@ Audio, screen content and transcripts stay on the Mac. Password fields are not r
 用语音操作 Mac，中文、英文、混着说都可以。语音识别（X-ASR，一个模型听两种语言）和语言模型都在本机运行，不用账号，不用 API，不花钱。
 
 - **不挑应用**：读取 macOS 辅助功能列出的控件，没有「支持列表」。
-- **能快就快**：「点分享」「往下翻」这类指令走规则，几毫秒完成，其余交给小模型。
+- **中英文混着说**：「点一下那个 Share 按钮」也行，一个模型边说边听两种语言。
+- **快**：你说话时它就在读屏幕，小模型约 0.4 秒给出动作，「往下翻」这类指令不用经过模型。
 - **不会凭空点击**：模型（Qwen3.5 4B）只能从当前屏幕上真实存在的控件里选。
 - **8 GB 内存能跑**：在 M2、8 GB 的 MacBook Air 上开发和测试。
 

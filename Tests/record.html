@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SugarDive 录音测试</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f5f2;--fg:#1d1c1a;--mute:#6d6a64;--line:#d9d6cf;--card:#fff;--go:#0f6b57;--warn:#a8431a}
+@media (prefers-color-scheme:dark){:root{--bg:#191a1a;--fg:#ecebe7;--mute:#a09d96;--line:#373836;--card:#222423;--go:#5cc3a8;--warn:#f0946a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,"PingFang SC",sans-serif}
+main{max-width:860px;margin:0 auto;padding:40px 24px 64px;min-height:100vh;display:flex;flex-direction:column;gap:24px}
+header{display:flex;justify-content:space-between;align-items:baseline;color:var(--mute)}
+header b{color:var(--fg);font-weight:600}
+.say{flex:1;display:flex;flex-direction:column;justify-content:center;gap:20px;min-height:260px}
+#text{font-size:clamp(30px,5.4vw,52px);line-height:1.3;font-weight:600;text-wrap:balance}
+#hint{color:var(--mute);min-height:1.6em}#hint.warn{color:var(--warn)}
+#meter{height:8px;border-radius:4px;background:var(--line);overflow:hidden}#meter i{display:block;height:100%;width:0;background:var(--go)}
+.row{display:flex;gap:12px;flex-wrap:wrap}
+button{font:inherit;padding:10px 20px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+button.main{background:var(--go);border-color:var(--go);color:var(--bg);font-weight:600}button:disabled{opacity:.4;cursor:default}
+button:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+ol{margin:0;padding:0;list-style:none;border-top:1px solid var(--line)}ol li{display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+ol span{flex:1}ol button{padding:4px 12px;font-size:14px}[hidden]{display:none!important}
+</style></head><body><main>
+<header><b>SugarDive 录音测试</b><span id="count"></span></header>
+<section class="say" id="stage"><div id="text">照平时指挥电脑的语气念，不用特别清楚</div><div id="hint">一共 30 句。按空格开始，每念完一句再按一次空格，会自动到下一句。</div><div id="meter"><i></i></div></section>
+<div class="row" id="ctl"><button class="main" id="next">开始（空格）</button><button id="back" disabled>重念上一句（←）</button></div>
+<section id="done" hidden><p id="msg"></p><div class="row" style="margin-bottom:16px"><button class="main" id="save">保存录音</button></div><ol id="list"></ol></section>
+</main><script>
+const S=[
+["zh","把声音稍微调大一点"],["zh","往下翻一页"],["zh","新建一个标签页"],["zh","关掉当前窗口"],["zh","点一下右上角的分享"],
+["zh","返回上一页"],["zh","帮我搜一下多伦多好吃的火锅"],["zh","输入明天下午三点开会"],["zh","不对，我是说左边那个"],["zh","切换到微信，看看有没有新消息"],
+["en","open a new tab"],["en","scroll down a little bit"],["en","turn the volume up a little"],["en","go back to the previous page"],["en","close this window"],
+["en","click the share button in the top right corner"],["en","search for the weather in Waterloo"],["en","switch to Google Chrome"],["en","type see you tomorrow at three"],["en","no, I mean the one on the left"],
+["mix","打开 Chrome 新建一个标签页"],["mix","帮我在 YouTube 上搜跳伞的视频"],["mix","点一下那个 Share 按钮"],["mix","切换到 VS Code"],["mix","把这个 tab 关掉"],
+["mix","打开 GitHub，找到 SugarDive 这个项目"],["mix","在 Google 上搜一下 Waterloo 的天气"],["mix","把这个 file 拖到 Downloads 里面"],["mix","点 Settings，然后打开 Dark mode"],["mix","打开 Spotify 播放下一首"]];
+const $=i=>document.getElementById(i),takes=Array(S.length).fill(null);
+let ctx,rate,buf=[],at=-1,peak=0,only=null,saved=true,device="";
+const warn=t=>{$("hint").textContent=t;$("hint").className="warn"},tell=t=>{$("hint").textContent=t;$("hint").className=""};
+async function open_(){
+  const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}});
+  device=st.getAudioTracks()[0].label;ctx=new AudioContext();await ctx.resume();rate=ctx.sampleRate;
+  const src=ctx.createMediaStreamSource(st),p=ctx.createScriptProcessor(1024,1,1),z=ctx.createGain();z.gain.value=0;
+  p.onaudioprocess=e=>{const d=e.inputBuffer.getChannelData(0);let m=0;for(const v of d)m=Math.max(m,Math.abs(v));
+    if(at>=0){buf.push(new Float32Array(d));peak=Math.max(peak,m)}
+    $("meter").firstChild.style.width=Math.min(100,Math.max(0,(20*Math.log10(m+1e-6)+60)*1.8))+"%"};
+  src.connect(p);p.connect(z);z.connect(ctx.destination);window._keep=[st,src,p,z];
+}
+function show(i){at=i;buf=[];peak=0;$("stage").hidden=$("ctl").hidden=false;$("done").hidden=true;$("text").textContent=S[i][1];$("text").lang=S[i][0]=="en"?"en":"zh-CN";
+  $("count").textContent=(i+1)+" / "+S.length;$("next").textContent=only!==null?"念完了（空格）":i==S.length-1?"念完了（空格）":"念完，下一句（空格）";$("back").disabled=i==0||only!==null;
+  tell("正在录，念完按空格")}
+function take(){
+  const n=buf.reduce((a,b)=>a+b.length,0),all=new Float32Array(n);let o=0;for(const b of buf){all.set(b,o);o+=b.length}
+  if(n<rate*.5||peak<.004){buf=[];peak=0;warn("没听到声音，这句再念一次");return false}
+  // The key press itself is cut off at both ends.
+  takes[at]=all.slice(Math.round(rate*.06),Math.max(1,n-Math.round(rate*.08)));saved=false;return true}
+let busy=false;
+async function next(){
+  if(busy)return;
+  if(!ctx){busy=true;try{await open_();show(0)}catch(e){warn("没拿到麦克风："+e.message+"。请允许这个页面使用麦克风，再按一次空格。");ctx=null}busy=false;return}
+  if(at<0)return;if(!take())return;
+  if(only!==null){only=null;return finish()}
+  at+1<S.length?show(at+1):finish(true)}
+function back(){if(at>0&&only===null)show(at-1)}
+function finish(first){at=-1;$("stage").hidden=$("ctl").hidden=true;$("done").hidden=false;$("count").textContent="录完了";
+  $("msg").textContent=first?"30 句都录好了，文件已经存到「下载」里。想重念哪句就点“重念”，之后再按一次保存。":"改好了，记得再按一次保存。";
+  $("list").replaceChildren(...S.map((s,i)=>{const li=document.createElement("li"),t=document.createElement("span"),a=document.createElement("button"),r=document.createElement("button");
+    t.textContent=(i+1)+". "+s[1];a.textContent="听";r.textContent="重念";a.onclick=()=>{const b=ctx.createBuffer(1,takes[i].length,rate);b.copyToChannel(takes[i],0);const n=ctx.createBufferSource();n.buffer=b;n.connect(ctx.destination);n.start()};
+    r.onclick=()=>{only=i;show(i);document.activeElement.blur()};li.append(t,a,r);return li}));if(first)save()}
+function wav(f){const b=new DataView(new ArrayBuffer(44+f.length*2)),w=(o,s)=>[...s].forEach((c,i)=>b.setUint8(o+i,c.charCodeAt(0)));
+  w(0,"RIFF");b.setUint32(4,36+f.length*2,true);w(8,"WAVEfmt ");b.setUint32(16,16,true);b.setUint16(20,1,true);b.setUint16(22,1,true);b.setUint32(24,rate,true);b.setUint32(28,rate*2,true);b.setUint16(32,2,true);b.setUint16(34,16,true);w(36,"data");b.setUint32(40,f.length*2,true);
+  for(let i=0;i<f.length;i++)b.setInt16(44+i*2,Math.max(-1,Math.min(1,f[i]))*32767,true);return new Uint8Array(b.buffer)}
+const T=Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=n&1?0xEDB88320^n>>>1:n>>>1;return n>>>0});
+const crc=d=>{let c=~0;for(const x of d)c=T[(c^x)&255]^c>>>8;return~c>>>0};
+function zip(files){const out=[],dir=[];let off=0;for(const[n,d]of files){const nm=new TextEncoder().encode(n),c=crc(d);
+  const h=(sig,extra)=>{const v=new DataView(new ArrayBuffer(sig==0x04034b50?30:46));let o=0;const p=(x,s)=>{s==4?v.setUint32(o,x,true):v.setUint16(o,x,true);o+=s};
+    p(sig,4);if(extra!==undefined)p(20,2);p(20,2);p(0,2);p(0,2);p(0,2);p(0x5c98,2);p(c,4);p(d.length,4);p(d.length,4);p(nm.length,2);p(0,2);
+    if(extra!==undefined){p(0,2);p(0,2);p(0,2);p(0,4);p(extra,4)}return new Uint8Array(v.buffer)};
+  const l=h(0x04034b50);out.push(l,nm,d);dir.push(h(0x02014b50,off),nm);off+=l.length+nm.length+d.length}
+  const size=dir.reduce((a,b)=>a+b.length,0),e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,size,true);e.setUint32(16,off,true);
+  return new Blob([...out,...dir,new Uint8Array(e.buffer)],{type:"application/zip"})}
+function save(){const files=takes.map((t,i)=>t&&[String(i+1).padStart(2,"0")+".wav",wav(t)]).filter(Boolean);
+  const meta={device,rate,apps:["Google Chrome","Visual Studio Code","WeChat","Spotify","GitHub","YouTube"],names:["Share","分享","Settings","Downloads","Dark mode","SugarDive","新标签页"],samples:S.map((s,i)=>({file:String(i+1).padStart(2,"0")+".wav",kind:s[0],text:s[1]}))};
+  files.push(["samples.json",new TextEncoder().encode(JSON.stringify(meta,null,1))]);
+  const a=document.createElement("a");a.href=URL.createObjectURL(zip(files));a.download="sugardive-voice-test.zip";a.click();saved=true}
+$("next").onclick=()=>{next();$("next").blur()};$("back").onclick=()=>{back();$("back").blur()};$("save").onclick=save;
+addEventListener("keydown",e=>{if(e.repeat)return;if(e.code=="Space"&&$("done").hidden){e.preventDefault();next()}if(e.code=="ArrowLeft"&&$("done").hidden)back()});
+addEventListener("beforeunload",e=>{if(!saved)e.preventDefault()});
+</script></body></html>
