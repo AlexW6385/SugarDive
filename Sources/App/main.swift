@@ -30,9 +30,9 @@ final class Host: NSHostingView<Control> {
         let host = Host(rootView: Control(s: session))
         host.sizingOptions = [.preferredContentSize, .minSize, .maxSize]
         panel.contentView = host
-        panel.setContentSize(host.fittingSize)
+        panel.setContentSize(NSSize(width: 324, height: 64))
         if let frame = NSScreen.main?.visibleFrame {
-            panel.setFrameTopLeftPoint(NSPoint(x: frame.maxX - 324, y: frame.maxY - 24))
+            panel.setFrameTopLeftPoint(NSPoint(x: frame.maxX - 348, y: frame.maxY - 24))
         }
         watch()
         let arguments = Array(CommandLine.arguments.drop { !$0.hasPrefix("--") })

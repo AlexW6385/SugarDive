@@ -295,10 +295,29 @@ public enum Reader {
         return (field, query)
     }
 
+    static func stopTask(_ text: String) -> Bool {
+        key(text).range(of: #"^(你|请|先|把|帮我|给我|现在|当前|之前|刚才|所有|全部|正在进行|的|这些|这个|任务|操作|都)*(停掉|停下来|停止|取消|中止)(所有|全部|当前|的|任务|操作|吧|一下|了)*$"#,
+            options: .regularExpression) != nil && ["任务","操作"].contains(where: text.contains)
+    }
+
+    static func command(_ text: String) -> String {
+        let plain = text.replacingOccurrences(of: #"^([呃嗯额哎]+[，,、 ]*)+"#, with: "", options: .regularExpression)
+        if let r = plain.range(of: #"^(不是.*?[，,]\s*)?只(?=搜|查找)"#, options: .regularExpression) {
+            return String(plain[r.upperBound...])
+        }
+        return plain
+    }
+
+    static func checkedReply(_ reply: String) -> String {
+        let claim = #"^(好的|好|我|，|,| |已经|已|刚刚|刚才|帮你|为您|为你|成功)*(已|已经|成功|帮你|为您|为你)(经|为您|为你|帮你|成功|将|把|您|你|所选|该|这个|了| )*(打开|点击|关闭|发送|输入|删除|播放|启动|切换|搜索|点赞|完成|执行)"#
+        return reply.range(of: claim, options: .regularExpression) == nil ? reply : "这次没有执行操作，请说明目标"
+    }
+
     static func question(_ text: String) -> Bool {
         let k = key(text)
         if Sum.said(text) != nil { return false }
         if ["看不见吗","看得到吗","看到了吗","能看到吗","在哪儿","你看得到","你能看见"].contains(where: k.contains) { return true }
+        if ["你打开哪","你点了哪","你刚才做了什么"].contains(where: k.hasPrefix) { return true }
         if ["请问", "我想问", "回答我", "告诉我", "为什么", "怎么", "如何", "什么是", "你能看到",
             "你知道", "你会什么", "你能做什么", "你是谁", "现在几点", "what ", "why ", "how ", "where ", "who "].contains(where: k.hasPrefix) { return true }
         guard typing(text).isEmpty, search(text).isEmpty,

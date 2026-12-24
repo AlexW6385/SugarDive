@@ -462,3 +462,29 @@ extension Flow {
     await g.tell("在图书馆里搜一下天文学")
     #expect(g.ticket == nil && other.done.isEmpty && g.message.contains("站内搜索框"))
 }
+
+@MainActor @Test func activityTracksIssuedOperationsOnly() async {
+    let (flow, desk) = make(page + [Element(99,"AXButton",["删除"],box(500,600))])
+    var states = [String]()
+    flow.changed = { [weak flow] in if let flow { states.append(flow.activity) } }
+    await flow.tell("点删除")
+    #expect(flow.needsConfirmation && flow.recentActions.isEmpty)
+    await flow.tell("你先把之前的任务都停掉")
+    #expect(flow.phase == .idle && desk.done.isEmpty)
+    await flow.tell("点分享")
+    #expect(states.contains("正在执行") && states.contains("正在检查结果"))
+    #expect(flow.recentActions.count == 1 && flow.recentActions.last?.contains("分享") == true)
+    await flow.tell("你在干嘛")
+    #expect(desk.done == ["press 8"] && flow.message.contains("分享"))
+}
+
+@MainActor @Test func repairsAndScopedActionsDoNotInventClicks() async {
+    #expect(Reader.command("不是搜索甲，只搜索乙") == "搜索乙")
+    #expect(!Reader.question(Reader.command("呃，点开第五个视频，还有什么事")))
+    #expect(Reader.checkedReply("已为您打开第五个视频。").contains("没有执行"))
+    let (flow, desk) = make([Element(1,"AXButton",["回复"],box(300,60)),
+        Element(2,"AXButton",["点赞（Q）"],box(450,60))])
+    await flow.tell("呃，给这个旅行经历的点个赞")
+    await flow.tell("点赞啊")
+    #expect(desk.done.isEmpty && flow.recentActions.isEmpty && flow.ticket == nil)
+}

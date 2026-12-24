@@ -3,14 +3,14 @@ import Foundation
 /// References are local to a window. A previous model answer is never evidence of a visible control.
 struct TurnContext {
     private var pid: Int32 = 0, window = 0, title = "", expires = 0.0
-    private var anchor = "", firstNumber = ""
+    private var anchor = "", firstNumber = "", scopedAction = ""
     private(set) var dialogue = [String]()
 
     mutating func observe(_ s: Snapshot) {
         if s.secret || s.pid != pid || s.window != window || now() > expires {
             self = TurnContext()
         }
-        if title != s.title { anchor = "" }
+        if title != s.title { anchor = ""; scopedAction = "" }
         (pid, window, title, expires) = (s.pid, s.window, s.title, now() + 120)
     }
 
@@ -31,17 +31,24 @@ struct TurnContext {
                        ("分享", ["分享","share"]), ("下载", ["下载","download"]), ("删除", ["删除","delete"]),
                        ("回复", ["回复","reply"]), ("编辑", ["编辑","edit"])]
         let verb = actions.first { q.replacingOccurrences(of: "点个赞", with: "点赞").contains($0.0) }
-        guard nouns.contains(where: q.contains), question || verb != nil else { return nil }
+        let refers = Self.contextual(q) || q.contains("这条") || q.contains("那条")
+        let retry = verb != nil && verb?.0 == scopedAction && q.count <= 5 && !q.contains("视频")
+        let qualified = nouns.contains(where: q.contains) || refers || retry
+        guard qualified, question || verb != nil else {
+            if verb != nil { scopedAction = "" }
+            return nil
+        }
+        if !question, let verb { scopedAction = verb.0 }
         let visible = s.elements.filter { !$0.hidden && !$0.secure && $0.place == .window && $0.path.isEmpty }
         let candidates = visible.filter { [.text,.row,.link,.other].contains($0.kind) && $0.label.count >= 3 }
         let scored = candidates.map { ($0, Goal.score(q, key($0.label))) }.filter { $0.1 >= 2 }
         let best = scored.map(\.1).max()
         let hits = scored.filter { $0.1 == best }.map(\.0)
         if hits.count == 1 { anchor = hits[0].label }
-        else if !hits.isEmpty || !Self.contextual(q) { anchor = "" }
+        else if !hits.isEmpty || !(refers || retry) { anchor = "" }
         guard !question, let verb, !Reply.negated(text) else { return nil }
         // Plain object names like 下载文件 are not references to a particular row.
-        guard Self.contextual(q) || !hits.isEmpty || q.contains("评论") || q.contains("的" + verb.0) else { return nil }
+        guard refers || retry || !hits.isEmpty || q.contains("评论") || q.contains("的" + verb.0) else { return nil }
         let refs = candidates.filter { !$0.label.isEmpty && $0.label == anchor }
         let buttons = visible.filter { e in
             guard e.enabled, e.active, [.button,.toggle,.link,.other].contains(e.kind) else { return false }

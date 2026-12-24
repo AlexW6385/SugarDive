@@ -34,6 +34,27 @@ public enum Echo: Equatable, Sendable {
     public private(set) var draft: Plan?
     public var phase: Phase { gate.phase }
     /// Seconds since the current question was asked.
+    // Only events observed by the executor belong in this list, never a draft or a model reply.
+    public private(set) var recentActions = [String]()
+    public private(set) var planningStatus = "正在读取界面"
+    public private(set) var answering = false
+    public var needsConfirmation: Bool {
+        gate.phase == .preview && ticket != nil && running != ticket?.nonce
+    }
+    public var activity: String {
+        switch gate.phase {
+        case .idle: return answering ? "回答" : "反馈"
+        case .planning: return planningStatus
+        case .preview: return needsConfirmation ? "等你确认" : "正在核对目标"
+        case .asking: return "等你选择"
+        case .executing: return "正在执行"
+        case .verifying: return "正在检查结果"
+        }
+    }
+    private func progressing(_ status: String) {
+        planningStatus = status
+        changed()
+    }
     public var age: Double { now() - since }
     public var changed: () -> Void = {}
     /// The phrase is complete. The microphone should start a new one.
@@ -87,7 +108,7 @@ public enum Echo: Equatable, Sendable {
         others = Array(versions.dropFirst())
         lastText = t
         // A stop does not wait for the end of the phrase.
-        if [.stop, .cancel].contains(Reply.of(text)), gate.phase != .idle {
+        if ([.stop, .cancel].contains(Reply.of(text)) || Reader.stopTask(text)), gate.phase != .idle {
             finish()
             return
         }
@@ -231,6 +252,7 @@ public enum Echo: Equatable, Sendable {
             answer = try await mind.think(scene, text)
         }
         let step = try Step(answer)
+        if step.action == "say" { return (.say(Reader.checkedReply(step.text)), nil) }
         if step.action == "type", Reader.typing(text).isEmpty,
            !["输入","填入","打字","写入","键入","type ","enter "].contains(where: text.lowercased().contains) {
             return (.blocked("没有明确要求输入文字，已停下"), nil)
@@ -294,7 +316,7 @@ public enum Echo: Equatable, Sendable {
         others = []
         settled = false
         draft = nil
-        transcribed(text)
+        transcribed(versions.first ?? text)
         phraseEnded()
         submit(text, spoken: true, versions: versions)
     }
@@ -322,8 +344,20 @@ public enum Echo: Equatable, Sendable {
 
     /// `versions` are the other transcripts of the same phrase.
     public func submit(_ text: String, spoken: Bool = false, versions: [String] = []) {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let original = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = spoken ? Reader.command(original) : original
         guard !text.isEmpty else { return }
+        if Reader.stopTask(text) { cancel("已停止当前任务"); return }
+        if ["你在干嘛","你在做什么","你在干什么","你现在在做什么"].contains(key(text)) {
+            if gate.phase == .idle {
+                say(recentActions.last.map { "当前空闲。最近操作：" + $0 } ?? "当前没有在执行的任务")
+            } else { changed() }
+            return
+        }
+        if ["打开","点开","点击","双击"].contains(key(text)), spoken, choices.isEmpty {
+            cancel("请说出要操作的目标")
+            return
+        }
         if ["退出","退出去","退出一下","关掉这个","退出这个"].contains(key(text)),
            gate.phase != .idle || paused != nil {
             cancel("已退出当前任务")
@@ -470,6 +504,8 @@ public enum Echo: Equatable, Sendable {
         reset(.planning)
         if let offered { last = offered }
         proposedByModel = false
+        planningStatus = "正在读取界面"
+        answering = false
         message = text
         said = text
         changed()
@@ -516,15 +552,18 @@ public enum Echo: Equatable, Sendable {
                 if Reader.question(text) {
                     guard !w.snapshot.secret else { cancel("当前有密码框，已暂停读屏"); return }
                     guard let mind else { cancel("本地问答模型不可用"); return }
-                    say("正在回答…")
+                    progressing("正在组织回答")
                     do {
                         let scene = Scene(w, past: past.suffix(3).map { $0.words + " → " + $0.done } + context.dialogue, query: text, question: true)
                         let reply = try await mind.think(scene, text)
                         try check(epoch)
                         let step = try Step(reply)
                         guard step.action == "say", step.rest == nil else { throw Problem.invalid }
-                        context.remember(text, step.text)
-                        cancel(step.text)
+                        let replyText = Reader.checkedReply(step.text)
+                        context.remember(text, replyText)
+                        cancel(replyText)
+                        answering = true
+                        changed()
                     } catch {
                         if epoch == gate.epoch { cancel("这次没能回答，请换个说法再问") }
                     }
@@ -567,6 +606,7 @@ public enum Echo: Equatable, Sendable {
                         return
                     }
                 }
+                if mind != nil, !clear(outcome) { progressing("正在思考下一步") }
                 if mind != nil, !clear(outcome), let found = try await understood(text, w, epoch) {
                     proposedByModel = true
                     present(found, world ?? w)
@@ -649,6 +689,7 @@ public enum Echo: Equatable, Sendable {
         world = w
         if task.reached(w.snapshot) { return completeNavigation(w.snapshot.title) }
         let view = scene(w)
+        progressing("正在规划下一步")
         say("第\(task.steps + 1)步 · \(task.request.prefix(42))")
         let answer: String
         do {
@@ -929,6 +970,7 @@ public enum Echo: Equatable, Sendable {
                 try await desk.perform(t, lock)
                 try check(t.epoch)
                 acted = now()
+                recentActions = Array(recentActions.suffix(7)) + [plan.words]
                 gate.sent()
                 ticket = nil
                 last = plan
@@ -1082,6 +1124,8 @@ public enum Echo: Equatable, Sendable {
     }
     private func reset(_ phase: Phase) {
         since = now()
+        answering = false
+        planningStatus = "正在读取界面"
         gate.revoke(phase)
         lock.update(gate.epoch)
         job?.cancel()
@@ -1091,6 +1135,7 @@ public enum Echo: Equatable, Sendable {
         draft = nil
     }
     public func say(_ text: String) {
+        answering = false
         message = text
         changed()
     }
