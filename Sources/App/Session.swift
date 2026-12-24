@@ -142,6 +142,18 @@ import SwiftUI
 
     // MARK: Finding problems
 
+    @Published private(set) var debugLog: URL?
+    func openLog() {
+        guard let debugLog else { return }
+        Task {
+            do {
+                let report = try await Task.detached { try LogReport.generate(debugLog) }.value
+                if !NSWorkspace.shared.open(report) { NSWorkspace.shared.activateFileViewerSelecting([report]) }
+            } catch { flow.say("无法生成 HTML，已定位到原始日志")
+                NSWorkspace.shared.activateFileViewerSelecting([debugLog])
+            }
+        }
+    }
     private var log: FileHandle?, written = "", reported = 0.0, ticked = 0.0
     /// `detail` adds everything on screen, what the model reads and every decision. It is off unless asked for.
     func record(to path: String?, detail: Bool = false) {
@@ -165,6 +177,7 @@ import SwiftUI
             mic.note = { [weak self] in self?.write("mic " + $0) }
             write("start " + stamp)
             if detail {
+                debugLog = file
                 flow.detail = { [weak self] in self?.write($0) }
                 engine.detail = { [weak self] in self?.write($0) }
                 write("FIXED INSTRUCTIONS of the model\n<<<\n\(Prompt.start)\n>>>")
@@ -172,7 +185,7 @@ import SwiftUI
         } catch { flow.say("会话日志无法创建，请检查磁盘空间和权限") }
     }
     func write(_ line: String) {
-        guard let log, line != written else { return }
+        guard let log, line != written || (debugLog != nil && !line.hasPrefix("flow ")) else { return }
         written = line
         do { try log.write(contentsOf: Data("\(String(format: "%.2f", now())) \(line)\n".utf8)) }
         catch {

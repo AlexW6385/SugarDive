@@ -3,6 +3,18 @@ import Foundation
 /// References are local to a window. A previous model answer is never evidence of a visible control.
 struct TurnContext {
     private var pid: Int32 = 0, window = 0, title = "", expires = 0.0
+    var lastSearch: String?
+    var tabTopic = false
+    func history(for snapshot: Snapshot) -> [String] {
+        guard snapshot.pid == pid, snapshot.window == window, !snapshot.secret, now() <= expires else { return [] }
+        var lines = Array(dialogue.suffix(2)) + actions.suffix(2).map { "已执行：" + $0 }
+        if title == snapshot.title, let lastSearch { lines.append("最近搜索词：" + lastSearch) }
+        return Array(lines.suffix(4))
+    }
+    private(set) var actions = [String]()
+    mutating func performed(_ words: String) {
+        actions = Array(actions.suffix(2)) + [String(words.prefix(100))]
+    }
     private var anchor = "", firstNumber = "", scopedAction = ""
     private(set) var dialogue = [String]()
 
@@ -10,7 +22,7 @@ struct TurnContext {
         if s.secret || s.pid != pid || s.window != window || now() > expires {
             self = TurnContext()
         }
-        if title != s.title { anchor = ""; scopedAction = "" }
+        if title != s.title { lastSearch = nil; anchor = ""; scopedAction = "" }
         (pid, window, title, expires) = (s.pid, s.window, s.title, now() + 120)
     }
 

@@ -176,8 +176,19 @@ import Foundation
     }
     private func read(_ text: String) async throws -> String {
         let start = now()
+        if let detail {
+            let prefix = text.hasPrefix(Prompt.start) ? String(text.dropFirst(Prompt.start.count)) : text
+            detail("PREFILL cache_prompt=true fixed=\(text.hasPrefix(Prompt.start))\n<<<\n\(prefix)\n>>>")
+        }
         let body: [String: Any] = ["prompt": text, "n_predict": 0, "cache_prompt": true, "id_slot": 0]
-        return Engine.spent(try await send("completion", body, timeout: 30), since: start)
+        do {
+            let spent = Engine.spent(try await send("completion", body, timeout: 30), since: start)
+            detail?("CACHE " + spent)
+            return spent
+        } catch {
+            detail?("CACHE stopped \(error)")
+            throw error
+        }
     }
     /// What an answer cost: tokens read, tokens written and the time.
     private static func spent(_ answer: [String: Any], since start: Double) -> String {
@@ -205,9 +216,16 @@ import Foundation
             "grammar": s.grammar, "stop": ["<|im_end|>"],
         ]
         trace(s, words)
+        detail?("GRAMMAR temperature=0 cache_prompt=true max_tokens=\(s.navigating ? 96 : 160)\n\(s.grammar)")
         let start = now()
-        let answer = try await completion(body, start: start)
+        let answer: [String: Any]
+        do { answer = try await completion(body, start: start) }
+        catch {
+            detail?("FAILED model for「\(words)」 \(error)")
+            throw error
+        }
         guard let text = answer["content"] as? String, answer["truncated"] as? Bool != true else {
+            detail?("FAILED model missing or truncated output for「\(words)」 \(answer["content"] as? String ?? "")")
             throw Problem.invalid
         }
         note("model 「\(words)」 → \(text), \(Engine.spent(answer, since: start))")
@@ -224,6 +242,10 @@ import Foundation
         let (bytes, response) = try await session.bytes(for: request("completion", body, timeout: 14))
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Problem.unavailable }
         var text = ""
+        var finished = false
+        defer {
+            if !finished { detail?("MODEL OUTPUT incomplete\n<<<\n\(text)\n>>>") }
+        }
         for try await line in bytes.lines where line.hasPrefix("data: ") {
             try Task.checkCancellation()
             guard let chunk = try JSONSerialization.jsonObject(with: Data(line.dropFirst(6).utf8)) as? [String: Any]
@@ -236,6 +258,7 @@ import Foundation
                 guard chunk["stop_type"] as? String != "limit", chunk["stopped_limit"] as? Bool != true
                 else { throw Problem.invalid }
                 var result = chunk
+                finished = true
                 result["content"] = text
                 return result
             }

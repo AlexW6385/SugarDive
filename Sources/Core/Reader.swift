@@ -359,7 +359,7 @@ public enum Reader {
             return true
         }
         if ["列举一下", "给我列出", "能读到", "看得见", "看不见吗","看得到吗","看到了吗","能看到吗","在哪儿","你看得到","你能看见"].contains(where: k.contains) { return true }
-        if ["你打开哪","你点了哪","你刚才做了什么"].contains(where: k.hasPrefix) { return true }
+        if ["你为什么","你刚才点","你打开哪","你点了哪","你刚才做了什么"].contains(where: k.hasPrefix) { return true }
         if ["请问", "我想问", "回答我", "告诉我", "为什么", "怎么", "如何", "什么是", "你能看到",
             "你知道", "你会什么", "你能做什么", "你是谁", "现在几点", "what ", "why ", "how ", "where ", "who ", "which ", "do you ", "is there ", "are there ", "tell me "].contains(where: k.hasPrefix) { return true }
         guard typing(text).isEmpty, search(text).isEmpty,

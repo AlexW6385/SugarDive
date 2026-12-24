@@ -36,9 +36,13 @@ final class Host: NSHostingView<Control> {
         }
         watch()
         let arguments = Array(CommandLine.arguments.drop { !$0.hasPrefix("--") })
-        let plain = arguments.isEmpty || ["--log", "--trace"].contains(arguments[0])
+        let plain = arguments.isEmpty || ["--log", "--trace", "--debug"].contains(arguments[0])
         // defaults write io.github.AlexW6385.SugarDive.SugarDive detailedLog -bool YES
-        let detail = arguments.first == "--trace" || UserDefaults.standard.bool(forKey: "detailedLog")
+        #if DEBUG
+        let detail = true
+        #else
+        let detail = ["--debug", "--trace"].contains(arguments.first ?? "") || UserDefaults.standard.bool(forKey: "detailedLog")
+        #endif
         if plain { session.record(to: arguments.dropFirst().first, detail: detail) }
         if !plain {
             Task { await Check.run(arguments, session) }

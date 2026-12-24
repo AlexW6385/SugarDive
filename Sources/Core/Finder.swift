@@ -916,7 +916,12 @@ public struct Finder: Sendable {
             let focused = fields.filter { f in
                 f.id == world.snapshot.focus && f.enabled && !f.hidden && !addressed(f)
                     && up(f,"AXWebArea") && !up(f,"AXToolbar") && f.role == "AXTextField"
-                    && f.center.y < world.snapshot.bounds.minY + world.snapshot.bounds.height * 0.3
+                    && !f.secure && (f.center.y < world.snapshot.bounds.minY + world.snapshot.bounds.height * 0.3
+                        || world.snapshot.elements.contains { b in
+                            b.kind == .button && !b.hidden && b.enabled && up(b,"AXWebArea")
+                                && abs(b.center.y - f.center.y) < 32 && abs(b.rect.minX - f.rect.maxX) < 100
+                                && b.names.contains { key($0).hasPrefix("搜索") || key($0).hasPrefix("search") }
+                        })
             }
             if let field = focused.first, field.names.isEmpty {
                 return Plan(Action(.type, text: query, submit: true), field)

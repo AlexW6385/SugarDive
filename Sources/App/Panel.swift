@@ -17,6 +17,11 @@ struct Control: View {
                         .background { Circle().fill(Color.red.opacity(0.35)).scaleEffect(1 + s.level * 0.55) }
                 }.buttonStyle(.plain).disabled(s.downloading).opacity(s.downloading ? 0.4 : 1).accessibilityLabel(s.listening ? "停止听" : "开始听")
                 bounded(s.inputLine, height: 78, weight: .medium)
+                if s.debugLog != nil {
+                    Button(action: s.openLog) {
+                        Image(systemName: "doc.text.magnifyingglass").frame(width: 26, height: 30)
+                    }.buttonStyle(.plain).help("查看本地 HTML 日志").accessibilityLabel("查看本地日志")
+                }
             }
             .cardSurface()
 

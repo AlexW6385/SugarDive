@@ -9,7 +9,7 @@ extension Reader {
     }
 
     static func quitFront(_ text: String) -> Bool {
-        key(text).range(of: #"^(不是这个(app|应用|软件))?(请|帮我|给我)?(把)?((这个|当前|当前的)(app|应用|应用程序|软件)(关掉|关闭|退出)|(关掉|关闭|退出)(这个|当前|当前的)(app|应用|应用程序|软件))吧?$|^(quit|close) (this|the current) app$"#, options: .regularExpression) != nil
+        key(text).range(of: #"^(不是这个(app|应用|软件))?(请|帮我|给我)?(把)?((这个|当前|当前的)(app|应用|应用程序|软件)(关掉|关闭|退出)|(关掉|关闭|退出)(这个|当前|当前的)(app|应用|应用程序|软件))(直接按q)?吧?$|^(quit|close) (this|the current) app$"#, options: .regularExpression) != nil
     }
 
     /// Keep punctuation until we know it is a whole percentage, never turn 1.5 into 15.
@@ -27,7 +27,9 @@ extension Reader {
         guard !text.contains("."), !text.contains("-"), !text.contains("−") else { return nil }
         guard text.contains("标签") || text.contains("选项卡") || text.lowercased().contains("tabs") else { return nil }
         let k = Transcript.digits(key(text))
-        let pattern = #"^(请|帮我|给我|把|将|这|当前的)*(关闭|关掉|删除|删掉)?(这)?[0-9]+个?(标签页?|选项卡)(都|全部|全)?(关掉|关闭|删除|删掉|关了)?吧?$|^close (the )?[0-9]+ tabs$"#
+            .replacingOccurrences(of: #"^(不是)?呃?把?(现在)?(最后|最右边的?)"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "从最后开始$", with: "", options: .regularExpression)
+        let pattern = #"^(请|帮我|给我|把|将|这|当前的)*(关闭|关掉|删除|删掉)?(这)?[0-9]+个?(标签页?|选项卡|标签也)(都|全部|全)?(关掉|关闭|删除|删掉|关了)?吧?$|^close (the )?[0-9]+ tabs$"#
         guard k.range(of: pattern, options: .regularExpression) != nil,
               ["关闭","关掉","关了","删除","删掉","close "].contains(where: k.contains) else { return nil }
         return Int(k.filter(\.isNumber))
@@ -43,8 +45,33 @@ extension Snapshot {
         let strips = Dictionary(grouping: tabs, by: \.parent).values
         guard let first = strips.first, first.filter({ $0.state == "1" || $0.state == "selected" }).count == 1,
               strips.allSatisfy({ group in
-                  group.elementsEqual(first) { $0.label == $1.label && $0.rect == $1.rect && $0.state == $1.state }
+                  group.elementsEqual(first) { $0.label == $1.label && $0.state == $1.state }
               }) else { return nil }
         return first
+    }
+}
+
+extension Reader {
+    static func browserKey(_ text: String, context: TurnContext) -> (Chord, Int)? {
+        let k = Transcript.digits(key(text)).replacingOccurrences(
+            of: #"^(不是)?(我说|我是说)?(请|帮我|给我)?(再)?"#, with: "", options: .regularExpression)
+        if k.range(of: #"^(新开|新建|打开)([0-9]+个?)?(新)?(标签页?|选项卡|表情页)$"#, options: .regularExpression) != nil {
+            return (Chord("t", .command), Int(k.filter(\.isNumber)) ?? 1)
+        }
+        if context.tabTopic, ["新建1个","新开1个","建1个","开1个"].contains(k) {
+            return (Chord("t", .command), 1)
+        }
+        if k.range(of: #"^(切换到|切到|换到|切换|去)?(左边?|右边?|上|下|前|后)(那|这|第)?1?个?(标签页?|选项卡|表情)$"#, options: .regularExpression) != nil {
+            if k.hasSuffix("表情") && !context.tabTopic { return nil }
+            return (Chord("tab", ["左","上","前"].contains(where: k.contains) ? [.control,.shift] : .control), 1)
+        }
+        return nil
+    }
+}
+
+extension Snapshot {
+    var lastTabSelected: Bool {
+        guard let last = readableTabs?.max(by: { $0.center.x < $1.center.x }) else { return false }
+        return last.state == "1" || last.state == "selected"
     }
 }

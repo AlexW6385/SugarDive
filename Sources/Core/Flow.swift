@@ -87,6 +87,7 @@ extension Desk { public var report: String { get async { "" } } }
     private var openedApps = Set<String>()
     private var previousModelAction: String?
     private var repeatTabPID: Int32?
+    private var fromLastTab = false
     private var tabSequenceInterrupted = false
     /// Words whose request was stopped because the person went on speaking.
     private var held: (words: String, at: Double)?
@@ -176,7 +177,9 @@ extension Desk { public var report: String { get async { "" } } }
         if let goal {
             return Scene(w, limit: w.snapshot.elements.count > 80 ? 110 : 70, past: Array(goal.history.suffix(5)), goal: goal.request)
         }
-        return Scene(w, query: query)
+        let history = query.map { TurnContext.contextual($0) || $0.hasPrefix("再") || $0.hasPrefix("继续") } == true
+            ? context.history(for: w.snapshot) : []
+        return Scene(w, past: history, query: query)
     }
     /// What is on screen, for the speech recognizer. Knowing the names makes them much easier to hear.
     public private(set) var labels = [String](), apps = [String]()
@@ -442,6 +445,10 @@ extension Desk { public var report: String { get async { "" } } }
         let text = spoken ? Reader.command(original) : original
         guard !text.isEmpty else { return }
         trace("==== REQUEST「\(text)」 as heard「\(original)」 while \(gate.phase)")
+        if key(text).range(of: #"^(不是)?(买)?(刚才那步回撤|回撤刚才那一步.*|撤回刚才那一步.*)$"#, options: .regularExpression) != nil {
+            cancel("已停下。要返回上一页、恢复标签页还是撤销编辑？")
+            return
+        }
         if Reader.feedback(text) {
             lastPhrase = ""
             repeatTabPID = nil
@@ -596,6 +603,7 @@ extension Desk { public var report: String { get async { "" } } }
     }
     private func begin(_ text: String, spoken: Bool, versions: [String], repeatIn: Int32? = nil) {
         repeatTabPID = nil
+        fromLastTab = false
         tabSequenceInterrupted = false
         previousModelAction = nil
         openedApps.removeAll()
@@ -645,7 +653,7 @@ extension Desk { public var report: String { get async { "" } } }
                 let explicitSearch = Reader.search(text).first
                 let count = Reader.tabCount(text)
                 let question = Reader.question(text)
-                let review = count != nil || repeatIn != nil || TurnContext.contextual(text) || question || explicitSearch != nil
+                let review = text.contains("全屏") || text.contains("标签") || count != nil || repeatIn != nil || TurnContext.contextual(text) || question || explicitSearch != nil
                 var w = try await desk.look(fresh: !first || review, wide: wide)
                 try check(epoch)
                 for _ in 0..<12 where again && w.snapshot.loading {
@@ -655,6 +663,7 @@ extension Desk { public var report: String { get async { "" } } }
                 }
                 let screen = w.snapshot
                 context.observe(screen)
+                trace("CONTEXT window=\(screen.window) full=\(screen.full) tabTopic=\(context.tabTopic) search=\(context.lastSearch ?? "-") actions=\(context.actions) dialogue=\(context.dialogue)")
                 traceScreen(w)
                 if again {
                     guard !screen.secret else { return cancel("密码输入中，已停下") }
@@ -676,6 +685,55 @@ extension Desk { public var report: String { get async { "" } } }
                         guard screen.pid == pid else { return cancel("应用已切换，请重新说明要做什么") }
                         return run(Plan(Action(.key, chord: Chord("t", .command))), w)
                     }
+                    let chrome = w.front?.names.contains { ["google chrome","chrome"].contains(key($0)) } == true
+                    if ["打开屏幕镜像","屏幕镜像","开启屏幕镜像","打开呃镜像打开屏幕镜像"].contains(k) {
+                        return cancel("请从菜单栏打开控制中心，选择「屏幕镜像」和目标设备")
+                    }
+                    if k.range(of: #"^(不是)?(我说|我是说)?(请|帮我)?把?(这个)?(google chrome|chrome|窗口|浏览器)?(整个)?(进入)?全屏(全屏)?(chrome)?$"#, options: .regularExpression) != nil,
+                       chrome || k.contains("chrome") {
+                        guard chrome else { return cancel("请先切到 Chrome 窗口") }
+                        guard !screen.full else { return cancel("Chrome 已在全屏模式") }
+                        return run(Plan(Action(.key, chord: Chord("f", [.command,.control]))), w)
+                    }
+                    if ["不是打开chrome","回到chrome","切回chrome","不是这个大标签页我说chrome你先回到chrome"].contains(k) {
+                        if chrome { return cancel("已经在 Chrome") }
+                        return present(finder.resolve("打开Chrome"), w)
+                    }
+                    if chrome || finder.onPage {
+                        if ["去哔哩哔哩","去网页版哔哩哔哩","去b站"].contains(k) {
+                            return run(Plan(Action(.web, text: "https://www.bilibili.com")), w)
+                        }
+                        if k.range(of: #"^(打开|去网址|进入网址|访问)[a-z0-9 ]+点[a-z ]{2,12}$"#, options: .regularExpression) != nil {
+                            let host = k.filter { $0.isASCII && !$0.isWhitespace || $0 == "点" }.replacingOccurrences(of: "点", with: ".")
+                            guard Plan.address(host) != nil else { return cancel("请再说一遍网址") }
+                            proposedByModel = true
+                            return run(Plan(Action(.web, text: host)), w)
+                        }
+                        if k == "标签页", context.tabTopic { return cancel("要新建、切换还是关闭标签页？") }
+                        if ["对啊搜索召唤师","对搜索召唤师"].contains(k), let query = context.lastSearch,
+                           let plan = finder.siteSearch(query) { return run(plan,w) }
+                        if let (chord, n) = Reader.browserKey(text, context: context) {
+                            guard (1...20).contains(n) else { return cancel("请说明要打开 1 到 20 个标签页") }
+                            context.tabTopic = true
+                            lastPhrase = text
+                            return run(Plan(Action(.key, chord: chord, times: n)), w)
+                        }
+                        if k.contains("标签") { context.tabTopic = true }
+                        if k.range(of: #"^(不是)?(我说)?(请|帮我)?搜(索)?(我)?(刚才|刚刚|之前|上次)(我)?(说|提到|搜过|搜索)?的?(那个)?(名字|名称|词|关键词)?(上下文里不是有吗)?$"#, options: .regularExpression) != nil {
+                            guard let query = context.lastSearch else { return cancel("这个页面还没有搜索记录，请再说一次关键词") }
+                            trace("ROUTE search reference → " + query)
+                            guard let plan = finder.siteSearch(query) else { return cancel("没找到站内搜索框，保留了关键词「\(query)」") }
+                            return run(plan,w)
+                        }
+                        if case .search(let query, let field)? = explicitSearch,
+                           ["","网页","页面","这里","搜索框","搜索栏"].contains(field), !Reply.negated(text),
+                           !query.isEmpty, !TurnContext.contextual(query) {
+                            context.lastSearch = query
+                            if k.hasPrefix("搜索"), !query.hasPrefix("一下"), let p = finder.siteSearch(query) {
+                                return run(p,w)
+                            }
+                        }
+                    }
                     if let percent = Reader.volume(text) {
                         lastPhrase = text
                         return run(Plan(Action(.volume, text: String(percent))), w)
@@ -695,6 +753,8 @@ extension Desk { public var report: String { get async { "" } } }
                               w.menu.elements.contains(where: { $0.chord == Chord("w", .command) && $0.enabled }) else {
                             return cancel("无法核实标签页数量或关闭方式，已停下")
                         }
+                        fromLastTab = k.contains("最后") || k.contains("最右")
+                        guard !fromLastTab || chrome else { return cancel("无法核实最右侧标签页") }
                         return closeTab(count, w)
                     }
                     if text.contains("输入一下说"), !Reader.typing(text).isEmpty {
@@ -704,7 +764,7 @@ extension Desk { public var report: String { get async { "" } } }
                     if ["退出","退出去","退出一下","关掉这个","退出这个"].contains(k) {
                         if screen.elements.contains(where: { !$0.hidden && ["AXSheet","AXDialog","AXPopover"].contains($0.role) }) {
                             run(Plan(Action(.key, chord: Chord("escape"))), w)
-                        } else if screen.full { present(finder.resolve("退出全屏"), w) }
+                        } else if screen.full && k != "关掉这个" { present(finder.resolve("退出全屏"), w) }
                         else { cancel("要退出哪个界面？退出应用请说应用名") }
                         return
                     }
@@ -758,7 +818,7 @@ extension Desk { public var report: String { get async { "" } } }
                                 input = supplemented
                             }
                         }
-                        let scene = Scene(input, past: talk.lines.suffix(3) + context.dialogue, query: text, question: true)
+                        let scene = Scene(input, past: context.history(for: screen), query: text, question: true)
                         let ocrCount = input.snapshot.elements.filter { $0.role == "OCR" }.count
                         diagnostic("question elements=\(screen.elements.count) partial=\(screen.partial) ocr=\(ocrCount) selected=\(scene.targets.count) text=\(scene.targets.filter { $0.element.kind == .text }.count)")
                         trace(Trace.offered(scene, input))
@@ -1131,7 +1191,8 @@ extension Desk { public var report: String { get async { "" } } }
     }
 
     private func closeTab(_ remaining: Int, _ w: World) {
-        var p = Plan(Action(.key, chord: Chord("w", .command)))
+        let select = fromLastTab && !w.snapshot.lastTabSelected
+        var p = Plan(Action(.key, chord: Chord(select ? "9" : "w", .command)))
         p.tabsRemaining = remaining
         run(p, w)
     }
@@ -1165,6 +1226,10 @@ extension Desk { public var report: String { get async { "" } } }
             }
             var confirm = p.requiresConfirmation(in: s)
             if generated {
+                if w.front?.label.lowercased().contains("chrome") == true, said.contains("全屏"),
+                   p.action.chord == Chord("f", [.shift,.command]) || p.action.chord == Chord("f", .command) {
+                    return cancel("请说明要全屏显示浏览器窗口还是视频")
+                }
                 if p.conflicts(with: said) { return cancel("操作与原话不符，已停下") }
                 if p.action.op == .web, let url = Plan.address(p.action.text ?? "") {
                     switch Plan.addressDecision(url, in: said) {
@@ -1224,6 +1289,10 @@ extension Desk { public var report: String { get async { "" } } }
                 trace("DONE「\(plan.words)」 in \(Int((now() - begun) * 1000)) ms")
                 try check(t.epoch)
                 acted = now()
+                context.performed(plan.words)
+                if plan.action.submit, let value = plan.action.text, plan.action.harmless, context.lastSearch != nil {
+                    context.lastSearch = value
+                }
                 recentActions = Array(recentActions.suffix(7)) + [plan.words]
                 gate.sent()
                 ticket = nil
@@ -1250,12 +1319,24 @@ extension Desk { public var report: String { get async { "" } } }
                 } else { repeatTabPID = nil }
                 if let remaining = plan.tabsRemaining, queued == nil {
                     guard let before = t.snapshot.readableTabs else { return cancel("无法核实标签页数量") }
-                    let after = try await desk.look(fresh: true, wide: false)
-                    try check(t.epoch)
-                    guard after.snapshot.pid == t.snapshot.pid, after.snapshot.window == t.snapshot.window,
-                          let tabs = after.snapshot.readableTabs, tabs.count == before.count - 1 else {
-                        return cancel("未核实标签页减少一个，已停止关闭")
+                    let selecting = plan.action.chord == Chord("9", .command)
+                    let expected = before.count - (selecting ? 0 : 1)
+                    var after = try await desk.look(fresh: true, wide: false)
+                    for attempt in 0...3 {
+                        try check(t.epoch)
+                        let snap = after.snapshot
+                        guard snap.pid == t.snapshot.pid, snap.window == t.snapshot.window, !tabSequenceInterrupted,
+                              queued == nil else { return cancel("已停止关闭标签页") }
+                        let n = snap.readableTabs?.count
+                        trace("VERIFY tabs=\(n ?? -1) expected=\(expected) attempt=\(attempt)")
+                        if n == expected && (!selecting || snap.lastTabSelected) { break }
+                        guard attempt < 3, n == nil || n == before.count else {
+                            return cancel(selecting ? "未核实已选中最后一个标签页" : "未核实标签页减少一个，已停止关闭")
+                        }
+                        try await Task.sleep(nanoseconds: 120_000_000)
+                        after = try await desk.look(fresh: true, wide: false)
                     }
+                    if selecting { return closeTab(remaining, after) }
                     echo = .changed
                     guard !tabSequenceInterrupted else { return cancel("已停止关闭标签页") }
                     if remaining > 1 {
@@ -1402,6 +1483,7 @@ extension Desk { public var report: String { get async { "" } } }
     // MARK: Ending
 
     public func cancel(_ note: String = "已取消") {
+        if !note.isEmpty { trace("END " + note) }
         reset(.idle)
         goal = nil
         paused = nil

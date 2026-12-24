@@ -718,3 +718,29 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     await f.tell(q)
     #expect(d.done == ["press 8"] && f.message.contains("重复"))
 }
+
+@MainActor @Test func browserSpeechRegression() async {
+    let (f, d, _) = make([:])
+    await f.tell("把这个Chrome整个全屏")
+    #expect(d.done == ["key " + Chord("f", [.command,.control]).symbol], "\(d.done) \(f.message)")
+    await f.tell("我说切换到左边那个标签页")
+    #expect(d.done.last == "key " + Chord("tab", [.shift,.control]).symbol)
+    await f.tell("再新建一个")
+    #expect(d.done.last == "key ⌘T")
+    #expect(Reader.tabCount("不是呃把现在最后四个标签也都关掉") == 4)
+    #expect(Reader.tabCount("关掉四个标签页从最后开始") == 4)
+}
+
+@MainActor @Test func searchReferenceRegression() async {
+    let (f,d,m) = make(["就是这个搜索框能看到吗":"say 能看到"], [
+        Element(1,"AXWebArea",[],box(0,0,1000,760)),
+        Element(2,"AXTextField",[],box(150,440,380),parent:1),
+        Element(3,"AXButton",["搜索召唤师"],box(540,440,100),parent:1)
+    ])
+    await f.tell("搜索fish on bush")
+    d.world.snapshot.focus = 2
+    await f.tell("就是这个搜索框能看到吗")
+    #expect(m.scenes.last?.text.contains("fish on bush") == true)
+    await f.tell("不是搜我刚才说的那个名字")
+    #expect(d.done.last == "type 2 fish on bush ↩", "\(d.done) \(f.message)")
+}

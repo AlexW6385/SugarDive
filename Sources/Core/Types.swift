@@ -269,7 +269,7 @@ public struct Plan: Equatable, Sendable {
             (1...60).contains(action.times)
         else { throw Problem.invalid }
         if let count = tabsRemaining {
-            guard (1...20).contains(count), action.chord == Chord("w", .command), action.times == 1 else {
+            guard (1...20).contains(count), [Chord("w", .command), Chord("9", .command)].contains(action.chord ?? Chord("")), action.times == 1 else {
                 throw Problem.invalid
             }
         }
