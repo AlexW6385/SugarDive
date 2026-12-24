@@ -18,7 +18,7 @@ struct ToolSpec: Sendable {
     var help: String { name + " " + usage }
     var rule: String { arguments.isEmpty ? "\"\(name)\"" : "\"\(name) \" " + arguments }
 
-    static let standard: [ToolSpec] = [
+    static let page: [ToolSpec] = [
         .init("hover", "名称 移动鼠标", "name"),
         .init("click", "名称 点击或聚焦输入框", "name"),
         .init("double", "名称 双击打开文件", "name"),
@@ -27,6 +27,8 @@ struct ToolSpec: Sendable {
         .init("slide", "滑块 → 50% 或 1:30", #"bar " → " spot"#),
         .init("type", "原文 只打字"),
         .init("search", "关键词 搜索并提交"),
+    ]
+    static let system: [ToolSpec] = [
         .init("go", "网址"),
         .init("open", "应用名 打开应用"),
         .init("quit", "应用名 退出应用"),
@@ -36,12 +38,23 @@ struct ToolSpec: Sendable {
         .init("volume", "整数 仅指定百分比时设置系统音量（0到100）", #"([0-9] [0-9]? | "100")"#),
         .init("clipboard", "open 打开复制的网址", #""open""#),
         .init("scroll", "up/down/left/right/top/bottom，半页用 scroll down 50%", #"way (" " [1-9] [0-9]? "%")?"#),
+    ]
+    static let responses: [ToolSpec] = [
         .init("say", "回答或追问", terminal: true),
         .init("none", "无需操作", "", terminal: true)
     ]
 
+    static let standard = system + page + responses
     static let names = Set(standard.map(\.name) + ["done", "ask"])
-    static let instructions = standard.map(\.help).joined(separator: "；")
-    static let actions = standard.filter { !$0.terminal }.map(\.rule).joined(separator: " | ")
-    static let replies = standard.filter(\.terminal).map(\.rule).joined(separator: " | ")
+    static let replies = responses.map(\.rule).joined(separator: " | ")
+
+    /// Multiple editable fields need an explicit destination in the model response.
+    static func pageTools(fieldCount: Int) -> [ToolSpec] {
+        guard fieldCount > 1 else { return page }
+        let options = (1...fieldCount).map { "\"@\($0) \"" }.joined(separator: " | ")
+        return page.map { tool in
+            guard tool.name == "type" || tool.name == "search" else { return tool }
+            return ToolSpec(tool.name, "@编号 " + tool.usage, "(\(options)) text")
+        }
+    }
 }

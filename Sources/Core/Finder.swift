@@ -1102,6 +1102,7 @@ public struct Finder: Sendable {
         func item(_ name: String?) -> Element? {
             guard let e = scene.targets.first(where: { $0.name == name })?.element else { return nil }
             // The window may have been read again since the model saw it.
+            if let exact = world.snapshot.get(e.id), exact.role == e.role, exact.label == e.label { return exact }
             return world.snapshot.elements.first {
                 $0.role == e.role && $0.label == e.label
                     && hypot($0.center.x - e.center.x, $0.center.y - e.center.y) < 40
@@ -1133,12 +1134,18 @@ public struct Finder: Sendable {
                 return .blocked(Finder.lost)
             }
             return .act(Plan(Action(.slide, text: s.to!), e))
-        case "type":
-            for case .type(_, let field, _) in Reader.typing(words) where !field.isEmpty {
-                if let match = outcome(type(s.text, field, false, loose: false)) { return match }
+        case "type", "search":
+            let submit = s.action == "search"
+            if let name = s.field {
+                guard let e = item(name), e.kind == .field, !e.secure, e.enabled, !e.hidden else {
+                    return .blocked(Finder.lost)
+                }
+                if submit, Reader.siteSearch(words) != nil, addressed(e) || up(e, "AXToolbar") {
+                    return .blocked("目标不是站内搜索框")
+                }
+                return .act(Plan(Action(.type, text: s.text, submit: submit, harmless: submit && e.role == "AXSearchField"), e))
             }
-            return outcome(type(s.text, "", false, loose: false))
-        case "search": return outcome(search(s.text))
+            return submit ? outcome(search(s.text)) : outcome(type(s.text, "", false, loose: false))
         case "go": return .act(Plan(Action(.web, text: s.text)))
         case "calc": return calculate(s.text) ?? .blocked(Finder.lost)
         case "key":

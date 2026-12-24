@@ -303,7 +303,7 @@ extension Desk {
         var scene = self.scene(w, query: text, current: current)
         trace(Trace.offered(scene, w))
         let answer = try await mind.think(scene, text)
-        let step = try Step(answer)
+        let step = try Step(answer, scene: scene)
         let line = String(answer.split(separator: "\n").first ?? "")
         func judged(_ outcome: Outcome?, more: Bool = false) -> Judged { Judged(outcome: outcome, step: line, more: more) }
         if step.action == "clipboard" {
@@ -319,7 +319,7 @@ extension Desk {
             if let target = Reader.siteSearch(text), !finder.matchesSite(target.scope) {
                 return judged(.blocked("当前页面与指定网站不匹配"))
             }
-            if finder.onPage || Reader.siteSearch(text) != nil {
+            if step.field == nil && (finder.onPage || Reader.siteSearch(text) != nil) {
                 if let plan = finder.siteSearch(step.text) { return judged(.act(plan), more: step.more) }
                 if Reader.siteSearch(text) != nil { return judged(.blocked("没有找到站内搜索框")) }
             }

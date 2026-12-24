@@ -18,5 +18,10 @@
   {
     "exact": true, "app":"Calculator","title":"计算器","apps":[],"items":[],
     "asks":[["关闭计算器","quit (Calculator|计算器)"]]
+  },
+  {
+    "exact": true, "app":"Google Chrome","title":"站内搜索","apps":[],"focus":1,
+    "items":[{"role":"TextField","name":"标题","x":0.2,"y":0.1},{"role":"SearchField","name":"站内搜索","x":0.6,"y":0.5}],
+    "asks":[["在站内搜索框里输入樱花","type @2 樱花"],["在标题栏输入游记","type @1 游记"],["在站内搜索樱花","search @2 樱花"]]
   }
 ]

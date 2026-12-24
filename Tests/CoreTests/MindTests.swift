@@ -805,3 +805,24 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     #expect(!String(decoding: all, as: UTF8.self).contains("alert(1234)"))
     #expect(FileManager.default.fileExists(atPath: next.url.appendingPathExtension("live.html").path))
 }
+
+@Test func fieldSelectionBelongsToTheCurrentScene() throws {
+    let w = world([
+        Element(1, "AXTextField", ["标题"], box(80, 60)),
+        Element(2, "AXSearchField", ["站内搜索"], box(80, 200))
+    ], focus: 1)
+    let scene = Scene(w)
+    let prefix = Prompt.beginning(scene)
+    #expect(prefix.hasPrefix(Prompt.start))
+    #expect(Prompt.start.contains("scroll ") && !Prompt.start.contains("click 名称"))
+    #expect(prefix.contains("页面工具") && prefix.contains("@2 站内搜索"))
+    #expect(scene.grammar.contains("@2 "))
+    let input = try Step("type @2 测试", scene: scene)
+    let query = try Step("search @2 测试", scene: scene)
+    let finder = Finder(w)
+    #expect(short(try #require(finder.take(input, scene, "输入测试"))) == "type 2 测试")
+    #expect(short(try #require(finder.take(query, scene, "搜索测试"))) == "type 2 测试 ↩")
+    #expect(throws: Problem.invalid) { try Step("type @3 测试", scene: scene) }
+    #expect(throws: Problem.invalid) { try Step("type 测试", scene: scene) }
+    #expect(try Step("type @2 测试", scene: Scene(world())).text == "@2 测试")
+}
