@@ -24,8 +24,12 @@ public enum Echo: Equatable, Sendable {
     func readText(_ w: World) async throws -> World?
     /// How the last read, check or action went, for tracing.
     var report: String { get async }
+    var copiedLink: String? { get }
 }
-extension Desk { public var report: String { get async { "" } } }
+extension Desk {
+    public var report: String { get async { "" } }
+    public var copiedLink: String? { nil }
+}
 
 /// One conversation: from words to a plan, a confirmation, an action and the next step.
 @MainActor public final class Flow {
@@ -268,7 +272,7 @@ extension Desk { public var report: String { get async { "" } } }
             !Reply.noise(words), [.idle, .verifying].contains(gate.phase)
         else { return }
         let command = Reader.command(words)
-        guard !Reader.feedback(command), Reader.tabCount(command) == nil, Reader.volume(command) == nil,
+        guard !Reader.openCopiedLink(command), !Reader.feedback(command), Reader.tabCount(command) == nil, Reader.volume(command) == nil,
               !Reader.quitFront(command), !Reader.question(command) else { return }
         let whole = talk.text(adding: command)
         guard ahead?.words != whole else { return }
@@ -342,10 +346,6 @@ extension Desk { public var report: String { get async { "" } } }
             return judged(.blocked("没听清滚动方向，已停下"))
         }
         if step.action == "say" { return judged(.say(Reader.checkedReply(step.text))) }
-        if step.action == "type", Reader.typing(text).isEmpty,
-           !["输入", "填", "打字", "打上", "打个", "打一", "打出", "写", "键入", "type ", "enter ", "write "].contains(where: spoken.contains) {
-            return judged(.blocked("没有明确要求输入文字，已停下"))
-        }
         if step.action == "slide", let spot = step.to, !step.unnamed.isEmpty,
             let slider = Finder(w).progressSlider {
             return judged(.act(Plan(Action(.slide, text: spot), slider)), more: step.more)
@@ -398,7 +398,7 @@ extension Desk { public var report: String { get async { "" } } }
         guard !heard.isEmpty else { return }
         let versions = Transcript.alternatives([heard] + others, apps: apps)
         // Recognition is less sure than the screen. Take the first version that makes sense here.
-        var text = world.map { sensible(versions, $0) } ?? heard
+        var text = Reader.openCopiedLink(heard) ? heard : (world.map { sensible(versions, $0) } ?? heard)
         trace("HEARD「\(text)」 of \(versions.count) versions: \(versions.joined(separator: " / "))")
         // They went on speaking before the first half was done, so both halves are one request.
         var whole = false
@@ -618,7 +618,7 @@ extension Desk { public var report: String { get async { "" } } }
         if mind != nil, tail != nil, !(world.map { clear(answer(first, $0, guesses: false).0) } ?? false) {
             (first, tail) = (text, nil)
         }
-        if mind != nil, tail == nil, Reader.siteSearch(first) == nil, Goal.matches(first) {
+        if mind != nil, tail == nil, !Reader.openCopiedLink(first), Reader.siteSearch(first) == nil, Goal.matches(first) {
             goal = Goal(request: first)
             trace("ROUTE a goal: the model picks one step after the other")
             ahead?.answer.cancel()
@@ -655,7 +655,7 @@ extension Desk { public var report: String { get async { "" } } }
                 let explicitSearch = Reader.search(text).first
                 let count = Reader.tabCount(text)
                 let question = Reader.question(text)
-                let review = text.contains("全屏") || text.contains("标签") || count != nil || repeatIn != nil || TurnContext.contextual(text) || question || explicitSearch != nil
+                let review = Reader.openCopiedLink(text) || text.contains("全屏") || text.contains("标签") || count != nil || repeatIn != nil || TurnContext.contextual(text) || question || explicitSearch != nil
                 var w = try await desk.look(fresh: !first || review, wide: wide)
                 try check(epoch)
                 for _ in 0..<12 where again && w.snapshot.loading {
@@ -675,6 +675,17 @@ extension Desk { public var report: String { get async { "" } } }
                     proposedByModel = true
                     present(found, world ?? w)
                     return
+                }
+                if Reader.openCopiedLink(text) {
+                    guard !screen.secret else { return cancel("密码输入中，已停下") }
+                    guard let link = desk.copiedLink, Plan.address(link) != nil else {
+                        return cancel("剪贴板里没有可打开的网页链接")
+                    }
+                    trace("ROUTE open the URL on the clipboard")
+                    var plan = Plan(Action(.web, text: link))
+                    plan.currentTab = true
+                    lastPhrase = text
+                    return run(plan, w)
                 }
                 if !screen.secret, question {
                     _ = context.related(text, screen, question: true, trace: diagnostic)

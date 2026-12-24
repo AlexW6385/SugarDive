@@ -598,12 +598,15 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
         ("输入订单号12345", "type 1234"),
         ("输入「明天不用开会」", "type 明天开会"),
         ("输入「Hello, World!」", "type Hello World"),
-        ("搜索订单12345", "search 123"),
     ] {
         let (f, d, _) = make([words: answer])
         await f.tell(words)
         #expect(d.done.isEmpty, "\(words) \(d.done)")
     }
+    // Direct page search preserves the full query even if the model would shorten it.
+    let (search, desk, _) = make(["搜索订单12345": "search 123"])
+    await search.tell("搜索订单12345")
+    #expect(desk.done == ["type 4 订单12345 ↩"])
     let (f, d, _) = make(["输入订单号12345": "type 订单号12345"])
     await f.tell("输入订单号12345")
     #expect(d.done == ["type 4 订单号12345"])
@@ -743,4 +746,20 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     #expect(m.scenes.last?.text.contains("fish on bush") == true)
     await f.tell("不是搜我刚才说的那个名字")
     #expect(d.done.last == "type 2 fish on bush ↩", "\(d.done) \(f.message)")
+}
+
+@MainActor @Test func openActualCopiedLink() async {
+    let (f,d,m) = make([:])
+    d.copiedLink = "https://www.bilibili.com/video/example?x=1"
+    await f.tell("去这个复制的网页网址")
+    await f.tell("去这个复制的网址啊")
+    await f.tell("我觉得你的这个输入限制太严格了")
+    #expect(d.done == Array(repeating: "web https://www.bilibili.com/video/example?x=1", count: 2))
+    #expect(m.asked.isEmpty)
+}
+@MainActor @Test func composeWithoutVerbatimText() async {
+    let q = "帮我写一句祝福"
+    let (f,d,_) = make([q:"type 生日快乐！"])
+    await f.tell(q)
+    #expect(d.done == ["type 4 生日快乐！"], "\(f.message)")
 }

@@ -6,6 +6,11 @@ import AudioToolbox
 
 /// The Mac as the flow sees it: one place that joins the window, the menus, the apps and the names.
 @MainActor public final class Hands: Desk {
+    public var copiedLink: String? {
+        let board = NSPasteboard.general
+        return (board.string(forType: .URL) ?? board.string(forType: .string))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
     public let desktop = Desktop(), library = Library()
     /// Set by checks. Other apps can then come to the front, but they are neither read nor touched.
     public var only: pid_t?
@@ -238,7 +243,7 @@ import AudioToolbox
         config.activates = true
         // Open URLs through Launch Services even when the browser is already
         // frontmost. Only free-text searches need keyboard focus in its address bar.
-        if let url = Plan.address(text) {
+        if let url = Plan.address(text), !t.plan.currentTab || front?.bundleURL != app {
             try lock.check(t.epoch)
             _ = try await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: config)
             return

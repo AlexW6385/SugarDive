@@ -55,6 +55,11 @@ extension Plan {
     func matchesContent(in words: String) -> Bool {
         guard let text = action.text else { return false }
         if action.harmless, action.op == .type, target == nil, Sum.of(text) != nil { return true }
+        // Allow composition and paraphrasing. Preserve explicit quotes and numeric identifiers.
+        if action.op == .type && !action.submit &&
+            !words.contains(where: { $0.isNumber && !$0.han }) && !words.contains(where: { "「“‘\"".contains($0) }) {
+            return true
+        }
         let literals = Reader.typing(words).compactMap { ask -> String? in
             guard case .type(let value, _, _) = ask else { return nil }
             return value

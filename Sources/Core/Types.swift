@@ -240,6 +240,7 @@ public struct Plan: Equatable, Sendable {
     /// Every word was understood and the name matched exactly. Anything else is a guess.
     /// Counted tab requests dispatch exactly one shortcut per verified snapshot.
     public var tabsRemaining: Int?
+    public var currentTab = false
     public var resetNumber = false
     public var seekSeconds: Double?
     public var sure: Bool

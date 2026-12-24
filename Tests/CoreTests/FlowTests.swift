@@ -5,6 +5,7 @@ import Testing
 
 /// A Mac that does what the test says and writes down what it was told to do.
 @MainActor final class FakeDesk: Desk {
+    var copiedLink: String?
     var world: World, done = [String](), echo = Echo.changed, looks = 0
     var failReview: Problem?, onPerform: (FakeDesk) -> Void = { _ in }, slow = 0.0
     /// The system never answers. How long an app takes to come up.
