@@ -447,6 +447,13 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     for q in ["打开哔哩哔哩", "拖到一半", "到三分二十"] { await f.tell(q) }
     #expect(d.done == ["web bilibili.com", "slide 1 50%", "slide 1 3:20"])
 }
+@MainActor @Test func spokenSiteNamesDoNotRequireSpellingTheDomain() async {
+    let (f, d, _) = make(["去哔哩哔哩网页": "go bilibili.com", "看看维基百科": "go https://www.wikipedia.org/"])
+    await f.tell("去哔哩哔哩网页")
+    await f.tell("看看维基百科")
+    #expect(d.done == ["web bilibili.com", "web https://www.wikipedia.org/"])
+}
+
 @Test func stepsAsTheModelWritesThem() throws {
     let s = try Step("drag a → b → c\nthen 打开它")
     #expect(s.action == "drag" && s.text == "a → b" && s.to == "c" && s.rest == "打开它")

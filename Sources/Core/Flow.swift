@@ -243,6 +243,7 @@ public enum Echo: Equatable, Sendable {
         // chosen thing is still there. That is checked before it is used.
         let current = self.scene(w, query: text)
         let early = ahead?.words == text && ahead?.scene == current ? ahead : nil
+        if early == nil { ahead?.answer.cancel() }
         ahead = nil
         var scene = current
         let answer: String
@@ -252,9 +253,18 @@ public enum Echo: Equatable, Sendable {
             answer = try await mind.think(scene, text)
         }
         let step = try Step(answer)
+        if step.action == "search", Reader.search(text).isEmpty, Reader.siteSearch(text) == nil,
+           !["搜", "查找", "找找", "帮我找", "查一下", "search", "look up"].contains(where: text.lowercased().contains) {
+            return (.blocked("没有听到搜索指令，已停下"), nil)
+        }
         if step.action == "scroll",
            !["滑", "滚", "翻", "往下", "往上", "向下", "向上", "往左", "往右", "下面", "上面", "顶部", "底部", "最底", "下一页", "上一页", "scroll", "page up", "page down"].contains(where: text.lowercased().contains) {
             return (.blocked("没听清滚动方向，已停下"), nil)
+        }
+        if step.action == "key", ["cmd+w", "cmd+q"].contains(step.text.lowercased()),
+           ["打开", "访问", "前往"].contains(where: text.contains),
+           !["关", "退出"].contains(where: text.contains) {
+            return (.blocked("没有找到要打开的目标"), nil)
         }
         if step.action == "say" { return (.say(Reader.checkedReply(step.text)), nil) }
         if step.action == "type", Reader.typing(text).isEmpty,
@@ -929,9 +939,12 @@ public enum Echo: Equatable, Sendable {
         switch a.op {
         case .web:
             if let url = Plan.address(a.text ?? ""), let host = url.host() {
-                return !key(said).contains(key(host)) &&
-                    (!["打开", "上网", "网站", "官网", "访问"].contains(where: said.contains)
-                        || !url.path.isEmpty || url.query != nil)
+                // Spoken site names need not contain their DNS spelling. A generated
+                // homepage is a destination, not free text submitted to the site.
+                if key(said).contains(key(host)) { return false }
+                let homepage = (url.path.isEmpty || url.path == "/") && url.query == nil
+                    && url.fragment == nil && url.port == nil
+                return !homepage
             }
             fallthrough
         case .type:

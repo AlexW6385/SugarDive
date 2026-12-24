@@ -10,7 +10,7 @@
 
 ## 直接使用
 
-已打包的机器执行 `open SugarDive.app`。启动时只有一条空白短条。点短条开启监听，边框变色。上层仅显示转写，点它可暂停或恢复监听。下层显示当前操作或回复，执行中点下层可停止任务。拖动可移动，右键可退出。
+已打包的机器执行 `open SugarDive.app`。点上方卡片左侧的麦克风开启或暂停监听。灰色表示暂停，红色表示正在监听。麦克风右侧只显示语音转写。下层显示当前操作或回复，执行中点下层可停止任务。拖动可移动，右键可退出。
 
 - 直接说「向下滚半页」「点右边的收藏」。规则明确时无需等模型。
 - 对查找、浏览类目标，试试「帮我找到……」。以「任务」或 `task ` 开头可以显式进入导航。一次说一个终点。模型会在每次操作后重新读屏。看到「尚未核实」时先检查页面。
@@ -19,7 +19,7 @@
 
 ## 安装与构建
 
-需要 Apple Silicon、macOS 14+、Xcode 命令行工具（Swift 5.9+）和原生 arm64 Python 3.12–3.14。建议使用 Python 3.13。缺少工具时先运行 `xcode-select --install`，并通过 python.org 或 Homebrew 安装 Python。首次联网安装，预留至少 6 GB 空间。已下载仓库的用户在根目录执行 `Scripts/setup` 即可。
+需要 Apple Silicon、macOS 14+、Xcode 命令行工具（Swift 5.9+）和系统的中文听写包。缺少开发工具时先运行 `xcode-select --install`。首次安装需要联网，建议预留至少 6 GB 空间。已下载仓库的用户在根目录执行 `Scripts/setup` 即可。
 
 ```bash
 git clone --branch research/goal-loop https://github.com/AlexW6385/SugarDive.git
@@ -27,7 +27,7 @@ cd SugarDive
 Scripts/setup
 ```
 
-脚本校验并安装 llama.cpp b13638、Qwen3.5 4B 4-bit 和 SenseVoice Small int8，在独立虚拟环境安装 sherpa-onnx 2.0.4、NumPy 2.5.5，再编译、签名、启动。模型与语音工作进程位于 `~/Library/Application Support/SugarDive/`。仅本机麦克风采集依赖系统音频接口，不请求 Apple 听写权限。请保留所用 Python。若需重装语音组件，运行 `Scripts/sense` 并重新启动应用。模型各自的许可见 [Qwen](https://huggingface.co/Qwen/Qwen3.5-4B) 和 [SenseVoice](https://huggingface.co/FunAudioLLM/SenseVoiceSmall)。
+脚本校验并安装 llama.cpp b13638 和 [Qwen3.5 4B](https://huggingface.co/Qwen/Qwen3.5-4B) 4-bit，再编译、签名、启动。模型位于 `~/Library/Application Support/SugarDive/model/`。语音使用 macOS 本机流式听写，无需 Python 或独立语音模型。首次打开麦克风时请允许语音识别。缺少中文听写包时，可在「系统设置 › 键盘 › 听写」添加中文。
 
 默认沿用已有签名身份，没有时使用临时签名，重编译后可能需重新授权。需要固定身份时可自行运行 `Scripts/signing-setup` 后再打包。该步骤会修改登录钥匙串。系统隐私权限需本人授权。
 
@@ -35,7 +35,8 @@ Scripts/setup
 |---|---|
 | 辅助功能 | 读窗口、复核控件、点击和输入 |
 | 输入监控 | 检测手动接管 |
-| 麦克风 | 本机 SenseVoice 语音转文字 |
+| 麦克风 | 采集语音 |
+| 语音识别 | macOS 中文本机流式转写 |
 | 屏幕录制 | 读屏问答和文字定位时用 OCR 补充窗口文字 |
 
 ## 在测试窗口试用

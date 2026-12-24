@@ -5,19 +5,20 @@ import SwiftUI
 
 /// Keep the spoken request visible while the lower card follows the execution gate.
 struct Control: View {
+    static let width: CGFloat = 300
     @ObservedObject var s: Session
     var body: some View {
-        let compact = s.inputLine.isEmpty && s.detail.isEmpty
         VStack(spacing: 4) {
-            Group {
-                if s.inputLine.isEmpty {
-                    Color.clear.frame(height: 4).allowsHitTesting(false)
-                } else {
-                    bounded(s.inputLine, height: 78, weight: .medium)
-                }
+            HStack(spacing: 10) {
+                Button(action: s.toggle) {
+                    Image(systemName: s.listening ? "mic.fill" : "mic.slash.fill").font(.title3)
+                        .foregroundStyle(.white).frame(width: 34, height: 34)
+                        .background(s.listening ? Color.red : .gray, in: Circle())
+                        .background { Circle().fill(Color.red.opacity(0.35)).scaleEffect(1 + s.level * 0.55) }
+                }.buttonStyle(.plain).accessibilityLabel(s.listening ? "停止听" : "开始听")
+                bounded(s.inputLine, height: 78, weight: .medium)
             }
-            .cardSurface(listening: s.listening, action: s.toggle)
-            .accessibilityAction { s.toggle() }
+            .cardSurface()
 
             if !s.detail.isEmpty {
                 bounded(s.detail, height: 165)
@@ -27,7 +28,7 @@ struct Control: View {
                     }
             }
         }
-        .frame(width: compact ? 72 : 312).fixedSize(horizontal: false, vertical: true)
+        .frame(width: Self.width).fixedSize(horizontal: false, vertical: true)
         .contextMenu {
             Button(s.listening ? "暂停监听" : "开始监听", action: s.toggle)
             if s.flow.needsConfirmation { Button("确定") { s.flow.confirm() } }
@@ -47,14 +48,13 @@ struct Control: View {
 }
 
 private extension View {
-    func cardSurface(listening: Bool = false, action: @escaping () -> Void) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
-        return padding(.horizontal, 12).padding(.vertical, 9)
+    func cardSurface(action: @escaping () -> Void = {}) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return padding(10)
             .background(Handle(action: action))
             .background(Color(nsColor: .windowBackgroundColor))
             .clipShape(shape)
-            .overlay(shape.strokeBorder(listening ? Color.accentColor : Color(nsColor: .separatorColor),
-                                       lineWidth: listening ? 1.5 : 0.5).allowsHitTesting(false))
+            .overlay(shape.strokeBorder(Color(nsColor: .separatorColor)).allowsHitTesting(false))
     }
 }
 

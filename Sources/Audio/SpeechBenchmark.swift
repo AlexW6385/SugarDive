@@ -1,5 +1,5 @@
 import Core
-import AVFoundation
+import Speech
 
 /// Offline, labeled WAV replay. Does not open a microphone, speak, or submit any commands.
 @MainActor public enum SpeechBenchmark {
@@ -26,27 +26,54 @@ import AVFoundation
             !$0.file.contains("/") && $0.file.lowercased().hasSuffix(".wav") && !$0.text.isEmpty
                 && FileManager.default.fileExists(atPath: root.appendingPathComponent($0.file).path)
         }) else { print("Missing WAV files or labels"); return false }
-        do {
-            let worker = try SenseVoice()
-            defer { worker.stop() }
-            var exact = 0
-            for sample in dataset.samples {
-                let file = try AVAudioFile(forReading: root.appendingPathComponent(sample.file))
-                guard file.processingFormat.channelCount == 1, file.length > 0,
-                    Double(file.length) <= file.processingFormat.sampleRate * 32,
-                    let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))
-                else { return false }
-                try file.read(into: buffer)
-                let start = now()
-                let text: String? = await withCheckedContinuation { continuation in
-                    worker.decode([buffer]) { continuation.resume(returning: $0) }
-                }
-                guard let text else { return false }
-                if key(text) == key(sample.text) { exact += 1 }
-                print("\(sample.file) \(Int((now() - start) * 1000)) ms \(text)")
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized,
+            let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")),
+            recognizer.supportsOnDeviceRecognition, recognizer.isAvailable
+        else { print("On-device zh-CN speech unavailable"); return false }
+
+        func replay(_ sample: Sample, _ hints: [String]) async -> ([String], Int) {
+            let request = SFSpeechURLRecognitionRequest(url: root.appendingPathComponent(sample.file))
+            request.requiresOnDeviceRecognition = true
+            request.shouldReportPartialResults = false
+            request.addsPunctuation = false
+            request.contextualStrings = hints
+            let start = now()
+            var versions: [String]?
+            let task = recognizer.recognitionTask(with: request) { result, error in
+                guard result?.isFinal == true || error != nil else { return }
+                let words = result?.transcriptions.map(\.formattedString) ?? []
+                DispatchQueue.main.async { versions = words }
             }
-            print("SenseVoice exact=\(exact)/\(dataset.samples.count)")
-            return true
-        } catch { print(error); return false }
+            while versions == nil && now() - start < 15 { try? await Task.sleep(nanoseconds: 10_000_000) }
+            task.cancel()
+            return (versions ?? [], Int((now() - start) * 1000))
+        }
+        func normalized(_ text: String) -> String {
+            text.lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+        let warm = await replay(dataset.samples[0], [])
+        print("warmup ok=\(!warm.0.isEmpty) ms=\(warm.1)")
+        var old = Words.spoken
+        for app in dataset.apps.prefix(10) { old += ["切换到" + app, "打开" + app] }
+        for name in dataset.names where (1...14).contains(name.count) { old += ["点" + name, name] }
+        let current = Transcript.expected(dataset.names, apps: dataset.apps)
+        var successful = true
+        for (mode, hints) in [("plain", []), ("baseline", Array(old.prefix(100))), ("current", current)] {
+            var exact = 0, any = 0, errors = 0, times = [Int]()
+            for (index, sample) in dataset.samples.enumerated() {
+                let (words, ms) = await replay(sample, hints)
+                let list = words.map(normalized)
+                let expected = normalized(sample.text)
+                if list.first == expected { exact += 1 }
+                if list.contains(expected) { any += 1 }
+                if list.isEmpty { errors += 1; successful = false }
+                print("\(mode) case=\(index + 1) exact=\(list.first == expected) any=\(list.contains(expected)) ms=\(ms)")
+                times.append(ms)
+            }
+            times.sort()
+            let n = times.count
+            print("\(mode) exact=\(exact)/\(n) any=\(any)/\(n) empty=\(errors) p50=\(times[(n-1)/2]) p95=\(times[(95*n-1)/100]) ms")
+        }
+        return successful
     }
 }

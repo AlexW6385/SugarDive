@@ -4,13 +4,14 @@ import ApplicationServices
 import Audio
 import Core
 import Mac
+import Speech
 
 /// The tests on a real screen. A file lists what somebody would say, one thing after the other, and what the
 /// screen should show then. When it does not, everything that is needed to find the reason is printed.
 @MainActor enum Check {
     static func status() {
         print(
-            "accessibility=\(AXIsProcessTrusted()) screen=\(CGPreflightScreenCaptureAccess()) input=\(CGPreflightListenEventAccess()) microphone=\(AVCaptureDevice.authorizationStatus(for: .audio) == .authorized)"
+            "accessibility=\(AXIsProcessTrusted()) screen=\(CGPreflightScreenCaptureAccess()) input=\(CGPreflightListenEventAccess()) microphone=\(AVCaptureDevice.authorizationStatus(for: .audio) == .authorized) speech=\(SFSpeechRecognizer.authorizationStatus() == .authorized)"
         )
     }
     static func run(_ arguments: [String], _ s: Session) async {

@@ -6,7 +6,7 @@
 
 ## 语音和窗口上下文
 
-监听时，AVFoundation 采集麦克风音频，`Sources/Audio/SenseVoice.swift` 通过管道把单声道 PCM 交给本机的 `Scripts/sense-worker.py`。关闭监听时释放识别进程。识别失败不会自动切回 Apple 听写。
+监听时，AVFoundation 采集麦克风音频，`Sources/Audio/Microphone.swift` 将音频交给 macOS 的 SFSpeechRecognizer。开启本机识别和中间结果，用屏幕标签和应用名提供识别提示。说话时更新转写，断句后提交。系统听写包不可用时提示用户安装。
 
 `Sources/Core/Context.swift` 按前台进程和窗口限制上下文，保留最近四轮问答和至多五次操作，超时为 120 秒。切换窗口时，旧窗口中的指代可能失效。
 
@@ -80,7 +80,7 @@ Chromium, Firefox and Electron describe their pages only when asked. SugarDive a
 
 - **Answers as numbers or JSON.** Numbers picked the neighbour of what was meant, and JSON took three times as long to write as a short line.
 - **Sentence embeddings of macOS** for requests in other words: 新写一封信 was as close to 归档 as to 写邮件.
-- Streaming Zipformer scored 7/10 on the early speech set. The current engine is SenseVoice.
+- Streaming Zipformer scored 7/10 on the early speech set. The app now uses on-device Apple Speech.
 - **A table with the Chinese names of common buttons**: the tables of the apps cover more and need no care.
 
 ## Limits

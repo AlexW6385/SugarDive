@@ -1,6 +1,6 @@
 # 语音模块的独立评测
 
-当前版本使用本机 SenseVoice。相同十段合成语音中，SenseVoice 首选逐字命中 9/10，Apple 动态热词组为 6/10。样本量小，不能据此推算真人语音识别率。详见[语音与上下文实验](VOICE-CONTEXT.md)和[阶段总结](STATUS.md)。
+当前版本使用 macOS 原生中文流式听写。曾试用 SenseVoice Small 和 Qwen3-ASR 0.6B，均已从默认安装中移除。早期十段合成语音中，SenseVoice 命中 9/10，Apple 动态热词组命中 6/10。恢复原生听写主要为了边说边显示和减少等待。
 
 测试用的是这台 Mac 现有的十段合成语音 WAV。它们由历史版本的 `Scripts/speech-bench`（`ce07386^`）生成，中文短句 9 条，夹英文的短句 1 条。保留了自我纠正、否定和识别失败的样本。没有重新生成音频，也没有在房间里播放或录音。
 
@@ -12,7 +12,7 @@
 
 ## 复现
 
-先运行 `Scripts/sense` 和 `Scripts/package`。准备好上述十个 `.build/samples/{1..10}.wav` 后运行 `Scripts/asr`。当前入口离线调用 SenseVoice，无需 Apple 听写授权。首条耗时包含冷启动，按归一化后的首选文本统计 exact。清单中的 apps 和 names 字段须保留，可填空数组，当前识别不使用它们。脚本成功仅表示所有文件都得到了转写，准确率以输出的分数为准。原始音频不入库。也可用 `Scripts/asr /绝对路径/目录` 指定自己的本地样本，在该目录放每段不超过 32 秒的单声道 WAV 和 `samples.json`，例如
+先运行 `Scripts/package`，确认系统已安装中文听写包并已为 SugarDive 授予语音识别权限。准备好上述十个 `.build/samples/{1..10}.wav` 后运行 `Scripts/asr`。也可用 `Scripts/asr /绝对路径/目录` 指定自己的本地样本，在该目录放 WAV 和 `samples.json`，例如
 
 ```json
 {
@@ -38,11 +38,11 @@ curl -fL https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin
 
 Whisper tiny 双线程 CPU、中文、无历史上下文、温度 0。首选匹配 2/10，ICU Traditional-Simplified 转换后 6/10。P50 为 868 ms，P95 为 2612 ms，进程峰值 footprint 为 204.3 MiB。测试时有并行编译与桌面测试，耗时不能外推到空闲状态。唯一的混合句「选择 Star」转成「全se star」，「下翻半页」转成「下翻版也」。繁简转换能解决 4 条表记差异，不能修复这些误听。原始日志保留在本机 `Runs/asr-whisper.log`。
 
-## 旧版 Apple 听写的交互路径
+## Apple 听写的交互路径
 
 热词保留完整英文应用名、末词、带动词的短语及部分拉丁字母标签，去重后最多 100 项。对于语音启动和切换应用，若英文断词与唯一已知名称仅差空格，会在候选末尾追加该名称。原有转写仍在前面，搜索、输入和关闭操作不走这条补全路径。换音频设备时会清除旧采样率积累的半个时窗，避免无法再次检测端点。
 
-这批短句没有足够的混合语言、账号、技术词、环境噪声或长停顿。尚无法据此给出真人混说成功率或对实时打断的结论。当时默认使用 Apple 本地识别，现已移除。
+这批短句不足以评估真人中英混说、环境噪声和长停顿下的表现。
 
 ## 本机 Apple Speech 复测
 

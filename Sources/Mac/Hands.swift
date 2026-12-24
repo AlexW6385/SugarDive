@@ -225,12 +225,14 @@ import CoreAudio
         guard let app = browser else { throw Problem.unavailable }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
+        // Open URLs through Launch Services even when the browser is already
+        // frontmost. Only free-text searches need keyboard focus in its address bar.
+        if let url = Plan.address(text) {
+            try lock.check(t.epoch)
+            _ = try await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: config)
+            return
+        }
         if front?.bundleURL != app {
-            if let url = Plan.address(text) {
-                NSWorkspace.shared.open(
-                    [url], withApplicationAt: app, configuration: config, completionHandler: nil)
-                return
-            }
             NSWorkspace.shared.openApplication(at: app, configuration: config, completionHandler: nil)
             let start = now()
             while front?.bundleURL != app {
