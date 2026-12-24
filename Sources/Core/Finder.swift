@@ -884,6 +884,34 @@ public struct Finder: Sendable {
             ["address", "地址", "网址"].contains(where: n.contains)
         }
     }
+    func matchesSite(_ scope: String) -> Bool {
+        let names = [world.snapshot.title] + (world.front?.names ?? [])
+        let wanted = Sound.of(scope).joined()
+        for name in names where !name.isEmpty {
+            let label = key(name)
+            if label.contains(scope) || (wanted.count >= 4 && Sound.of(label).joined().contains(wanted)) { return true }
+            // A spoken initial followed by 站 can refer to the brand in a page title.
+            guard scope.hasSuffix("站"), scope.count == 2, let initial = Sound.of(scope).first else { continue }
+            let parts = name.components(separatedBy: CharacterSet(charactersIn: "-_｜| ·—()（）"))
+            if parts.contains(where: { part in
+                let brand = Sound.of(key(part)).joined()
+                guard brand.count >= 4, brand.hasPrefix(initial) else { return false }
+                return initial.count > 1 || brand.dropFirst(2).contains(initial)
+            }) { return true }
+        }
+        return false
+    }
+
+    /// Scoped searches must never fall back to a browser address bar or an arbitrary text field.
+    func siteSearch(_ query: String) -> Plan? {
+        let candidates = fields.filter { f in
+            guard f.enabled, !f.secure, !f.hidden, !addressed(f), !up(f, "AXToolbar") else { return false }
+            return f.role == "AXSearchField" || f.names.map(key).contains { $0.contains("搜索") || $0.contains("search") }
+        }
+        let focused = candidates.first { $0.id == world.snapshot.focus }
+        guard let field = focused ?? (candidates.count == 1 ? candidates.first : nil) else { return nil }
+        return Plan(Action(.type, text: query, submit: true, harmless: true), field)
+    }
     private func search(_ text: String) -> [Found] {
         let action = Action(.type, text: text, submit: true, harmless: true)
         let words = ["搜索", "搜寻", "查找", "检索", "search", "find", "address", "地址", "网址"]

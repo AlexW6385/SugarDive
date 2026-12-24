@@ -55,9 +55,9 @@ private func sound(_ level: Float, _ n: AVAudioFrameCount = 320) -> AVAudioPCMBu
             #expect(play(speech, ms: 400) == [.onset], "room \(room)")
             gate.open(SFSpeechAudioBufferRecognitionRequest())
             #expect(Set(play(speech, ms: 400)) == [.loud])
-            // 160 ms of silence end the part, and speaking again opens the next one.
-            #expect(play(room, ms: 140).allSatisfy { $0 == .loud })
-            #expect(play(room, ms: 80) == [.pause])
+            // 420 ms of silence end the part, and speaking again opens the next one.
+            #expect(play(room, ms: 380).allSatisfy { $0 == .loud })
+            #expect(play(room, ms: 120) == [.pause])
             #expect(gate.voiced)
             _ = gate.close()
             // Typing, 40 ms for a key, does not look like speech. Neither do three quick ones.
@@ -86,6 +86,6 @@ private func sound(_ level: Float, _ n: AVAudioFrameCount = 320) -> AVAudioPCMBu
     gate.open(SFSpeechAudioBufferRecognitionRequest())
     // The end of the word is heard although the room is louder than silence.
     #expect(play(0.2, ms: 200).allSatisfy { $0 == .loud })
-    #expect(play(0.009, ms: 200) == [.pause])
+    #expect(play(0.009, ms: 440) == [.pause])
     #expect(gate.close().1 > 0.01)
 }

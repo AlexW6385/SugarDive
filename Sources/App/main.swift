@@ -3,10 +3,8 @@ import Core
 import Mac
 import SwiftUI
 
-/// Only the explicit text editor borrows the keyboard. The front application stays active.
 final class Panel: NSPanel {
-    var editing = false
-    override var canBecomeKey: Bool { editing }
+    override var canBecomeKey: Bool { false }
 }
 /// The panel belongs to an app that is never active, so its first click has to count.
 final class Host: NSHostingView<Control> {
@@ -29,15 +27,7 @@ final class Host: NSHostingView<Control> {
         panel.isReleasedWhenClosed = false
         // It stays where it is while the other windows make room, as when the desktop is shown.
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        let host = Host(rootView: Control(s: session, edit: { [weak self] active in
-            guard let panel = self?.panel else { return }
-            panel.editing = active
-            if active { panel.makeKey() }
-            else {
-                panel.makeFirstResponder(nil)
-                panel.resignKey()
-            }
-        }))
+        let host = Host(rootView: Control(s: session))
         host.sizingOptions = [.preferredContentSize, .minSize, .maxSize]
         panel.contentView = host
         panel.setContentSize(host.fittingSize)
@@ -46,7 +36,9 @@ final class Host: NSHostingView<Control> {
         }
         watch()
         let arguments = Array(CommandLine.arguments.drop { !$0.hasPrefix("--") })
-        if arguments.first == "--log" { session.record(to: arguments.last ?? "") }
+        if arguments.isEmpty || arguments.first == "--log" {
+            session.record(to: arguments.dropFirst().first)
+        }
         if !arguments.isEmpty, arguments[0] != "--log" {
             Task { await Check.run(arguments, session) }
         } else {
@@ -56,6 +48,7 @@ final class Host: NSHostingView<Control> {
         Task { await session.hands.prepare() }
     }
     func applicationWillTerminate(_ notification: Notification) {
+        session.write("stop")
         session.engine.stop()
         let done = DispatchSemaphore(value: 0)
         let desktop = session.hands.desktop

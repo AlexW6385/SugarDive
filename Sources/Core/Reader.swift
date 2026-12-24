@@ -280,6 +280,33 @@ public enum Reader {
         }
         return []
     }
+    static func searchPrefix(_ text: String) -> Bool {
+        let k = key(text)
+        guard ["搜索", "搜索一下", "搜一下", "搜一搜", "搜"].contains(where: k.hasSuffix) else { return false }
+        if ["搜索", "搜索一下", "搜一下", "搜一搜", "搜"].contains(k) { return true }
+        return siteSearch(k + "词") != nil && search(text).isEmpty
+    }
+
+    /// A named destination before 搜索 describes the site, not an input whose label is the site name.
+    static func siteSearch(_ text: String) -> (scope: String, query: String)? {
+        guard case .search(let query, let field)? = search(text).first, !field.isEmpty,
+            !["页面", "网页", "这里", "浏览器", "搜索", "地址", "输入", "框", "栏", "字段"].contains(where: field.contains),
+            !Reply.negated(text) else { return nil }
+        return (field, query)
+    }
+
+    static func question(_ text: String) -> Bool {
+        let k = key(text)
+        if Sum.said(text) != nil { return false }
+        if ["请问", "我想问", "回答我", "告诉我", "为什么", "怎么", "如何", "什么是", "你能看到",
+            "你知道", "你会什么", "你能做什么", "你是谁", "现在几点", "what ", "why ", "how ", "where ", "who "].contains(where: k.hasPrefix) { return true }
+        guard typing(text).isEmpty, search(text).isEmpty,
+            !["任务", "帮我", "点", "打开", "播放", "查一下", "找一下"].contains(where: k.hasPrefix) else { return false }
+        return ["吗", "嘛", "是谁", "在哪", "在哪里", "几点了", "什么意思", "什么内容", "怎么样"].contains(where: k.hasSuffix)
+            || ["是什么", "有什么", "有哪些", "多少", "怎么", "为什么", "哪一个", "哪个", "干什么"].contains(where: k.contains)
+            || text.hasSuffix("？") || text.hasSuffix("?")
+    }
+
     static func search(_ raw: String) -> [Ask] {
         for verb in searchers {
             let asks = objects(raw, verb).map { Ask.search($0.text, field: $0.field) }

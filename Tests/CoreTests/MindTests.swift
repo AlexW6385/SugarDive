@@ -354,10 +354,12 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     let t = now()
     f.voice(at: t)
     f.hearing(["那个再来一页空白的"], settled: true, at: t)
-    f.tick(t + 0.15)
+    f.tick(t + 0.3)
     try? await Task.sleep(nanoseconds: 30_000_000)
     #expect(m.asked == ["那个再来一页空白的"])
     f.tick(t + 0.45)
+    #expect(d.done.isEmpty)
+    f.tick(t + 1.2)
     for _ in 0..<5 { await f.job?.value }
     #expect(d.done == ["key ⌘T"])
     #expect(m.asked.count == 1)
@@ -451,4 +453,15 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     for bad in ["", "click", "none of it", "delete everything", "slide 进度"] {
         #expect(throws: Problem.invalid) { try Step(bad) }
     }
+}
+
+@MainActor @Test func questionsOnlyAllowAnswers() async {
+    let question = "这个页面上有什么"
+    let (f, d, m) = make([question: "say 有搜索和分享按钮", "怎么打开设置": "click 分享"])
+    f.finish([question, "点分享"])
+    await f.job?.value
+    #expect(m.scenes.last?.question == true && f.message == "有搜索和分享按钮")
+    await f.tell("怎么打开设置")
+    #expect(f.ticket == nil && d.done.isEmpty && f.message.contains("没能回答"))
+    #expect(!Reader.question("搜索怎么打开设置"))
 }

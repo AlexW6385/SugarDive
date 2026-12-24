@@ -26,6 +26,7 @@ public final class Microphone {
     public var vocabulary: () -> [String] = { [] }
     public private(set) var active = false
     /// Sound is coming in. Right after `start` it can still be missing permissions or a language pack.
+    public var recognizing: Bool { parts.values.contains { !$0.done } }
     public var running: Bool { line != nil }
     public var arriving: Bool { running && gate.sofar.pieces > 0 }
 
@@ -352,7 +353,7 @@ final class VoiceGate: @unchecked Sendable {
     var background: Float { lock.withLock { floor } }
     /// The part that ended last was loud for long enough and without gaps, as speech is. Typing is not.
     var voiced: Bool { lock.withLock { spoken } }
-    private var spoken: Bool { total >= 15 && total * 5 >= length * 3 }
+    private var spoken: Bool { total >= 15 && total * 5 >= (length - silence) * 3 }
     /// Pieces of sound since the microphone was opened, and the loudest moment.
     var sofar: (pieces: Int, peak: Float) { lock.withLock { (pieces, peak) } }
     private var pieces = 0, peak: Float = 0
@@ -496,9 +497,9 @@ final class VoiceGate: @unchecked Sendable {
             return .loud
         }
         silence += 1
-        // 160 ms: long enough to be the end of a word, short enough not to be noticed.
-        guard silence >= 8, spoke >= 3 else { return nil }
-        (silence, spoke) = (0, 0)
+        // Keep short within-sentence pauses in the same recognizer request.
+        guard silence >= 21, spoke >= 3 else { return nil }
+        spoke = 0
         return .pause
     }
     /// A tenth of a second of clear sound, or soft sound during most of half a second. A key or the mouse is

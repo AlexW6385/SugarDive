@@ -41,6 +41,8 @@ import SwiftUI
         flow = Flow(hands)
         flow.mind = engine
         flow.changed = { [weak self] in self?.refresh() }
+        flow.transcribed = { [weak self] text in self?.write("user " + text) }
+        flow.recognizing = { [weak self] in self?.mic.recognizing == true }
         flow.phraseEnded = { [weak self] in self?.mic.next() }
         flow.sleep = { [weak self] in self?.sleep() }
         // 15 dB softer than the request.
@@ -59,6 +61,7 @@ import SwiftUI
             flow.hearing(versions, settled: final)
         }
         mic.failed = { [weak self] why in
+            self?.flow.discardSpeech()
             self?.listening = false
             self?.flow.say(why)
         }
@@ -93,18 +96,36 @@ import SwiftUI
     // MARK: Finding problems
 
     private var log: FileHandle?, written = "", reported = 0.0, ticked = 0.0
-    /// Started with --log and a path. The file then holds everything that was understood, so this is only
-    /// for finding a problem together with the person.
-    func record(to path: String) {
-        FileManager.default.createFile(atPath: path, contents: nil)
-        log = FileHandle(forWritingAtPath: path)
-        mic.note = { [weak self] in self?.write("mic " + $0) }
-        write("start")
+    func record(to path: String?) {
+        let fm = FileManager.default
+        let directory = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/SugarDive")
+        do {
+            let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+            if path == nil {
+                try fm.createDirectory(at: directory, withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o700])
+            }
+            let file = path.map { URL(fileURLWithPath: $0) }
+                ?? directory.appendingPathComponent("session-\(stamp)-\(ProcessInfo.processInfo.processIdentifier).log")
+            if !fm.fileExists(atPath: file.path) {
+                guard fm.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600])
+                else { throw CocoaError(.fileWriteUnknown) }
+            }
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.seekToEnd()
+            log = handle
+            mic.note = { [weak self] in self?.write("mic " + $0) }
+            write("start " + stamp)
+        } catch { flow.say("会话日志无法创建，请检查磁盘空间和权限") }
     }
     func write(_ line: String) {
         guard let log, line != written else { return }
         written = line
-        log.write(Data("\(String(format: "%.2f", now())) \(line)\n".utf8))
+        do { try log.write(contentsOf: Data("\(String(format: "%.2f", now())) \(line)\n".utf8)) }
+        catch {
+            self.log = nil
+            flow.say("会话日志写入失败")
+        }
     }
 
     // MARK: Listening
@@ -120,6 +141,7 @@ import SwiftUI
         }
     }
     func listen() {
+        write("listening on")
         listening = true
         engine.start()
         mic.start()
@@ -127,6 +149,8 @@ import SwiftUI
         flow.warm()
     }
     func sleep() {
+        write("listening off")
+        flow.discardSpeech()
         listening = false
         level = 0
         mic.stop()

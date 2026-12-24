@@ -1,6 +1,6 @@
 # SugarDive 的执行模型
 
-`Session` 把本地听写或卡片输入送给同一个 `Flow`。桌面接口是 `Desk`，推理接口是 `Mind`。两者都可替换，所以真实应用、假桌面和离线任务图共用生产决策逻辑。测试答案由评分器保管。
+`Session` 把本地听写送给同一个 `Flow`。桌面接口是 `Desk`，推理接口是 `Mind`。两者都可替换，所以真实应用、假桌面和离线任务图共用生产决策逻辑。测试答案由评分器保管。
 
 ## 指令和目标
 
@@ -12,7 +12,7 @@
 2. 如果上一步后标题已改变，且包含上一步目标并匹配请求末尾，可直接结束。如果页面明确报告网络或加载错误，并且只有一个对应重试控件，最多尝试一次。
 3. 根据界面生成动作语法。窗口没有滚动证据时不提供滚动，缺少搜索入口且用户未请求浏览时不提供搜索。打开应用仅列出请求中出现过的候选。导航不提供自由输入、任意快捷键和 shell 接口。
 4. 流式接收 llama.cpp 响应，仅在响应完整且经过解析后提出动作。模型可提问，也可给出 done 和证明文字。证明必须存在于当前标题、标题控件或选中项，有至少两个字符与请求相关。如果有更靠后的具体目标仍待点击，会拒绝提前结束。这类词面检查会漏掉跨语言同义词，也可能把中间页误判为终点。
-5. Gate 发放与本轮 epoch 绑定的一次性票据。风险动作、导航中的输入、打开应用、网址、双击和开关需要确认。确认后再次验证。键鼠接管会撤销规划、执行和验证中的票据。已发送给系统的动作无法回滚。
+5. Gate 发放与本轮 epoch 绑定的一次性票据。删除、支付、发送和可能提交内容的回车等关键动作需要确认。普通导航直接执行，无法核实来源的模型输入会停下。确认后再次验证。键鼠接管会撤销规划、执行和验证中的票据。已发送给系统的动作无法回滚。
 6. 等待应用反馈后重新读取，比较进程、标题、元素、状态和位置。记录界面变化、无变化或回到旧页。原始目标在内存里完整保留，模型看最近 5 条反馈。相同视图的同一操作不会再发出。两次无进展、8 次操作或 75 秒到期停止。暂停后继续会重置时间预算并保留尝试记录。
 
 ## 观察与推理
@@ -61,8 +61,8 @@ A room is never silent. Speech has to be clearly louder than the room for a tent
 ## Speed
 
 - The window is read when an app comes to the front and when somebody starts to speak, not when the phrase is over.
-- A pause of 160 ms closes the recognition request, because a closed one answers much sooner. If the person goes on, the next part is added to the same phrase.
-- A complete phrase ends after 0.2 s of silence, an unfinished one after 0.8 s, and text to type after 0.9 s. A verb alone is never complete, because 打开 is most likely the beginning of 打开 Chrome.
+- 420 毫秒停顿结束单个识别片段。整句需安静 0.85 至 2 秒，取决于指令是否完整。仍在识别时等待，超时放弃残句。执行中的停止和取消可立即打断。
+- 明确的提问只允许模型返回文字。指定站点的搜索需核对前台标题或应用名以及站内搜索框。简称匹配存在误判风险。
 
 Chromium, Firefox and Electron describe their pages only when asked. SugarDive asks when a window turns out to be empty, and takes that back when it quits.
 

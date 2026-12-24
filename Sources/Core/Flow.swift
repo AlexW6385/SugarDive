@@ -37,6 +37,8 @@ public enum Echo: Equatable, Sendable {
     public var age: Double { now() - since }
     public var changed: () -> Void = {}
     /// The phrase is complete. The microphone should start a new one.
+    public var transcribed: (String) -> Void = { _ in }
+    public var recognizing: () -> Bool = { false }
     public var phraseEnded: () -> Void = {}
     /// The person asked to stop listening.
     public var sleep: () -> Void = {}
@@ -49,7 +51,7 @@ public enum Echo: Equatable, Sendable {
     /// Understands what the plain commands do not cover. Without it only those work.
     public var mind: Mind?
     /// An answer that was asked for while the person was still speaking.
-    private var ahead: (words: String, scene: Scene, answer: Task<String, Error>, known: Bool)?
+    private var ahead: (words: String, scene: Scene, answer: Task<String, Error>)?
     private let lock = Interlock()
     private var gate = Gate()
     private var rest: String?, stepNumber = 0, queued: String?, retries = 0
@@ -166,15 +168,20 @@ public enum Echo: Equatable, Sendable {
             let quiet = t - lastVoice
             let steady = t - lastText
             let typing = !Reader.typing(heard).isEmpty || !Reader.search(heard).isEmpty
-            // Seconds of silence, seconds without a new word, and the limit in a noisy room. While somebody
-            // speaks the transcript can stand still for more than half a second.
-            if quiet > 0.1, !typing, !complete { think(ahead: heard) }
-            // Words that the model could make something of are most likely complete as well.
-            let known = ahead?.words == heard && ahead?.known == true
-            let (q, s, limit) =
-                typing
-                ? (0.9, 0.3, 1.8) : complete ? (0.2, 0.1, 1.0) : known ? (0.4, 0.2, 1.2) : (0.8, 0.3, 1.5)
-            if (quiet >= q && (settled || steady >= s)) || steady >= limit { finish() }
+            // An ASR segment or a successful prediction is not an end-of-turn signal.
+            if quiet > 0.25, !typing, !complete, !Reader.question(heard) { think(ahead: heard) }
+            let wait = Reader.searchPrefix(heard) ? 2.0 : typing || Reader.bare(heard) ? 1.35 : complete ? 0.85 : 1.1
+            if quiet >= wait, steady >= 0.25 {
+                if recognizing() {
+                    if quiet >= 4 {
+                        discardSpeech()
+                        phraseEnded()
+                        cancel("没能听完整句，请再说一次")
+                    }
+                } else if settled || steady >= 0.5 {
+                    finish()
+                }
+            }
         }
         switch gate.phase {
         case .preview, .asking: if heard.isEmpty, t - since > 20 { cancel("等太久了，请再说一次") }
@@ -193,11 +200,17 @@ public enum Echo: Equatable, Sendable {
         ahead?.answer.cancel()
         let scene = self.scene(world, query: words)
         let answer = Task { try await mind.think(scene, words) }
-        ahead = (words, scene, answer, false)
-        Task {
-            guard let text = try? await answer.value, ahead?.words == words else { return }
-            ahead?.known = (try? Step(text)).map { $0.action != "none" } == true
-        }
+        ahead = (words, scene, answer)
+    }
+    public func discardSpeech() {
+        heard = ""
+        others = []
+        draft = nil
+        settled = false
+        complete = false
+        ahead?.answer.cancel()
+        ahead = nil
+        changed()
     }
     /// What the model makes of the words, and what is left to do after it.
     private func decide(_ text: String, _ w: World) async throws -> (Outcome?, rest: String?) {
@@ -272,11 +285,13 @@ public enum Echo: Equatable, Sendable {
         others = []
         settled = false
         draft = nil
+        transcribed(text)
         phraseEnded()
         submit(text, spoken: true, versions: versions)
     }
     private func sensible(_ versions: [String], _ w: World) -> String {
-        Finder(w, last: last?.target).sensible(versions, follow: asked != nil) { text in
+        if let first = versions.first, Reader.question(first) || !Reader.search(first).isEmpty || Reader.searchPrefix(first) { return first }
+        return Finder(w, last: last?.target).sensible(versions, follow: asked != nil) { text in
             if self.answers(text) || !Reader.typing(text).isEmpty { return true }
             switch self.answer(text, w, guesses: false).0 {
             case .act(let p): return p.sure
@@ -300,6 +315,15 @@ public enum Echo: Equatable, Sendable {
     public func submit(_ text: String, spoken: Bool = false, versions: [String] = []) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if Reader.question(text) {
+            cancel("")
+            start(text)
+            return
+        }
+        if Reader.searchPrefix(text) {
+            cancel("还没听到关键词，请说「搜索」加上要找的内容")
+            return
+        }
         if paused != nil, ["等一下", "稍等", "暂停一下", "等等"].contains(key(text)) { return }
         if key(text) == "继续", var resume = paused {
             paused = nil
@@ -406,7 +430,7 @@ public enum Echo: Equatable, Sendable {
         paused = nil
         goal = nil
         let (first, more) = Reply.steps(text)
-        if mind != nil, more == nil, Goal.matches(first) {
+        if mind != nil, more == nil, Reader.siteSearch(first) == nil, Goal.matches(first) {
             goal = Goal(request: first)
             ahead?.answer.cancel()
             ahead = nil
@@ -437,6 +461,34 @@ public enum Echo: Equatable, Sendable {
                 }
                 var w = try await desk.look(fresh: !first, wide: wide)
                 try check(epoch)
+                if Reader.question(text) {
+                    guard !w.snapshot.secret else { cancel("当前有密码框，已暂停读屏"); return }
+                    guard let mind else { cancel("本地问答模型不可用"); return }
+                    say("正在回答…")
+                    do {
+                        let scene = Scene(w, query: text, question: true)
+                        let reply = try await mind.think(scene, text)
+                        try check(epoch)
+                        let step = try Step(reply)
+                        guard step.action == "say", step.rest == nil else { throw Problem.invalid }
+                        cancel(step.text)
+                    } catch {
+                        if epoch == gate.epoch { cancel("这次没能回答，请换个说法再问") }
+                    }
+                    return
+                }
+                if let search = Reader.siteSearch(text), goal == nil {
+                    guard !w.snapshot.secret, let plan = Finder(w).siteSearch(search.query) else {
+                        cancel("没有找到明确的站内搜索框，请先打开目标页面或点进搜索框")
+                        return
+                    }
+                    guard Finder(w).matchesSite(search.scope) else {
+                        cancel("当前页面与指定网站不匹配，请先切换到目标页面")
+                        return
+                    }
+                    run(plan, w)
+                    return
+                }
                 if goal != nil {
                     try await navigate(w, epoch)
                     return
@@ -743,19 +795,24 @@ public enum Echo: Equatable, Sendable {
             planned = since
             ticket = t
             choices = []
-            let sensitive = goal != nil && ([.web, .type, .open, .doubleClick].contains(p.action.op)
-                || p.target?.kind == .toggle)
-            if p.grave || sensitive || (proposedByModel && needsApproval(p)) { ask(p) } else { execute(t) }
+            let generated = proposedByModel || goal != nil
+            let deletion = p.action.chord.map { ["delete", "forwarddelete"].contains($0.key) } == true
+            let focused = s.get(s.focus)
+            let searchReturn = p.action.chord?.key == "return" && p.action.chord?.mods.isEmpty == true
+                && (focused?.role == "AXSearchField" || focused?.names.contains { ["搜索", "search"].contains(key($0)) } == true)
+            if (p.grave && !searchReturn) || (generated && deletion) {
+                ask(p)
+            } else if generated && ungrounded(p) {
+                cancel("无法从原话核实操作内容，请说出具体内容")
+            } else {
+                execute(t)
+            }
         } catch { cancel("这个做不了") }
     }
     /// A label may supply a target, never arbitrary content to paste, submit or transmit.
-    private func needsApproval(_ p: Plan) -> Bool {
+    private func ungrounded(_ p: Plan) -> Bool {
         let a = p.action
         switch a.op {
-        case .key:
-            guard let chord = a.chord else { return true }
-            if chord.mods.isEmpty { return ["delete", "forwarddelete"].contains(chord.key) }
-            return chord.mods != .command || !["t", "n", "r", "f", "l", "[", "]"].contains(chord.key)
         case .web:
             if let url = Plan.address(a.text ?? ""), let host = url.host() {
                 return !key(said).contains(key(host)) &&
@@ -773,7 +830,6 @@ public enum Echo: Equatable, Sendable {
                 remaining = remaining[remaining.index(after: i)...]
             }
             return data.isEmpty
-        case .quit, .drag: return true
         default: return false
         }
     }

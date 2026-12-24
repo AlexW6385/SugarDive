@@ -360,7 +360,7 @@ extension Flow {
     await f.tell("继续")
     #expect(d.done == Array(repeating: "scroll 0 1 50", count: 3))
 }
-@MainActor @Test func phrasesEndEarlyWhenComplete() async {
+@MainActor @Test func speechWaitsForARealPause() async {
     func time(_ parts: [String], noise: Bool = false) async -> Double {
         let (f, _) = make()
         f.warm()
@@ -374,27 +374,27 @@ extension Flow {
             t += 0.3
         }
         let last = t - 0.3
-        while ended < 0 {
-            if noise { f.voice(at: t) }
+        while ended < 0, t < last + 5 {
+            if noise && t < last + 2 { f.voice(at: t) }
             f.tick(t)
             t += 0.02
         }
         return ended - last
     }
-    #expect(await time(["下翻", "下翻半页"]) < 0.4)
-    #expect(await time(["点", "点分享"]) < 0.4)
+    #expect(await time(["下翻", "下翻半页"]) >= 0.85)
+    #expect(await time(["点", "点分享"]) >= 0.85)
     #expect(await time(["点", "点右边的"]) > 0.7)
     #expect(await time(["输入", "输入你好"]) > 0.8)
     // The transcript lags behind the voice, so a word that is still being spoken must not be cut off.
-    #expect(await time(["点", "点分享"], noise: true) > 0.9)
-    #expect(await time(["点", "点分享"], noise: true) < 1.3)
+    #expect(await time(["点", "点分享"], noise: true) > 2.7)
+    #expect(await time(["点", "点分享"], noise: true) < 3.4)
     // A verb alone needs a name, even where it is a command as well, as 打开 and 退出 are.
     for verb in ["打开", "请打开", "退出", "关闭", "切换到", "搜索", "输入", "双击"] {
         #expect(await time([verb]) > 0.7, "\(verb)")
         #expect(await time([verb], noise: true) > 1.4, "\(verb)")
     }
 }
-@MainActor @Test func aFinalTranscriptEndsThePhraseSooner() async {
+@MainActor @Test func aFinalSegmentDoesNotEndATurn() async {
     let (f, _) = make()
     f.warm()
     for _ in 0..<5 { await Task.yield() }
@@ -407,7 +407,7 @@ extension Flow {
         t += 0.02
         f.tick(t)
     }
-    #expect(ended - 100 < 0.23)
+    #expect(ended - 100 >= 0.85 && ended - 100 < 1)
 }
 @MainActor @Test func theScreenChoosesBetweenTranscripts() async {
     let (f, d) = make()
@@ -433,4 +433,32 @@ extension Flow {
     f.submit("确定", spoken: true)
     await f.job?.value
     #expect(d.done == ["press 99"] && f.message == "点击「删除」 ✓")
+}
+
+@MainActor @Test func pendingRecognitionNeverExecutesAnOldPrefix() async {
+    let (f, d) = make()
+    f.recognizing = { true }
+    f.voice(at: 100)
+    f.hearing(["点分享"], settled: true, at: 100.4)
+    f.voice(at: 100.7)
+    f.tick(102)
+    #expect(f.heard == "点分享")
+    f.tick(105)
+    await f.job?.value
+    #expect(f.heard.isEmpty && d.done.isEmpty && f.message.contains("没能听完整句"))
+}
+
+@MainActor @Test func scopedSearchRunsDirectlyAndAvoidsAddressBar() async {
+    let address = Element(90, "AXTextField", ["地址和搜索栏"], box(150, 4))
+    let (f, d) = make(page + [address])
+    d.world.snapshot.title = "哔哩哔哩"
+    d.world.snapshot.focus = 90
+    await f.tell("帮我在 B 站里搜索一下星空图鉴")
+    #expect(f.ticket == nil)
+    #expect(d.done == ["type 4 星空图鉴 ↩"])
+    await f.tell("在图书馆里搜一下天文学")
+    #expect(d.done.count == 1 && f.message.contains("不匹配"))
+    let (g, other) = make([address])
+    await g.tell("在图书馆里搜一下天文学")
+    #expect(g.ticket == nil && other.done.isEmpty && g.message.contains("站内搜索框"))
 }

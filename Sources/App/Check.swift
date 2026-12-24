@@ -24,7 +24,6 @@ import Speech
         var ok = true
         switch arguments[0] {
         case "--permissions": status()
-        case "--editor": ok = await editor(s)
         case "--asr" where arguments.count == 2: ok = await SpeechBenchmark.run(arguments[1])
         case "--request":
             _ = await Microphone.request()
@@ -44,34 +43,6 @@ import Speech
         s.engine.stop()
         exit(ok ? 0 : 1)
     }
-    /// Test the actual card. Mouse and keyboard events are sent only to our own window.
-    private static func editor(_ session: Session) async -> Bool {
-        guard let panel = NSApp.windows.compactMap({ $0 as? Panel }).first else { return false }
-        panel.orderFrontRegardless()
-        await pause(0.4)
-        let point = NSPoint(x: panel.frame.width - 20, y: panel.frame.height / 2)
-        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            guard let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
-                timestamp: now(), windowNumber: panel.windowNumber, context: nil,
-                eventNumber: 1, clickCount: 1, pressure: 1) else { return false }
-            NSApp.postEvent(event, atStart: false)
-        }
-        await pause(0.4)
-        guard panel.editing, let field = panel.firstResponder as? NSTextView else {
-            print("editor focus failed editing=\(panel.editing) key=\(panel.isKeyWindow)")
-            return false
-        }
-        field.insertText("取消", replacementRange: NSRange(location: 0, length: 0))
-        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-            timestamp: now(), windowNumber: panel.windowNumber, context: nil,
-            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
-        else { return false }
-        panel.sendEvent(event)
-        await pause(0.3)
-        print("editor submitted=\(session.flow.message) editing=\(panel.editing) key=\(panel.isKeyWindow)")
-        return !panel.editing && !panel.isKeyWindow && session.flow.message == "已取消"
-    }
-
     static func pause(_ seconds: Double) async {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
     }
