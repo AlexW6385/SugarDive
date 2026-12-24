@@ -11,8 +11,10 @@ Every model got the same 65 requests, which nobody had looked at while the instr
 | Qwen3 1.7B, 1.4 GB | 33 of 65 | 0.18 s | 1.0 GB |
 | Qwen3.5 2B, 1.3 GB | 29 of 65 | 0.26 s | 0.4 GB |
 | **Qwen3.5 4B, 2.6 GB** | **57 of 65** | 0.47 s | 0.8 GB |
+| Qwen3.5 9B in 3 bits, 3.5 GB | 57 of 65 | 0.55 s | 0.7 GB |
 | Neutrino-2, 4.8 GB | did not get to the first one | | 5.1 GB with the weights |
 
+- **Qwen3.5 9B**, pressed until it fits, is no better than the 4B, for which the instructions were written. It is slower, 1.5 s against 1.0 s at the 95th percentile, and leaves 0.8 GB less for everything else.
 - **Neutrino-2** starts, and answers 你好 after 46 s, the second time after 9 s. Then macOS reported critical memory pressure and the test was stopped.
 - **SenseNova-Loop 9B** was not run. In 4 bits its weights are 5.8 GB, and the GPU of this Mac may use 5.3 GB. Versions in 2 bits exist, also as EXL3, but the servers for them need changes that were not tried on a Mac.
 - **The model that comes with macOS** is not available on this Mac.
