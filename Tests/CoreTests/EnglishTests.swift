@@ -55,3 +55,11 @@ import Testing
     #expect(English("notion safari").mixed(["打开诺神"], names: names) == [])
     #expect(English("dark eye motion").mixed(["打开诺神"], names: names) == [])
 }
+@Test func theModelGetsBoth() {
+    let e = English("No I mean which part is deciding", surer: true, score: 0.98, chinese: 0.23)
+    let words = e.both("那老安命来witch part is deciding") ?? ""
+    #expect(words.contains("那老安命来witch part is deciding") && words.contains("No I mean which part is deciding"))
+    // With Chinese the English recognizer hears next to nothing, and the same words twice help nobody.
+    #expect(English("No", score: 0.02, chinese: 0.95).both("能听到吗") == nil)
+    #expect(English("open Safari", score: 0.9, chinese: 0.8).both("open safari") == nil)
+}

@@ -65,6 +65,8 @@ extension Desk { public var report: String { get async { "" } } }
     /// The same sound is still being heard as English.
     public var alsoHearing: () -> Bool = { false }
     private var english: English?
+    /// The Chinese and the English transcript of the request, when both heard something.
+    private var both: String?
     public func hearingEnglish(_ e: English) { english = e }
     public var recognizing: () -> Bool = { false }
     public var phraseEnded: () -> Void = {}
@@ -140,6 +142,8 @@ extension Desk { public var report: String { get async { "" } } }
     private var proposedByModel = false
     private var goal: Goal?
     private var paused: Goal?
+    /// The words that a step of the model has to go back to.
+    private var grounds = ""
     private var said = "", past = [(words: String, done: String, title: String?)]()
     private func scene(_ w: World, query: String? = nil) -> Scene {
         if let goal {
@@ -274,7 +278,9 @@ extension Desk { public var report: String { get async { "" } } }
         // The page may have moved on a little since the question was asked, which does not matter as long as the
         // chosen thing is still there. That is checked before it is used.
         let current = self.scene(w, query: text)
-        let early = ahead?.words == text && ahead?.scene == current ? ahead : nil
+        // What the model gets, and what its answer has to go back to.
+        let words = both ?? text, spoken = words.lowercased()
+        let early = both == nil && ahead?.words == text && ahead?.scene == current ? ahead : nil
         if early == nil { ahead?.answer.cancel() }
         ahead = nil
         var scene = current
@@ -284,28 +290,28 @@ extension Desk { public var report: String { get async { "" } } }
         if let early {
             answer = try await early.answer.value
         } else {
-            answer = try await mind.think(scene, text)
+            answer = try await mind.think(scene, words)
         }
         let step = try Step(answer)
         if step.action == "search", Reader.search(text).isEmpty, Reader.siteSearch(text) == nil,
-           !["搜", "查找", "找找", "帮我找", "查一下", "search", "look up"].contains(where: text.lowercased().contains) {
+           !["搜", "查找", "找找", "帮我找", "查一下", "search", "look up"].contains(where: spoken.contains) {
             return (.blocked("没有听到搜索指令，已停下"), nil)
         }
         if step.action == "scroll",
-           !["滑", "滚", "翻", "往下", "往上", "向下", "向上", "往左", "往右", "下面", "上面", "顶部", "底部", "最底", "下一页", "上一页", "scroll", "page up", "page down"].contains(where: text.lowercased().contains) {
+           !["滑", "滚", "翻", "往下", "往上", "向下", "向上", "往左", "往右", "下面", "上面", "顶部", "底部", "最底", "下一页", "上一页", "scroll", "page up", "page down"].contains(where: spoken.contains) {
             return (.blocked("没听清滚动方向，已停下"), nil)
         }
         if step.action == "key", ["cmd+w", "cmd+q"].contains(step.text.lowercased()),
-           ["打开", "访问", "前往"].contains(where: text.contains),
-           !["关", "退出"].contains(where: text.contains) {
+           ["打开", "访问", "前往"].contains(where: spoken.contains),
+           !["关", "退出"].contains(where: spoken.contains) {
             return (.blocked("没有找到要打开的目标"), nil)
         }
         if step.action == "say" { return (.say(Reader.checkedReply(step.text)), nil) }
         if step.action == "type", Reader.typing(text).isEmpty,
-           !["输入","填入","打字","写入","键入","type ","enter "].contains(where: text.lowercased().contains) {
+           !["输入","填入","打字","写入","键入","type ","enter "].contains(where: spoken.contains) {
             return (.blocked("没有明确要求输入文字，已停下"), nil)
         }
-        if step.action == "quit", !["退出","关闭应用","关掉应用","quit"].contains(where: text.lowercased().contains) {
+        if step.action == "quit", !["退出","关闭应用","关掉应用","quit"].contains(where: spoken.contains) {
             return (.blocked("未指定要退出的应用"), nil)
         }
         if step.action == "slide", let spot = step.to, !step.unnamed.isEmpty,
@@ -324,7 +330,7 @@ extension Desk { public var report: String { get async { "" } } }
         // The same words again only make sense somewhere else.
         var moved = false
         if case .act(let p) = outcome, p.action.op == .open, p.target?.id != w.front?.id { moved = true }
-        let supplied = !more.isEmpty && key(text).contains(key(more))
+        let supplied = !more.isEmpty && key(words).contains(key(more))
         return (outcome, !supplied || (more == text && !moved) ? nil : more)
     }
     /// Something that the list does not name, but that is there under another name or as text in the picture.
@@ -358,7 +364,7 @@ extension Desk { public var report: String { get async { "" } } }
         }
         guard !heard.isEmpty else { return }
         var versions = Transcript.alternatives([heard] + others, apps: apps)
-        let foreign = english
+        let foreign = english, plain = heard
         english = nil
         if let foreign {
             trace("ENGLISH「\(foreign.text)」 surer=\(foreign.surer) goes first=\(foreign.leads) request=\(foreign.request)")
@@ -378,6 +384,7 @@ extension Desk { public var report: String { get async { "" } } }
         draft = nil
         transcribed(shown)
         phraseEnded()
+        both = foreign?.both(plain)
         submit(text, spoken: true, versions: versions)
     }
     private func sensible(_ versions: [String], _ w: World) -> String {
@@ -551,8 +558,11 @@ extension Desk { public var report: String { get async { "" } } }
         paused = nil
         goal = nil
         let (first, more) = Reply.steps(text)
+        // The rules have taken it apart, so they understood it.
+        if more != nil || !spoken { both = nil }
         if mind != nil, more == nil, Reader.siteSearch(first) == nil, Goal.matches(first) {
             goal = Goal(request: first)
+            goal?.words = both
             trace("ROUTE a goal: the model picks one step after the other")
             ahead?.answer.cancel()
             ahead = nil
@@ -572,7 +582,9 @@ extension Desk { public var report: String { get async { "" } } }
         planningStatus = "正在读取界面"
         answering = false
         message = text
+        if !spoken { both = nil }
         said = text
+        grounds = both ?? text
         changed()
         let epoch = gate.epoch
         let first = stepNumber == 0
@@ -637,7 +649,7 @@ extension Desk { public var report: String { get async { "" } } }
                         let ocrCount = input.snapshot.elements.filter { $0.role == "OCR" }.count
                         diagnostic("question elements=\(screen.elements.count) partial=\(screen.partial) ocr=\(ocrCount) selected=\(scene.targets.count) text=\(scene.targets.filter { $0.element.kind == .text }.count)")
                         trace(Trace.offered(scene, input))
-                        let reply = try await mind.think(scene, text)
+                        let reply = try await mind.think(scene, both ?? text)
                         try check(epoch)
                         let step = try Step(reply)
                         guard step.action == "say", step.rest == nil else { throw Problem.invalid }
@@ -790,7 +802,7 @@ extension Desk { public var report: String { get async { "" } } }
                 }
                 answer = "click " + exact
             }
-            else { answer = try await mind.think(view, "最终目标：" + task.request) }
+            else { answer = try await mind.think(view, "最终目标：" + (task.words ?? task.request)) }
         }
         catch {
             try check(epoch)
@@ -990,7 +1002,7 @@ extension Desk { public var report: String { get async { "" } } }
             let searchReturn = p.action.chord?.key == "return" && p.action.chord?.mods.isEmpty == true
                 && (focused?.role == "AXSearchField" || focused?.names.contains { ["搜索", "search"].contains(key($0)) } == true)
             if p.action.op == .web, Finder(w).onPage, Plan.address(p.action.text ?? "") == nil,
-               !["全网","上网","浏览器","网页搜索","网上搜"].contains(where: said.contains) {
+               !["全网","上网","浏览器","网页搜索","网上搜"].contains(where: grounds.contains) {
                 return cancel("未找到明确的站内搜索目标，未向外搜索")
             }
             if (p.grave && !searchReturn) || (generated && deletion) {
@@ -1010,7 +1022,7 @@ extension Desk { public var report: String { get async { "" } } }
             if let url = Plan.address(a.text ?? ""), let host = url.host() {
                 // Spoken site names need not contain their DNS spelling. A generated
                 // homepage is a destination, not free text submitted to the site.
-                if key(said).contains(key(host)) { return false }
+                if key(grounds).contains(key(host)) { return false }
                 let homepage = (url.path.isEmpty || url.path == "/") && url.query == nil
                     && url.fragment == nil && url.port == nil
                 return !homepage
@@ -1018,7 +1030,7 @@ extension Desk { public var report: String { get async { "" } } }
             fallthrough
         case .type:
             if a.harmless, a.op == .type, p.target == nil, Sum.of(a.text ?? "") != nil { return false }
-            let source = key(said).filter(\.word)
+            let source = key(grounds).filter(\.word)
             let data = key(a.text ?? "").filter(\.word)
             var remaining = source[...]
             for c in data {

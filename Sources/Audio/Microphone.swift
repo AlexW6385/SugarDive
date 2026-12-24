@@ -51,7 +51,7 @@ public final class Microphone {
     private static let american = Locale(identifier: "en-US")
     private var second = SFSpeechRecognizer(locale: american), asked = false
     private var translating = [Int: SFSpeechRecognitionTask]()
-    private var foreign = [Int: (text: String, surer: Bool)]()
+    private var foreign = [Int: (text: String, surer: Bool, score: Float, chinese: Float)]()
     private struct Part {
         let id: Int, task: SFSpeechRecognitionTask, opened: Double, versions: [String], done: Bool
     }
@@ -131,7 +131,7 @@ public final class Microphone {
                     "part \(id) english「\(text)」 \(String(format: "%.2f", sure)), chinese \(String(format: "%.2f", chinese)), \(Int((now() - begun) * 1000)) ms \(error.map { "\(($0 as NSError).domain) \(($0 as NSError).code)" } ?? "")"
                 )
                 guard !text.isEmpty else { return }
-                self.foreign[id] = (text, sure >= 0.5 && sure > chinese + 0.05)
+                self.foreign[id] = (text, sure >= 0.5 && sure > chinese + 0.05, sure, chinese)
                 self.tellEnglish()
             }
         }
@@ -147,7 +147,9 @@ public final class Microphone {
     }
     private func tellEnglish() {
         let list = foreign.sorted { $0.key < $1.key }.map(\.value)
-        let english = English(list.map(\.text).joined(separator: " "), surer: list.allSatisfy(\.surer))
+        let english = English(list.map(\.text).joined(separator: " "), surer: list.allSatisfy(\.surer),
+            score: list.map(\.score).reduce(0, +) / Float(max(1, list.count)),
+            chinese: list.map(\.chinese).reduce(0, +) / Float(max(1, list.count)))
         heardEnglish(english)
         // The Chinese recognizer can find no words at all in English.
         if english.request, parts.values.allSatisfy({ $0.versions.isEmpty }) { heard([english.text], true) }
