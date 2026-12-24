@@ -8,7 +8,7 @@ Each one answers a different question. A failure further down says little as lon
 
 | | Question | How | Needs |
 |---|---|---|---|
-| 1 | Is the logic right? | 135 tests of `Core` with a scripted desk and a scripted model, `Scripts/swift test` | Nothing, runs in seconds |
+| 1 | Is the logic right? | 137 tests of `Core` with a scripted desk and a scripted model, `Scripts/swift test` | Nothing, runs in seconds |
 | 2 | Is it heard correctly? | Recorded sentences, `Scripts/check speech folder` | WAV files with their texts |
 | 3 | Does the model choose the right step? | Written windows with requests, `Scripts/check steps` | The model |
 | 4 | Do basic things work on a real screen? | `Scripts/check basic` | The screen, for some minutes |
@@ -39,7 +39,7 @@ MacBook Air M2, 8 GB, 2026-12-24.
 
 | Test | Result |
 |---|---|
-| Logic | 135 of 135 |
+| Logic | 137 of 137 |
 | Speech, 30 recorded sentences | 29, whole sentence 0.09 s after the pause |
 | First step, 72 requests from real use | 55, median 0.43 s |
 | First step, the 66 in this repository | 53, median 0.39 s |

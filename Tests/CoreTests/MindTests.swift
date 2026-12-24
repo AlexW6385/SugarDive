@@ -548,3 +548,21 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     await f.tell("输入你好")
     #expect(d.done.last?.contains(" 你好") == true, "\(d.done) \(f.message)")
 }
+@Test func onlyTheLastRequestsAreRemembered() {
+    var t = Talk()
+    for (i, words) in ["点一", "点二", "点三", "点四"].enumerated() {
+        t.begin(words, at: Double(i))
+        t.did("click \(i)", at: Double(i))
+    }
+    #expect(t.text(adding: "点五", at: 5) == "点三【已做完：click 2，画面变了】点四【已做完：click 3，画面变了】点五")
+}
+@MainActor @Test func nothingIsClosedUnlessSomebodySaysSo() async {
+    for (q, answer, done) in [
+        ("那个注销的给我弄一下", "click 关闭窗口", 0), ("那个注销的给我弄一下", "key cmd+w", 0), ("那个注销的给我弄一下", "quit Safari", 0),
+        ("这个玩意给我关了", "key cmd+w", 1),
+    ] {
+        let (f, d, _) = make([q: answer, q + "【没做成：\(answer)，没有听到要关掉什么】": answer])
+        await f.tell(q)
+        #expect(d.done.count == done, "\(q) \(answer) \(d.done)")
+    }
+}

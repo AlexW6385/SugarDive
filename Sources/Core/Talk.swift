@@ -5,8 +5,9 @@ import Foundation
 struct Talk {
     private struct Turn { var words: String, marks = [String](), at: Double }
     private var turns = [Turn]()
-    /// This much is enough to know what 那个 is. More only takes longer to read.
-    private static let room = 100
+    /// This much is enough to know what 那个 is. With seven finished requests in front of it, the model lost sight of
+    /// the new one.
+    private static let room = 100, most = 2
     /// Afterwards it is about something else.
     private static let memory = 600.0
     /// Words that led to nothing may be the first half of a sentence, but not for long.
@@ -47,7 +48,7 @@ struct Talk {
             let last = i == turns.count - 1
             guard t - turn.at < Talk.memory, !turn.marks.isEmpty || last && t - turn.at < Talk.half else { continue }
             left -= turn.words.count
-            guard left >= 0 else { break }
+            guard left >= 0, out.count < Talk.most else { break }
             out.append(turn)
         }
         return out.reversed()

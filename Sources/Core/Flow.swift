@@ -323,18 +323,10 @@ extension Desk { public var report: String { get async { "" } } }
            !["滑", "滚", "翻", "往下", "往上", "向下", "向上", "往左", "往右", "下面", "上面", "顶部", "底部", "最底", "下一页", "上一页", "scroll", "page up", "page down"].contains(where: spoken.contains) {
             return judged(.blocked("没听清滚动方向，已停下"))
         }
-        if step.action == "key", ["cmd+w", "cmd+q"].contains(step.text.lowercased()),
-           ["打开", "访问", "前往"].contains(where: spoken.contains),
-           !["关", "退出"].contains(where: spoken.contains) {
-            return judged(.blocked("没有找到要打开的目标"))
-        }
         if step.action == "say" { return judged(.say(Reader.checkedReply(step.text))) }
         if step.action == "type", Reader.typing(text).isEmpty,
            !["输入", "填", "打字", "打上", "打个", "打一", "打出", "写", "键入", "type ", "enter ", "write "].contains(where: spoken.contains) {
             return judged(.blocked("没有明确要求输入文字，已停下"))
-        }
-        if step.action == "quit", !["退", "关", "quit", "close", "exit"].contains(where: spoken.contains) {
-            return judged(.blocked("未指定要退出的应用"))
         }
         if step.action == "slide", let spot = step.to, !step.unnamed.isEmpty,
             let slider = Finder(w).progressSlider {
@@ -347,7 +339,14 @@ extension Desk { public var report: String { get async { "" } } }
             }
             scene.targets.append((what, e))
         }
-        return judged(Finder(w, last: last?.target).take(step, scene, text), more: step.more)
+        let outcome = Finder(w, last: last?.target).take(step, scene, text)
+        // Closing something is never just the nearest guess.
+        if case .act(let p) = outcome, p.closes || p.action.op == .quit || p.action.chord == Chord("q", .command),
+            !["关", "叉", "退", "不要了", "close", "quit", "exit"].contains(where: spoken.contains)
+        {
+            return judged(.blocked("没有听到要关掉什么"))
+        }
+        return judged(outcome, more: step.more)
     }
     /// Something that the list does not name, but that is there under another name or as text in the picture.
     private func locate(_ what: String, _ w: World) async throws -> Element? {
@@ -659,7 +658,7 @@ extension Desk { public var report: String { get async { "" } } }
                     if spoken, mind != nil, Reader.freeText(text) {
                         progressing("正在思考下一步")
                         if let found = try await understood(text, w, epoch), case .act(let p) = found,
-                            [.type, .web, .press, .focus].contains(p.action.op)
+                            [.type, .web].contains(p.action.op) || more && [.press, .focus].contains(p.action.op)
                         {
                             trace("ROUTE the model: it knows best what to write")
                             proposedByModel = true

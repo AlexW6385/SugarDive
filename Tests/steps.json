@@ -76,5 +76,15 @@
     ["算了算了，不管它了", "none", "say .*"],
     ["精灵", "none", "say .*"],
     ["你好你好，能听到吗", "none", "say .*"]
+  ]},
+  {"app": "Lab", "title": "SugarDive Lab", "items": [{"role": "Button", "name": "收藏", "x": 0.15, "y": 0.12}, {"role": "Button", "name": "收藏", "x": 0.85, "y": 0.12}, {"role": "Button", "name": "分享", "x": 0.15, "y": 0.2}, {"role": "Button", "name": "保存为模板", "x": 0.5, "y": 0.15}, {"role": "Button", "name": "颜色", "x": 0.55, "y": 0.2}, {"role": "CheckBox", "name": "蓝牙", "x": 0.15, "y": 0.25, "on": false}, {"role": "TextField", "name": "备注", "x": 0.15, "y": 0.3}, {"role": "TextField", "name": "搜索", "x": 0.5, "y": 0.1}, {"role": "Row", "name": "文件 1", "x": 0.15, "y": 0.5}, {"role": "Row", "name": "文件 2", "x": 0.15, "y": 0.55}, {"role": "Row", "name": "文件 3", "x": 0.15, "y": 0.6}, {"role": "StaticText", "name": "项目", "x": 0.8, "y": 0.5}], "apps": ["Finder", "Google Chrome", "Calculator"], "asks": [
+    ["搜索天气", "search 天气"],
+    ["点删除账户", "click \\?.*", "say .*"],
+    ["把左边那个收藏点了", "click 收藏"],
+    ["点分享【已做完：click 分享，画面变了】点右边的收藏【已做完：click 收藏（右上），画面变了】搜索天气", "search 天气"],
+    ["打开蓝牙【已做完：click 蓝牙，画面变了】在备注里输入你好【已做完：type 你好，字打上了】点删除账户", "click \\?.*", "say .*"],
+    ["点分享【已做完：click 分享，画面变了】再点一下", "click 分享"],
+    ["把蓝牙打开", "click 蓝牙"],
+    ["先点分享，再点颜色【已做完：click 分享，画面变了】", "click 颜色"]
   ]}
 ]
