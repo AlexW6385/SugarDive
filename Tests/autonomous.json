@@ -1,0 +1,5 @@
+[
+ {"name":"L5 Catalog","in":"fixture","steps":[{"say":"帮我找到科普书里的星空图鉴并打开详情","expect":{"title":["星空图鉴详情"]}}]},
+ {"name":"L5 Archive","in":"fixture","steps":[{"say":"我想看去年秋季的徒步相册","expect":{"title":["秋季徒步相册"]}}]},
+ {"name":"L6 Detour","in":"fixture","steps":[{"say":"帮我打开旅行指南里的海岛地图","expect":{"title":["海岛地图详情"]}}]}
+]

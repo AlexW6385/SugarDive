@@ -140,14 +140,14 @@ private final class Pulse: @unchecked Sendable {
             return 0
         }
         let before = Set(running.map(\.processIdentifier))
-        let old = windows("com.apple.finder")
+
         names = ["player": player, "name": player.split(separator: "#").first.map(trimmed) ?? ""]
         var stage: NSRunningApplication?
         var folder: URL?
         switch story.in {
-        case "lab":
+        case "lab", "fixture":
             stage = await open(
-                Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Lab.app"))
+                Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Lab.app"), story.in == "fixture" ? ["--fixture"] : [])
         case "browser": (stage, folder) = await browser()
         default: break
         }
@@ -173,18 +173,10 @@ private final class Pulse: @unchecked Sendable {
         }
         flow.cancel("")
         s.hands.only = nil
-        let mine = running.filter { !before.contains($0.processIdentifier) }
-        for app in mine { app.terminate() }
-        await Check.pause(2)
-        for app in mine where !app.isTerminated { app.forceTerminate() }
-        // Finder always runs, so only the windows that are new go away. Each of their tabs is closed by itself.
-        for _ in 0..<4 {
-            for w in windows("com.apple.finder") where !old.contains(where: { CFEqual($0, w) }) {
-                if let cross = attribute(w, "AXCloseButton") {
-                    AXUIElementPerformAction(cross as! AXUIElement, "AXPress" as CFString)
-                }
-            }
-            await Check.pause(0.3)
+        if let stage, !before.contains(stage.processIdentifier) {
+            stage.terminate()
+            for _ in 0..<30 where !stage.isTerminated { await Check.pause(0.1) }
+            guard stage.isTerminated else { return 0 }
         }
         if let folder { try? FileManager.default.removeItem(at: folder) }
         return right
@@ -213,11 +205,6 @@ private final class Pulse: @unchecked Sendable {
         let old = await see()
         let (acted, start) = (flow.acted, now())
         let end = aloud ? await speak(q) : await submit(q)
-        if flow.phase == .preview, step.expect.asks != true {
-            notes.append("asked first: \(flow.message)")
-            flow.submit("确定", spoken: true)
-            await rest()
-        }
         let trace = await s.hands.desktop.trace
         let ms = Int((flow.acted - end) * 1000)
         let did = flow.acted > acted
@@ -231,6 +218,7 @@ private final class Pulse: @unchecked Sendable {
         print(
             "\(missing.isEmpty ? "ok  " : "FAIL") \(number) 「\(q)」 → \(flow.message)\(did ? " (\(ms) ms)" : "")"
         )
+        if s.hands.only != nil { for n in notes { print("  \(n)") } }
         if missing.isEmpty { return true }
         if aloud { print("  heard: \(s.versions.prefix(3).joined(separator: " / "))") }
         print("  wanted: \(missing)\n  trace: \(trace)")
@@ -359,7 +347,7 @@ private final class Pulse: @unchecked Sendable {
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return v }
         let app = AXUIElementCreateApplication(pid)
         v.windows = shown(pid, app)
-        if let focus = attribute(app, "AXFocusedUIElement") {
+        if v.world?.snapshot.secret == false, let focus = attribute(app, "AXFocusedUIElement") {
             v.text = attribute(focus as! AXUIElement, "AXValue") as? String
             v.selected = attribute(focus as! AXUIElement, "AXSelectedText") as? String ?? ""
         }
@@ -386,7 +374,7 @@ private final class Pulse: @unchecked Sendable {
         if let w = e.closed, running.contains(where: { called($0, w) }) { return "\(w) closed, still runs" }
         for w in e.title ?? [] where !has(new.title, w) { return "title \(filled(w)), is \(new.title)" }
         if let shows = e.shows {
-            let all = (new.elements.flatMap(\.names) + [flow.message]).joined(separator: "\n")
+            let all = new.elements.flatMap(\.names).joined(separator: "\n")
                 .replacingOccurrences(
                     of: "[,\u{200E}\u{202A}-\u{202E}]", with: "", options: .regularExpression)
             for w in shows where !has(all, w) { return "\(filled(w)) on the screen" }

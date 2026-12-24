@@ -33,7 +33,28 @@ final class Lab: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
         b.tag = tag
         return b
     }
-    @objc func pressed(_ b: NSButton) { Status.say("pressed \(b.title) \(b.tag)") }
+    private let pages = [
+        "资料库": ["图书馆", "照片", "旅行指南"],
+        "图书馆": ["文学", "科普", "历史"],
+        "科普": ["星空图鉴", "海洋世界"],
+        "照片": ["今年", "去年"],
+        "去年": ["春季赏花", "秋季徒步"],
+        "旅行指南": ["地图", "城市手册"],
+        "地图": ["加载失败，重试", "返回首页"],
+        "加载失败，重试": ["海岛地图", "大陆地图"]
+    ]
+    private func showPage(_ name: String) {
+        let page = name == "返回首页" ? "资料库" : name
+        window.title = page == "秋季徒步" ? page + "相册" : pages[page] == nil ? page + "详情" : page
+        let v = window.contentView!
+        v.subviews.forEach { $0.removeFromSuperview() }
+        for (i, title) in (pages[page] ?? ["返回首页"]).enumerated() {
+            add(button(title), 40, 460 - Double(i) * 60, 240, 36, v)
+        }
+    }
+    @objc func pressed(_ b: NSButton) {
+        if CommandLine.arguments.contains("--fixture") { showPage(b.title); return }
+        Status.say("pressed \(b.title) \(b.tag)") }
     @objc func toggled(_ b: NSButton) { Status.say("\(b.title) \(b.state == .on ? "on" : "off")") }
     @objc func picked(_ p: NSPopUpButton) { Status.say("picked " + (p.titleOfSelectedItem ?? "")) }
     @objc func opened() { Status.say("opened row \(table.clickedRow + 1)") }
@@ -137,6 +158,7 @@ final class Lab: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
         }
         menu.addItem(edit)
         NSApp.mainMenu = menu
+        if CommandLine.arguments.contains("--fixture") { showPage("资料库") }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(nil)
         NSApp.activate(ignoringOtherApps: true)

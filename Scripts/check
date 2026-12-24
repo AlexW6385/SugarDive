@@ -10,7 +10,7 @@ set -u
 cd "$(dirname "$0")/.."
 app="$PWD/SugarDive.app" which=all how=text player=
 for a in "$@"; do
-  case $a in basic | smart | all) which=$a ;; aloud) how=aloud ;; -*) sed -n '2,9p' "$0"; exit 2 ;; *) player=$a ;; esac
+  case $a in basic | smart | autonomous | all) which=$a ;; aloud) how=aloud ;; -*) sed -n '2,9p' "$0"; exit 2 ;; *) player=$a ;; esac
 done
 [[ $which == all ]] && files="basic smart" || files=$which
 mkdir -p Runs
