@@ -164,7 +164,7 @@ The first version let the model write the rest of the sentence (`then 搜一下�
 
 ### 12. What needs a 确定
 
-43 words on buttons used to ask first, from 提交 to 重启, and every Return. That is slower than clicking oneself. Now it is deleting and paying, judged by the control or the shortcut that is about to be used and never by what was said. Only 确定 or 确认 count, because 好 and 对 are said to other people in the room.
+Asking about every Return slowed down ordinary searches. The program checks the target label, shortcut and dialog context. It asks before recognized destructive and payment actions, explicit send, submit and confirmation buttons, and unfamiliar homepages suggested by the model. An ordinary Return outside a sensitive dialog still runs directly. A mismatched site or altered literal is rejected. 好 and 对 are too easy to say to someone else in the room.
 
 ### 17. How much to tell the model
 

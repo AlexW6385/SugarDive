@@ -38,7 +38,7 @@ Click the microphone on the card and speak.
 | No name on it | 显示编号, then say the number |
 | Stop | 停止 · 取消 |
 
-Only deleting and paying wait for a 「确定」. Everything else runs at once. More in the [guide](docs/USAGE.md) (Chinese).
+When the card asks for confirmation, check the target and say 「确定」 or “confirm”. This includes recognized delete, payment, overwrite and submission controls, and unfamiliar website suggestions. More in the [guide](docs/USAGE.md) (Chinese).
 
 ## Privacy
 
@@ -67,7 +67,7 @@ Audio, screen content and transcripts stay on the Mac. Password fields are not r
 
 想自己编译：装好苹果命令行工具（`xcode-select --install`），下载仓库后运行 `Scripts/setup`。
 
-点卡片上的麦克风就可以说话。叫不出名字的按钮，说「显示编号」再报数字。只有删除和付款会等你说「确定」，其余直接执行。完整说明见[使用说明](docs/USAGE.md)。
+点卡片上的麦克风就可以说话。叫不出名字的按钮，说「显示编号」再报数字。识别到删除、付款、覆盖、提交等按钮，或无法核实模型建议的网站首页时，卡片会先询问。看清目标后再说「确定」。完整说明见[使用说明](docs/USAGE.md)。
 
 声音、屏幕内容和转写都留在本机，不读取密码框。会话日志在 `~/Library/Logs/SugarDive/`，含转写和部分窗口文字，分享前请检查。
 

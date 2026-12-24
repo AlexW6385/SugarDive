@@ -23,7 +23,7 @@ flowchart TD
     E -->|yes| G
     E -->|no| F["Qwen3.5 4B writes one line<br/>click Share"]
     D --> F
-    F --> G{"Delete or pay?"}
+    F --> G{"Needs confirmation?"}
     G -->|yes| H[Wait for 确定]
     G -->|no| I[Check the target again, act, watch the window]
     H --> I
@@ -37,7 +37,7 @@ flowchart TD
 3. **Look.** The window is read when an app comes to the front and when somebody starts to speak. The list goes to the model immediately, so that only the words are left to read afterwards.
 4. **Choose.** Plain commands such as 往下翻 or "click Share", where the rules can explain every single word, need no model. Everything else is one question to the model, including what exactly is to be typed or looked up.
 5. **Check and act.** The control is looked up again just before the click. If it moved, is covered or is gone, nothing is clicked. The mouse really moves there, so you can see it.
-6. **Mark.** The program writes down what it did and whether the window changed. With `more` the model gets another look, with that mark in front of it, up to 20 times.
+6. **Mark.** The program writes down what it did and whether the window changed. With `more` the model gets another look after the window responds, up to 20 actions per request. If a step gets no response, the dependent steps stop.
 
 Speaking again at any point stops what is being thought about. The words are kept and become the beginning of the next request.
 
@@ -78,7 +78,7 @@ When the words point back to something, as 不是这个 and 再大一点 do, the
 | When a sentence is over, and when to stop | What the sentence means |
 | Which controls exist, and where | Which one is meant |
 | Whether something was really done | Whether anything is left to do |
-| That deleting and paying need a 确定 | Whether it was spoken to at all (`none`) |
+| Which actions need a 确定 | Whether it was spoken to at all (`none`) |
 | Stop, cancel, confirm and numbers | What to type and what to look up |
 | Obvious slips, such as `type` after 搜索 | |
 

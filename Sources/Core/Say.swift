@@ -1,27 +1,47 @@
 import Foundation
 
 extension Plan {
-    /// Deleting and paying are the only things that wait for a 「确定」. Everything else runs at once: anything that is
-    /// really important is not done by voice. What counts is the control or the shortcut, never what was said.
+    /// Match a whole English word so that Undelete and Repayment stay ordinary labels.
+    private static func destructive(_ name: String) -> Bool {
+        let label = " " + key(name) + " "
+        return final.contains { label.contains($0.first!.han ? $0 : " \($0) ") }
+    }
     public var grave: Bool {
         switch action.op {
-        // ⌘⌫ and its relatives throw things away.
         case .key: return ["delete", "forwarddelete"].contains(action.chord?.key) && action.chord!.mods.contains(.command)
         case .press, .doubleClick, .drag:
-            // The title of an article or a video may contain any word.
-            let words = [target, to].compactMap { $0 }.flatMap { $0.names }
-                .filter { target?.kind != .link || $0.count <= 16 ||
-                    Plan.final.contains(where: key($0).hasPrefix) }
-                .map { " \(key($0)) " }
-            return Plan.final.contains { g in words.contains { $0.contains(g.first!.han ? g : " \(g) ") } }
+            return [target, to].compactMap { $0 }.contains { e in
+                e.names.contains { name in
+                    if e.kind == .link && name.count > 16 && !Plan.final.contains(where: key(name).hasPrefix) {
+                        return false
+                    }
+                    return Plan.destructive(name)
+                }
+            }
         default: return false
         }
     }
     private static let final = [
-        "删除", "清空", "抹掉", "废纸篓", "卸载", "delete", "erase", "trash", "uninstall",
+        "删除", "清空", "抹掉", "废纸篓", "卸载", "移除", "覆盖", "替换原文件", "永久丢弃",
+        "delete", "erase", "trash", "uninstall", "remove", "move to bin", "empty bin", "overwrite", "replace",
         "购买", "支付", "付款", "转账", "下单", "结账", "确认订单", "提交订单",
         "buy", "purchase", "pay", "checkout", "place order", "transfer",
     ]
+
+    func requiresConfirmation(in screen: Snapshot) -> Bool {
+        if grave { return true }
+        let confirming = ["确认", "确定", "confirm", "提交", "submit", "发送", "send", "替换"]
+        if [.press, .doubleClick].contains(action.op), let target,
+            target.names.contains(where: { confirming.contains(key($0)) }) { return true }
+        let accepts = action.chord?.key == "return" ||
+            ([.press, .doubleClick].contains(action.op) && ["ok", "yes", "是", "好", "继续", "continue"].contains(key(target?.label ?? "")))
+        guard accepts else { return false }
+        if Plan.destructive(screen.title) { return true }
+        let dialogs = ["AXSheet", "AXDialog", "AXAlert"]
+        return screen.elements.contains { dialogs.contains($0.role) } &&
+            screen.elements.contains { $0.names.contains(where: Plan.destructive) }
+    }
+
     /// The page behind bilibili.com or https://github.com/x. Nil for words to look up.
     public static func address(_ text: String) -> URL? {
         let t = text.trimmingCharacters(in: .whitespaces)

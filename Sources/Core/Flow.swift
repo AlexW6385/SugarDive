@@ -44,6 +44,10 @@ extension Desk { public var report: String { get async { "" } } }
     public var needsConfirmation: Bool {
         gate.phase == .preview && ticket != nil && running != ticket?.nonce
     }
+    public var progressPrefix: String {
+        if phase == .idle || goal != nil || (stepNumber == 0 && rest == nil && !more) { return "" }
+        return "第\(stepNumber + 1)步 · "
+    }
     public var activity: String {
         switch gate.phase {
         case .idle: return answering ? "回答" : "反馈"
@@ -480,7 +484,7 @@ extension Desk { public var report: String { get async { "" } } }
         }
         switch Reply.of(text) {
         case .confirm where ticket != nil && !["确定", "确认", "confirm"].contains(where: key(text).hasPrefix):
-            // Only deleting and paying are asked about, and 好 or 对 is said too easily for that.
+            // 好 or 对 is too easily said to authorize a pending action.
             changed()
             return
         case .confirm where ticket != nil:
@@ -1077,41 +1081,21 @@ extension Desk { public var report: String { get async { "" } } }
                !["全网","上网","浏览器","网页搜索","网上搜"].contains(where: said.contains) {
                 return cancel("未找到明确的站内搜索目标，未向外搜索")
             }
-            if p.grave {
-                ask(p)
-            } else if generated && ungrounded(p) {
-                cancel("无法从原话核实操作内容，请说出具体内容")
-            } else {
-                execute(t)
+            var confirm = p.requiresConfirmation(in: s)
+            if generated {
+                if p.conflicts(with: said) { return cancel("操作与原话不符，已停下") }
+                if p.action.op == .web, let url = Plan.address(p.action.text ?? "") {
+                    switch Plan.addressDecision(url, in: said) {
+                    case .allow: break
+                    case .ask: confirm = true
+                    case .reject: return cancel("网址与原话不符，请说出完整网址")
+                    }
+                } else if [.type, .web].contains(p.action.op), !p.matchesContent(in: said) {
+                    return cancel("无法从原话核实操作内容，请说出具体内容")
+                }
             }
+            if confirm { ask(p) } else { execute(t) }
         } catch { cancel("这个做不了") }
-    }
-    /// A label may supply a target, never arbitrary content to paste, submit or transmit.
-    private func ungrounded(_ p: Plan) -> Bool {
-        let a = p.action
-        switch a.op {
-        case .web:
-            if let url = Plan.address(a.text ?? ""), let host = url.host() {
-                // Spoken site names need not contain their DNS spelling. A generated
-                // homepage is a destination, not free text submitted to the site.
-                if key(said).contains(key(host)) { return false }
-                let homepage = (url.path.isEmpty || url.path == "/") && url.query == nil
-                    && url.fragment == nil && url.port == nil
-                return !homepage
-            }
-            fallthrough
-        case .type:
-            if a.harmless, a.op == .type, p.target == nil, Sum.of(a.text ?? "") != nil { return false }
-            let source = key(said).filter(\.word)
-            let data = key(a.text ?? "").filter(\.word)
-            var remaining = source[...]
-            for c in data {
-                guard let i = remaining.firstIndex(of: c) else { return true }
-                remaining = remaining[remaining.index(after: i)...]
-            }
-            return data.isEmpty
-        default: return false
-        }
     }
 
     private func ask(_ p: Plan) {
@@ -1176,6 +1160,9 @@ extension Desk { public var report: String { get async { "" } } }
                 try check(t.epoch)
                 if case .waiting(let why) = echo { return cancel(why) }
                 if goal == nil { talk.saw(plan.effect(echo)) }
+                if echo == .silent, queued == nil, more || rest != nil || goal != nil || !quiet(plan) {
+                    return cancel(opening ? "\(plan.words)，但它一直没出现" : "\(plan.words)，但没看到窗口有反应")
+                }
                 if goal != nil, queued == nil {
                     let after = try await desk.look(fresh: true, wide: false)
                     try check(t.epoch)
@@ -1204,14 +1191,9 @@ extension Desk { public var report: String { get async { "" } } }
                 if more, rest == nil {
                     more = false
                     context.performed(plan, on: t.snapshot)
-                    guard stepNumber < Flow.longest else { return cancel("做了 \(stepNumber) 步还没做完，先停下") }
+                    guard stepNumber + 1 < Flow.longest else { return cancel("做了 \(stepNumber + 1) 步还没做完，先停下") }
                     stepNumber += 1
                     start(talk.request, again: true)
-                    return
-                }
-                if echo == .silent, !quiet(plan) || rest != nil {
-                    rest = nil
-                    say(opening ? "\(plan.words)，但它一直没出现" : "\(plan.words)，但没看到窗口有反应")
                     return
                 }
                 if echo != .silent {

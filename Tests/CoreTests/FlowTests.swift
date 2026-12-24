@@ -491,3 +491,22 @@ extension Flow {
     await flow.tell("点赞啊")
     #expect(desk.done.isEmpty && flow.recentActions.isEmpty && flow.ticket == nil)
 }
+
+@MainActor @Test func confirmationCoversAlternateLabels() async {
+    for label in ["Remove", "Move to Bin", "Confirm", "Overwrite", "替换原文件", "提交订单"] {
+        let (f, d) = make(page + [Element(99, "AXButton", [label], box(500, 700))])
+        await f.tell("点击" + label)
+        #expect(f.needsConfirmation && d.done.isEmpty, "\(label) \(f.message)")
+        await f.tell("确定")
+        #expect(d.done == ["press 99"])
+    }
+}
+
+@Test func returnInADestructiveSheetNeedsConfirmation() {
+    let sheet = Element(90, "AXSheet", ["Move to Bin?"], box(0, 0))
+    let submit = Plan(Action(.key, chord: Chord("return")))
+    #expect(submit.requiresConfirmation(in: Snapshot(1, [sheet])))
+    #expect(!submit.requiresConfirmation(in: Snapshot(2, page)))
+    let button = Element(91, "AXButton", ["OK"], box(50, 50))
+    #expect(Plan(Action(.press), button).requiresConfirmation(in: Snapshot(3, [sheet, button])))
+}

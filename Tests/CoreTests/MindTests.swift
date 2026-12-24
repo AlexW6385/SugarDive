@@ -568,3 +568,88 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
         #expect(d.done.count == done, "\(q) \(answer) \(d.done)")
     }
 }
+
+@MainActor @Test func contradictoryModelActionsAreBlocked() async {
+    for (words, reply, forbidden) in [
+        ("先暂停，然后声音调小一点", "key volumeup x1\nmore", "key 音量+"),
+        ("点稍后再看", "click 收藏", "press 6"),
+        ("帮我收藏这个", "click 稍后再看", "press 98"),
+        ("把那个声音再调大点", "key volumedown", "key 音量-"),
+        ("把屏幕再调暗一点", "key brightnessup", "key 亮度+"),
+        ("把这个往下翻翻吧", "scroll up", "scroll 0 -1 85"),
+    ] {
+        let button = Element(98, "AXButton", ["稍后再看"], box(400, 600))
+        let elements = page.filter { $0.id != 7 && !(words.contains("收藏") && $0.id == 6) }
+        let (f, d, m) = make([words: reply], words.contains("收藏") ? elements + [button] : elements)
+        await f.tell(words)
+        #expect(!d.done.contains(forbidden), "\(words) \(d.done)")
+        if reply.hasPrefix("click") {
+            #expect(!m.asked.isEmpty && d.done.isEmpty, "\(words) \(f.message)")
+        }
+    }
+    let (f, d, _) = make(["点稍后再看": "click 收藏"], page + [Element(98, "AXButton", ["稍后再看"], box(400, 600))])
+    await f.tell("点稍后再看")
+    #expect(d.done == ["press 98"])
+}
+
+@MainActor @Test func generatedTextPreservesThePayload() async {
+    for (words, answer) in [
+        ("帮我在这里写下订单号12345", "type 135"),
+        ("输入订单号12345", "type 1234"),
+        ("输入「明天不用开会」", "type 明天开会"),
+        ("输入「Hello, World!」", "type Hello World"),
+        ("搜索订单12345", "search 123"),
+    ] {
+        let (f, d, _) = make([words: answer])
+        await f.tell(words)
+        #expect(d.done.isEmpty, "\(words) \(d.done)")
+    }
+    let (f, d, _) = make(["输入订单号12345": "type 订单号12345"])
+    await f.tell("输入订单号12345")
+    #expect(d.done == ["type 4 订单号12345"])
+}
+
+@MainActor @Test func verifyGeneratedAddresses() async {
+    for address in ["example.org", "wikipedia.org.example.org", "wikipedia.org/other", "example.org/?q=abc"] {
+        let (f, d, _) = make(["看看维基百科": "go " + address])
+        await f.tell("看看维基百科")
+        #expect(d.done.isEmpty)
+    }
+    let (f, d, _) = make(["去那个新网站看看": "go example.org"])
+    await f.tell("去那个新网站看看")
+    #expect(d.done.isEmpty && f.needsConfirmation && f.message.contains("example.org"))
+    await f.tell("确定")
+    #expect(d.done == ["web example.org"])
+}
+
+@MainActor @Test func failedLaunchDoesNotRefreshThePreviousWindow() async {
+    let words = "到浏览器里瞅瞅有没有新消息"
+    let (f, d, m) = make([words: "open Safari\nmore", words + "【已做完：open Safari，画面没变】": "key cmd+r"])
+    d.echo = .silent
+    await f.tell(words)
+    #expect(d.done == ["open Safari"] && m.asked.count == 1)
+    #expect(f.phase == .idle && f.message.contains("没出现"))
+}
+
+@Test func explicitAddressesAndNamedSitesHaveDifferentScope() throws {
+    let page = try #require(Plan.address("https://github.com/AlexW6385/SugarDive"))
+    #expect(Plan.addressDecision(page, in: "打开 https://github.com/AlexW6385/SugarDive") == .allow)
+    #expect(Plan.addressDecision(page, in: "打开 GitHub") == .reject)
+    let home = try #require(Plan.address("github.com"))
+    #expect(Plan.addressDecision(home, in: "去 GitHub") == .allow)
+    #expect(Plan.addressDecision(home, in: "去 github.com.example.org") == .reject)
+    #expect(Plan.addressDecision(home, in: "去 mygithub") == .ask)
+}
+
+@Test func generatedCommandsRespectDirectionAndState() {
+    let up = Plan(Action(.key, chord: Chord("volumeup")))
+    #expect(!up.conflicts(with: "声音再调大点"))
+    #expect(!up.conflicts(with: "turn the volume up please"))
+    #expect(up.conflicts(with: "把蓝牙打开"))
+    #expect(up.conflicts(with: "lower the volume"))
+    let off = Element(99, "AXCheckBox", ["蓝牙"], box(20, 30), state: "0")
+    let toggle = Plan(Action(.press), off)
+    #expect(!toggle.conflicts(with: "打开蓝牙"))
+    #expect(toggle.conflicts(with: "关闭蓝牙"))
+    #expect(!Plan(Action(.web, text: "明天开会")).matchesContent(in: "搜索「明天不开会」"))
+}

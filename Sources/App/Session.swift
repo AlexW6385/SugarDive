@@ -56,9 +56,11 @@ import SwiftUI
             if flow.message.isEmpty, !AXIsProcessTrusted() { return "点麦克风开始。第一次要允许「辅助功能」" }
         }
         if flow.phase == .planning {
-            return flow.message.hasPrefix("第") && flow.message.contains("步 · ") ? flow.message : flow.activity + "…"
+            return flow.message.hasPrefix("第") && flow.message.contains("步 · ") ? flow.message : flow.progressPrefix + flow.activity + "…"
         }
-        return flow.message
+        if flow.phase == .preview && !flow.needsConfirmation { return flow.progressPrefix + "准备" + flow.message }
+        if flow.phase == .verifying { return flow.progressPrefix + "正在检查结果 · " + flow.message }
+        return flow.progressPrefix + flow.message
     }
     func stopTask() {
         flow.discardSpeech()
