@@ -93,7 +93,7 @@ The deciding test was 30 sentences in the voice of the person who uses it:
 | 2 | Somebody speaks again meanwhile | Throw the result away, keep the words | ✅ |
 | 3 | How long is a pause? | Think at 0.4 s, act at about 1 s | 🔶 |
 | 4 | Two languages | X-ASR | ✅ |
-| 5 | How much is remembered? | About 100 characters with marks of what was done | ✅ |
+| 5 | How much is remembered? | The last two requests with marks of what was done, for words that point back | ✅ |
 | 6 | How many controls does the model see? | 70 that never depend on the words, read ahead | 🔶 |
 | 7 | Two requests for one model | There is no second kind of request any more | ✅ |
 | 8 | The model does something odd | Do not block, correct | 🔶 |
@@ -126,7 +126,7 @@ Queueing the sentences would first do the wrong thing and then the right one. As
 
 ### 3. How long is a pause?
 
-A fixed time cuts long sentences in two, or makes short ones wait. Holding a key is exact but takes a hand. Letting the model judge every pause costs up to a second. The way out was to make a cut harmless: the text is not divided into sentences at all. The model always gets the last hundred characters, and `none` means "nothing to do yet". It was first called `wait`, which made the model think it had to do something later.
+A fixed time cuts long sentences in two, or makes short ones wait. Holding a key is exact but takes a hand. Letting the model judge every pause costs up to a second. The way out was to make a cut harmless: the text is not divided into sentences at all. Half a sentence stays in front of the next words for eight seconds, and `none` means "nothing to do yet". It was first called `wait`, which made the model think it had to do something later.
 
 ### 5. What is remembered
 
@@ -135,6 +135,8 @@ Five actions, four answers and two rules for forgetting them used to live in dif
 > 打开地图然后搜一下医院【已做完：open Maps，画面变了】
 
 The idea of writing the mark *into* what was said, at the place where it happened, replaced a history section, a goal and a list of remaining steps.
+
+The plan was to always keep the last hundred characters. On the real screen that meant seven finished requests in front of every new one, and the model lost sight of it: 搜索天气 only clicked the search field, and 点删除账户, where there was no such button, closed the window. Now there are at most two, and only for words such as 再, 不是 or 那个. Closing something also has to be said.
 
 ### 6. How many controls
 

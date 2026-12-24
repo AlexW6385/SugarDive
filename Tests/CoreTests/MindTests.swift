@@ -516,12 +516,12 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     t.saw("画面没变")
     #expect(t.text == "先收藏再分享【已做完：click 收藏，画面没变】")
     t.failed("click ?分享", "没找到", at: 2)
-    #expect(t.text(adding: "算了", at: 3).hasSuffix("【没做成：click ?分享，没找到】算了"))
+    #expect(t.text(adding: "再试一下", at: 3).hasSuffix("【没做成：click ?分享，没找到】再试一下"))
     // Half a sentence is only kept for a moment, and nothing for longer than ten minutes.
     t.begin("帮我把那个", at: 4)
-    #expect(t.text(adding: "关了", at: 6).hasSuffix("】帮我把那个关了"))
-    #expect(t.text(adding: "关了", at: 60) == "先收藏再分享【已做完：click 收藏，画面没变】【没做成：click ?分享，没找到】关了")
-    #expect(t.text(adding: "关了", at: 700) == "关了")
+    #expect(t.text(adding: "关了", at: 6) == "帮我把那个关了")
+    #expect(t.text(adding: "再试试", at: 60) == "先收藏再分享【已做完：click 收藏，画面没变】【没做成：click ?分享，没找到】再试试")
+    #expect(t.text(adding: "再试试", at: 700) == "再试试")
 }
 @MainActor @Test func speakingAgainStopsTheThinkingAndKeepsTheWords() async {
     let (f, d, m) = make(["帮我把那个弄一下": "click \(name(6))", "帮我把那个弄一下还有分享": "click 分享"])
@@ -554,7 +554,9 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
         t.begin(words, at: Double(i))
         t.did("click \(i)", at: Double(i))
     }
-    #expect(t.text(adding: "点五", at: 5) == "点三【已做完：click 2，画面变了】点四【已做完：click 3，画面变了】点五")
+    #expect(t.text(adding: "再点一下", at: 5) == "点三【已做完：click 2，画面变了】点四【已做完：click 3，画面变了】再点一下")
+    // A request of its own does not need them.
+    #expect(t.text(adding: "搜索天气", at: 5) == "搜索天气")
 }
 @MainActor @Test func nothingIsClosedUnlessSomebodySaysSo() async {
     for (q, answer, done) in [

@@ -658,7 +658,9 @@ extension Desk { public var report: String { get async { "" } } }
                     if spoken, mind != nil, Reader.freeText(text) {
                         progressing("正在思考下一步")
                         if let found = try await understood(text, w, epoch), case .act(let p) = found,
-                            [.type, .web].contains(p.action.op) || more && [.press, .focus].contains(p.action.op)
+                            [.type, .web].contains(p.action.op)
+                                // Going to a field first is fine for writing. Looking something up is one step.
+                                || more && [.press, .focus].contains(p.action.op) && Reader.search(text).isEmpty
                         {
                             trace("ROUTE the model: it knows best what to write")
                             proposedByModel = true

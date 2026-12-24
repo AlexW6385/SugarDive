@@ -69,7 +69,7 @@ Maps、Mail、Clock
 
 There are 15 actions: click, double, right, drag, type, key, scroll, search, go, slide, calc, open, quit, say and none. Places such as 右上 are only for the model to tell things apart. The coordinates stay in the program, which turns the name back into a point.
 
-What was said lately stays in front of the new words, up to about 100 characters with its marks, for ten minutes. That is how 不是这个 and 再大一点 make sense.
+When the words point back to something, as 不是这个 and 再大一点 do, the last two requests go in front of them with their marks. A request that stands on its own gets no history, because the model then tended to do the old thing again.
 
 ## Who decides what
 

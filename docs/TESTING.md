@@ -61,6 +61,8 @@ From the version of 2026-12-23, not repeated in full since: 70 of 81 steps in re
 
 **Two seconds that nobody could explain.** Requests took 4.7 s although the window was read ahead. The log with every prompt showed why: the two lists differed in one detail. Since then the detailed log writes down how many tokens were already known and how many were read.
 
+**Written tests cannot grow a history.** 72 requests looked fine one by one. In the first run on a real window, after seven requests in a row, the model repeated old ones and once closed the window. Each written request had come with at most one earlier one.
+
 **The clock was wrong, not the recognizer.** X-ASR seemed to need 1.6 s for the first word. Every recording began with the click of the space bar, which the measurement took for speech. With the app's own test for speech it is 0.84 s.
 
 **The test disturbed itself.** A check of the model measured two seconds for each answer on long windows. The app around it was reading the real screen at the same time and pushed the test window out of the memory of the model.

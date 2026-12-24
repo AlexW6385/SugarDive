@@ -36,9 +36,23 @@ struct Talk {
         turns[n].at = t
     }
     /// For the request that has begun.
-    var text: String { turns.map(Talk.line).joined() }
+    var text: String {
+        guard let last = turns.last else { return "" }
+        return Talk.before(last.words, Array(turns.dropLast())) + Talk.line(last)
+    }
     /// The same as if these words had just begun. They may still be spoken.
-    func text(adding words: String, at t: Double = now()) -> String { kept(t).map(Talk.line).joined() + words }
+    func text(adding words: String, at t: Double = now()) -> String { Talk.before(words, kept(t)) + words }
+    /// What came before only helps words that point back to it. In front of any other request it is a distraction,
+    /// and the model did the old thing again.
+    private static func before(_ words: String, _ past: [Turn]) -> String {
+        let k = key(words)
+        let refers = pointing.contains { $0.first!.han ? k.contains($0) : " \(k) ".contains(" \($0) ") }
+        return (refers ? past : past.suffix(1).filter(\.marks.isEmpty)).map(line).joined()
+    }
+    private static let pointing = [
+        "再", "继续", "接着", "还", "又", "刚", "这个", "那个", "它", "不是", "不对", "错", "对", "换", "另", "上一", "一点", "一些", "点儿", "恢复", "重新",
+        "again", "more", "that", "it", "this", "no", "not", "another", "instead", "back", "last", "wrong",
+    ]
     var lines: [String] { turns.filter { !$0.marks.isEmpty }.map(Talk.line) }
 
     private func kept(_ t: Double) -> [Turn] {
