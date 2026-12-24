@@ -23,6 +23,13 @@ for name in sys.argv[1:]:
               "min free %", min(int(r["free_pct"]) for r in rows),
               "max CPU %", max(float(r["cpu_pct"]) for r in rows),
               "swap start/delta/max delta MiB", swap[0], round(swap[-1]-swap[0]), round(max(swap)-swap[0]))
+        gpu = [float(r["gpu_system_pct"]) for r in rows if r.get("gpu_system_pct")]
+        if gpu:
+            print("whole GPU P50/P95 %", *quantiles(gpu))
+        for key in ("swapins", "swapouts"):
+            values = [int(r[key]) for r in rows if r.get(key)]
+            if values:
+                print(key, values[-1]-values[0], "pages")
         continue
     log = path.read_text()
     for label, expression in [

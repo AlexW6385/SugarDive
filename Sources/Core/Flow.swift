@@ -548,6 +548,7 @@ public enum Echo: Equatable, Sendable {
         let answer: String
         do {
             if let action = goal?.recovery(in: view) { answer = action }
+            else if Goal.loadFailed(w.snapshot) { return cancel("页面加载失败，未核实目标") }
             else { answer = try await mind.think(view, "最终目标：" + task.request) }
         }
         catch {

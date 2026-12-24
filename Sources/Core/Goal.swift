@@ -43,17 +43,49 @@ struct Goal {
             !$0.hidden && !$0.secure && $0.place == .window && $0.path.isEmpty &&
             ($0.role == "AXHeading" || $0.state == "selected")
         }.map(\.label)
-        guard !hasLaterTarget(than: proof, in: s) else { return nil }
+        guard !Self.loadFailed(s), !hasLaterTarget(than: proof, in: s),
+              !isPartialSuffix(proof) else { return nil }
         return candidates.first { key($0).contains(proof) && Goal.score(request, proof) > 0 }
     }
 
     private func hasLaterTarget(than proof: String, in s: Snapshot) -> Bool {
         let q = key(request)
-        guard let end = q.range(of: proof)?.upperBound else { return false }
-        return s.elements.contains {
-            $0.active && !$0.secure && !$0.hidden && $0.label.count >= 2 &&
-                q[end...].contains(key($0.label))
+        guard let range = q.range(of: proof) else { return false }
+        let before = q[..<range.lowerBound]
+        let after = q[range.upperBound...]
+        // English often puts the object before its container ("the details of ...").
+        let object = [" for ", " of ", " in ", " under "].compactMap {
+            before.range(of: $0, options: .backwards)?.lowerBound
+        }.max().map { before[..<$0] }
+        return s.elements.contains { element in
+            guard element.active, !element.secure, !element.hidden, element.label.count >= 2,
+                  element.state != "selected" else { return false }
+            let label = key(element.label)
+            return after.contains(label) || object?.contains(label) == true
         }
+    }
+
+    /// A bare category at the end of a compound noun is not sufficient evidence.
+    private func isPartialSuffix(_ label: String) -> Bool {
+        let q = key(request)
+        guard q.hasSuffix(label), label.count <= 3 else { return false }
+        let prefix = q.dropLast(label.count)
+        return !prefix.isEmpty && !["的", "里", "中", "到", "看", "找", "打开", "查看", "进入", "任务", " "]
+            .contains(where: prefix.hasSuffix)
+    }
+
+    static func loadFailed(_ s: Snapshot) -> Bool {
+        s.elements.contains { e in
+            guard !e.hidden, !e.secure, e.place == .window,
+                  [.button, .text].contains(e.kind), e.label.count <= 36 else { return false }
+            return networkError(key(e.label))
+        }
+    }
+
+    private static func networkError(_ name: String) -> Bool {
+        let failures = ["失败", "错误", "超时", "failed", "timeout", "error"]
+        let network = ["网络", "连接", "加载", "页面", "network", "connect", "load", "page"]
+        return network.contains(where: name.contains) && failures.contains(where: name.contains)
     }
 
     /// A changed title matching the final noun phrase is stronger than another model guess.
@@ -63,7 +95,7 @@ struct Goal {
         guard steps > 0, !lastTarget.isEmpty, title.count >= 2, title.count <= 64,
               previousTitle != s.title, title.contains(key(lastTarget)), !s.loading, !s.secret,
               !hasLaterTarget(than: title, in: s) else { return false }
-        return q.hasSuffix(title)
+        return q.hasSuffix(title) && !isPartialSuffix(title) && !Self.loadFailed(s)
     }
 
     /// Only retry an explicitly failed load, once. Never retry a transaction.
@@ -73,11 +105,8 @@ struct Goal {
             let e = $0.element
             guard e.kind == .button, !e.hidden else { return false }
             let name = key(e.label)
-            let failed = ["失败", "错误", "超时", "failed", "timeout", "error"]
-            let network = ["网络", "连接", "加载", "页面", "network", "connect", "load", "page"]
             let retry = ["重试", "刷新", "重新加载", "retry", "reload", "try again"]
-            return name.count < 36 && network.contains(where: name.contains)
-                && failed.contains(where: name.contains) && retry.contains(where: name.hasSuffix)
+            return name.count < 36 && Self.networkError(name) && retry.contains(where: name.hasSuffix)
         }
         guard options.count == 1 else { return nil }
         retryUsed = true

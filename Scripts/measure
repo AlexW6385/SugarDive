@@ -4,13 +4,15 @@ set -eu
 cd "$(dirname "$0")/.."
 mkdir -p Runs
 file="Runs/${1:-autonomous}-$(date +%Y%m%d-%H%M%S).csv"
-echo "unix,swap_MiB,free_pct,rss_KiB,cpu_pct" > "$file"
+echo "unix,swap_MiB,free_pct,rss_KiB,cpu_pct,gpu_system_pct,swapins,swapouts" > "$file"
 sample() {
   while true; do
     swap=$(sysctl -n vm.swapusage | awk '{print $6+0}')
     free=$(memory_pressure -Q | awk '/percentage/ {print $NF+0}')
     proc=$(ps -axo rss,pcpu,comm | awk '/\/(llama-server|SugarDive|replay)$/ {m+=$1;c+=$2} END {print m+0 "," c+0}')
-    echo "$(date +%s),$swap,$free,$proc" >> "$file"
+    gpu=$(ioreg -r -c IOAccelerator -l | awk -F '"Device Utilization %"=' 'NF>1 {print $2+0;exit}')
+    pages=$(vm_stat | awk '/^Swapins:/ {i=$2+0} /^Swapouts:/ {print i "," $2+0}')
+    echo "$(date +%s),$swap,$free,$proc,$gpu,$pages" >> "$file"
     sleep 1
   done
 }

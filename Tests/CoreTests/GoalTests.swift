@@ -175,3 +175,31 @@ import Testing
     await drain(f)
     #expect(f.message.hasSuffix("✓") && d.done == ["press 8"])
 }
+
+@Test func aFailedLoadAndCategorySuffixCannotBeProof() {
+    var g = Goal(request: "任务 找到模拟考试成绩")
+    let button = Element(1, "AXButton", ["成绩"], box(0, 0))
+    var s = world([button]).snapshot
+    let accepted = g.admit(Plan(Action(.press), button), in: s)
+    #expect(accepted)
+    s.title = "成绩"
+    #expect(!g.reached(s) && g.evidence(s, quote: "成绩") == nil)
+    s.title = "模拟考试成绩"
+    #expect(g.reached(s))
+    s.elements = [Element(2, "AXButton", ["网络错误，请重试"], box(0, 0))]
+    #expect(!g.reached(s) && g.evidence(s, quote: s.title) == nil)
+    let scene = Scene(World(s), goal: g.request)
+    #expect(g.recovery(in: scene) != nil)
+    #expect(g.recovery(in: scene) == nil)
+}
+
+@Test func theContainerIsNotTheRequestedObject() {
+    var g = Goal(request: "task Show the route for the shuttle bus")
+    let bus = Element(1, "AXButton", ["Shuttle bus"], box(0, 0))
+    var s = world([bus]).snapshot
+    let accepted = g.admit(Plan(Action(.press), bus), in: s)
+    #expect(accepted)
+    s.title = "Shuttle bus"
+    s.elements = [Element(2, "AXButton", ["Route"], box(0, 0))]
+    #expect(!g.reached(s) && g.evidence(s, quote: s.title) == nil)
+}
