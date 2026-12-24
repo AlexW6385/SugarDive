@@ -195,11 +195,48 @@ public enum Transcript {
     /// 打开 … Chrome only the name is missing. More than a hundred do not help.
     public static func expected(_ names: [String], apps: [String] = [], after phrase: String = "") -> [String]
     {
-        let short = names.filter { (1...14).contains($0.count) }
-        if Reader.bare(phrase) { return Array((apps.prefix(60) + short).prefix(100)) }
-        var all = Words.spoken
-        for app in apps.prefix(10) { all += ["切换到" + app, "打开" + app] }
-        for name in short { all += ["点" + name, name] }
-        return Array(all.prefix(100))
+        func valid(_ name: String) -> Bool {
+            (1...36).contains(name.count) && name.contains(where: \.isLetter)
+                && name.rangeOfCharacter(from: .controlCharacters) == nil
+        }
+        let labels = names.filter(valid)
+        let programs = apps.filter(valid)
+        var all = [String](), seen = Set<String>()
+        func add(_ value: String) {
+            if all.count < 100, seen.insert(value.lowercased()).inserted { all.append(value) }
+        }
+        if Reader.bare(phrase) {
+            for app in programs.prefix(60) { add(app) }
+            for label in labels { add(label) }
+            return all
+        }
+        // Keep some room for names that sort after a long list of ordinary labels.
+        for word in Words.spoken { add(word) }
+        for app in programs.prefix(10) { add("切换到" + app); add("打开" + app) }
+        for label in labels.filter({ $0.contains { $0.isASCII && $0.isLetter } }).prefix(10) { add(label) }
+        for app in programs.prefix(8) { add(app) }
+        for name in labels { add("点" + name); add(name) }
+        return all
+    }
+
+    /// Restore word boundaries only for known Latin app names after an explicit launch verb.
+    /// An alternative never overwrites the original transcript or changes dictated content.
+    public static func alternatives(_ versions: [String], apps: [String]) -> [String] {
+        guard !versions.isEmpty else { return [] }
+        var result = versions
+        for phrase in versions.prefix(4) {
+            guard let verb = ["打开", "启动", "切换到"].first(where: phrase.hasPrefix) else { continue }
+            let name = phrase.dropFirst(verb.count).trimmingCharacters(in: .whitespaces)
+            guard (3...48).contains(name.count),
+                name.allSatisfy({ $0.isASCII && ($0.isLetter || $0 == " ") }) else { continue }
+            let joined = name.lowercased().filter { $0 != " " }
+            guard joined.count >= 3 else { continue }
+            let matches = Set(apps.filter { $0.lowercased().filter { $0 != " " } == joined })
+            guard matches.count == 1, let app = matches.first, app.lowercased() != name.lowercased()
+            else { continue }
+            let candidate = verb + app
+            if !result.contains(candidate) { result.append(candidate) }
+        }
+        return result
     }
 }

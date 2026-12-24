@@ -200,8 +200,8 @@ public final class Microphone {
     }
     /// How often the microphone was opened, and what arrived since the last question.
     public func report() -> String {
-        defer { gate.count = .init() }
-        return "opened \(opened) times, \(gate.count), floor \(gate.background) \(gate.trace())"
+        let count = gate.takeCount()
+        return "opened \(opened) times, \(count), floor \(gate.background) \(gate.trace())"
     }
     private func take(_ buffer: AVAudioPCMBuffer) {
         let event = gate.take(buffer)
@@ -331,6 +331,7 @@ public final class Microphone {
     public func stop() {
         active = false
         next()
+        gate.discardRecording()
         close()
         failures = []
     }
@@ -341,7 +342,13 @@ final class VoiceGate: @unchecked Sendable {
     enum Event { case loud, onset, pause }
     /// What arrived so far, for checks.
     struct Count { var buffers = 0, steps = 0, loud = 0, power: Float = 0 }
-    var count = Count()
+    private var count = Count()
+    func takeCount() -> Count {
+        lock.withLock {
+            defer { count = Count() }
+            return count
+        }
+    }
     var background: Float { lock.withLock { floor } }
     /// The part that ended last was loud for long enough and without gaps, as speech is. Typing is not.
     var voiced: Bool { lock.withLock { spoken } }
@@ -349,7 +356,20 @@ final class VoiceGate: @unchecked Sendable {
     /// Pieces of sound since the microphone was opened, and the loudest moment.
     var sofar: (pieces: Int, peak: Float) { lock.withLock { (pieces, peak) } }
     private var pieces = 0, peak: Float = 0
-    func reset() { lock.withLock { (pieces, peak) = (0, 0) } }
+    /// A different input device may send fewer samples per step. A partial step from
+    /// the previous rate could otherwise leave the equality check in take unreachable.
+    func reset() {
+        lock.withLock {
+            clear()
+            ended = nil
+            (pieces, peak, sum, samples) = (0, 0, 0, 0)
+            (silence, spoke, total, length, top) = (0, 0, 0, 0, 0)
+            floor = 1e-5
+            latest = nil
+            count = Count()
+            steps = []
+        }
+    }
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recent = [AVAudioPCMBuffer](), waiting = false, floor: Float = 1e-5
@@ -366,7 +386,11 @@ final class VoiceGate: @unchecked Sendable {
     private var sum: Float = 0, samples = 0
     /// To find a problem: the loudness of every step from 0 (-70 dB) to 9, as a letter where it was taken for
     /// speech.
-    var tracing = false
+    private var tracingEnabled = false
+    var tracing: Bool {
+        get { lock.withLock { tracingEnabled } }
+        set { lock.withLock { tracingEnabled = newValue } }
+    }
     private var steps = [UInt8]()
     func trace() -> String {
         lock.withLock {
@@ -398,6 +422,9 @@ final class VoiceGate: @unchecked Sendable {
             ended = nil
             return e.sound
         }
+    }
+    func discardRecording() {
+        lock.withLock { ended = nil }
     }
     /// The loudness of the last step, for every fourth one.
     func reading() -> Float? {
@@ -437,15 +464,15 @@ final class VoiceGate: @unchecked Sendable {
             for i in 0..<Int(buffer.frameLength) {
                 sum += data[i] * data[i]
                 samples += 1
-                guard samples == step else { continue }
-                let power = sum / Float(step)
+                guard samples >= step else { continue }
+                let power = sum / Float(samples)
                 let bar = bar(power)
                 peak = max(peak, power)
                 count.steps += 1
                 count.loud += power > bar ? 1 : 0
                 count.power = max(count.power, power)
                 if count.steps % 4 == 0 { latest = power }
-                if tracing {
+                if tracingEnabled {
                     let level = power > 1e-9 ? max(0, min(9, Int((10 * log10(power) + 70) / 5))) : 0
                     steps.append(UInt8(level) + (power > bar ? 97 : 48))
                 }

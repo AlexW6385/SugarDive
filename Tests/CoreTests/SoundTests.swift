@@ -154,3 +154,34 @@ import Testing
     // 点一首歌 is one sound away from 下一首歌.
     #expect(taken == ["点一首歌: 下一首 ✓"], "\(taken.joined(separator: "\n"))")
 }
+
+@Test func speechHintsReserveRoomForLongMixedNames() {
+    let labels = (1...80).map { "列表项\($0)" } + ["Purple Planet Archive", "bad\nlabel"]
+    let hints = Transcript.expected(labels, apps: ["Atlas Studio", "atlas studio"])
+    #expect(hints.count <= 100)
+    #expect(hints.contains("Purple Planet Archive"))
+    #expect(hints.contains("打开Atlas Studio"))
+    #expect(Set(hints.map { $0.lowercased() }).count == hints.count)
+    #expect(!Transcript.expected(labels, after: "打开").contains("bad\nlabel"))
+}
+
+@Test func spacesCanChangeOnlyForAnUnambiguousSpokenAppName() {
+    let apps = ["Paper Plane", "SkyBook"]
+    #expect(Transcript.alternatives(["打开paperplane"], apps: apps) == ["打开paperplane", "打开Paper Plane"])
+    #expect(Transcript.alternatives(["切换到Sky Book"], apps: apps) == ["切换到Sky Book", "切换到SkyBook"])
+    #expect(Transcript.alternatives(["启动A BC"], apps: ["ABC", "AB C"]) == ["启动A BC"])
+    for phrase in ["输入Sky Book", "搜索paperplane", "打开Sky Book然后退出", "关闭paperplane", "打开PaperPlane!"] {
+        #expect(Transcript.alternatives([phrase], apps: apps) == [phrase])
+    }
+}
+
+@MainActor @Test func splitEnglishNameCanReachTheInstalledApp() async {
+    let desk = FakeDesk(world())
+    let flow = Flow(desk)
+    flow.warm()
+    for _ in 0..<12 where flow.apps.isEmpty { await Task.yield() }
+    #expect(flow.apps.contains("Visual Studio Code"))
+    flow.finish(["打开VisualStudio Code"])
+    for _ in 0..<4 { await flow.job?.value }
+    #expect(desk.done == ["open Visual Studio Code"])
+}
