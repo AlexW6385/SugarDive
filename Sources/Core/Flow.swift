@@ -22,7 +22,10 @@ public enum Echo: Equatable, Sendable {
     func settle(_ t: Ticket) async -> Echo
     /// Adds text that is only visible as pixels. Nil when that is not allowed or finds nothing.
     func readText(_ w: World) async throws -> World?
+    /// How the last read, check or action went, for tracing.
+    var report: String { get async }
 }
+extension Desk { public var report: String { get async { "" } } }
 
 /// One conversation: from words to a plan, a confirmation, an action and the next step.
 @MainActor public final class Flow {
@@ -119,6 +122,17 @@ public enum Echo: Equatable, Sendable {
     /// The last steps, for the model: the words, what was done, and where that led.
     private var context = TurnContext()
     public var diagnostic: (String) -> Void = { _ in }
+    /// Set while tracing. Gets everything that was seen and decided, including the text on screen.
+    public var detail: ((String) -> Void)?
+    private var traced = ""
+    private func trace(_ text: @autoclosure () -> String) { if let detail { detail(text()) } }
+    /// The same screen is written down only once.
+    private func traceScreen(_ w: World) {
+        guard detail != nil else { return }
+        let text = Trace.screen(w)
+        trace(text == traced ? "SCREEN unchanged" : text)
+        traced = text
+    }
     private var proposedByModel = false
     private var goal: Goal?
     private var paused: Goal?
@@ -222,6 +236,7 @@ public enum Echo: Equatable, Sendable {
         else { return }
         ahead?.answer.cancel()
         let scene = self.scene(world, query: words)
+        trace("AHEAD the model is asked about「\(words)」before the phrase is over")
         let answer = Task { try await mind.think(scene, words) }
         ahead = (words, scene, answer)
     }
@@ -237,6 +252,16 @@ public enum Echo: Equatable, Sendable {
     }
     /// What the model makes of the words, and what is left to do after it.
     private func decide(_ text: String, _ w: World) async throws -> (Outcome?, rest: String?) {
+        do {
+            let result = try await interpret(text, w)
+            trace("JUDGED the model's answer → \(Trace.outcome(result.0))\(result.rest.map { "\n  left to do:「\($0)」" } ?? "")")
+            return result
+        } catch {
+            trace("JUDGED no usable answer: \(error)")
+            throw error
+        }
+    }
+    private func interpret(_ text: String, _ w: World) async throws -> (Outcome?, rest: String?) {
         guard let mind else { throw Problem.unavailable }
         if let tab = Finder(w).behind(text) { return (.act(tab), "关闭标签页") }
         // The page may have moved on a little since the question was asked, which does not matter as long as the
@@ -246,6 +271,8 @@ public enum Echo: Equatable, Sendable {
         if early == nil { ahead?.answer.cancel() }
         ahead = nil
         var scene = current
+        trace(Trace.offered(scene, w))
+        trace(early == nil ? "MODEL asked now" : "MODEL uses the answer that was asked for ahead")
         let answer: String
         if let early {
             answer = try await early.answer.value
@@ -326,6 +353,7 @@ public enum Echo: Equatable, Sendable {
         let versions = Transcript.alternatives([heard] + others, apps: apps)
         // Recognition is less sure than the screen. Take the first version that makes sense here.
         let text = world.map { sensible(versions, $0) } ?? heard
+        trace("HEARD「\(text)」 of \(versions.count) versions: \(versions.joined(separator: " / "))")
         heard = ""
         others = []
         settled = false
@@ -361,6 +389,7 @@ public enum Echo: Equatable, Sendable {
         let original = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = spoken ? Reader.command(original) : original
         guard !text.isEmpty else { return }
+        trace("==== REQUEST「\(text)」 as heard「\(original)」 while \(gate.phase)")
         if Reader.stopTask(text) { cancel("已停止当前任务"); return }
         if ["你在干嘛","你在做什么","你在干什么","你现在在做什么"].contains(key(text)) {
             if gate.phase == .idle {
@@ -503,6 +532,7 @@ public enum Echo: Equatable, Sendable {
         let (first, more) = Reply.steps(text)
         if mind != nil, more == nil, Reader.siteSearch(first) == nil, Goal.matches(first) {
             goal = Goal(request: first)
+            trace("ROUTE a goal: the model picks one step after the other")
             ahead?.answer.cancel()
             ahead = nil
         }
@@ -538,6 +568,7 @@ public enum Echo: Equatable, Sendable {
                 try check(epoch)
                 let screen = w.snapshot
                 context.observe(screen)
+                traceScreen(w)
                 if !screen.secret, goal == nil {
                     let finder = Finder(w)
                     let k = key(text)
@@ -549,10 +580,12 @@ public enum Echo: Equatable, Sendable {
                         return
                     }
                     if let result = context.related(text, screen, question: Reader.question(text), trace: diagnostic) {
+                        trace("ROUTE rules: a button that belongs to the thing that was named")
                         present(result, w)
                         return
                     }
                     if let result = context.arithmetic(text, screen) {
+                        trace("ROUTE rules: sums on a calculator")
                         present(result, w)
                         return
                     }
@@ -566,6 +599,7 @@ public enum Echo: Equatable, Sendable {
                 if Reader.question(text) {
                     guard !w.snapshot.secret else { cancel("当前有密码框，已暂停读屏"); return }
                     guard let mind else { cancel("本地问答模型不可用"); return }
+                    trace("ROUTE a question: the model answers and does nothing")
                     progressing("正在组织回答")
                     do {
                         let screenQuestion = Reader.aboutScreen(text)
@@ -581,6 +615,7 @@ public enum Echo: Equatable, Sendable {
                         let scene = Scene(input, past: past.suffix(3).map { $0.words + " → " + $0.done } + context.dialogue, query: text, question: true)
                         let ocrCount = input.snapshot.elements.filter { $0.role == "OCR" }.count
                         diagnostic("question elements=\(screen.elements.count) partial=\(screen.partial) ocr=\(ocrCount) selected=\(scene.targets.count) text=\(scene.targets.filter { $0.element.kind == .text }.count)")
+                        trace(Trace.offered(scene, input))
                         let reply = try await mind.think(scene, text)
                         try check(epoch)
                         let step = try Step(reply)
@@ -596,6 +631,7 @@ public enum Echo: Equatable, Sendable {
                     return
                 }
                 if let search = Reader.siteSearch(text), goal == nil {
+                    trace("ROUTE rules: search on this site")
                     guard !w.snapshot.secret, let plan = Finder(w).siteSearch(search.query) else {
                         cancel("没有找到明确的站内搜索框，请先打开目标页面或点进搜索框")
                         return
@@ -613,6 +649,7 @@ public enum Echo: Equatable, Sendable {
                 }
                 var phrase = text
                 var (outcome, ask) = answer(text, w, guesses: mind == nil)
+                trace("RULES → \(Trace.outcome(outcome))")
                 // A page that still comes in may lack what was asked for, such as its search field.
                 let start = now()
                 var grew = start
@@ -632,6 +669,7 @@ public enum Echo: Equatable, Sendable {
                         return
                     }
                 }
+                trace(clear(outcome) ? "ROUTE rules: every word is explained" : "ROUTE the model: the rules are not sure")
                 if mind != nil, !clear(outcome) { progressing("正在思考下一步") }
                 if mind != nil, !clear(outcome), let found = try await understood(text, w, epoch) {
                     proposedByModel = true
@@ -715,6 +753,9 @@ public enum Echo: Equatable, Sendable {
         world = w
         if task.reached(w.snapshot) { return completeNavigation(w.snapshot.title) }
         let view = scene(w)
+        traceScreen(w)
+        trace(Trace.offered(view, w))
+        trace("GOAL「\(task.request)」 steps=\(task.steps) failures=\(task.failures) history: \(task.history.joined(separator: " ; "))")
         progressing("正在规划下一步")
         say("第\(task.steps + 1)步 · \(task.request.prefix(42))")
         let answer: String
@@ -735,6 +776,7 @@ public enum Echo: Equatable, Sendable {
             return cancel("本地模型未能给出下一步，已停下")
         }
         try check(epoch)
+        trace("GOAL next step: \(answer)")
         guard now() < task.deadline, let step = try? Step(answer), step.rest == nil else {
             return cancel("没有可靠的下一步，已停下")
         }
@@ -776,7 +818,11 @@ public enum Echo: Equatable, Sendable {
     private func understood(_ text: String, _ first: World, _ epoch: Int) async throws -> Outcome? {
         var w = first
         for again in [false, true] {
-            if again { w = try await desk.look(fresh: true, wide: false) }
+            if again {
+                w = try await desk.look(fresh: true, wide: false)
+                trace("RETRY on a fresh copy of the screen")
+                traceScreen(w)
+            }
             guard let (outcome, more) = try? await decide(text, w) else {
                 try check(epoch)
                 return nil
@@ -884,6 +930,7 @@ public enum Echo: Equatable, Sendable {
     }
     private func present(_ outcome: Outcome, _ w: World) {
         since = now()
+        if case .act = outcome {} else { trace("RESULT \(Trace.outcome(outcome))") }
         switch outcome {
         case .act(let p): run(p, w)
         case .choose(let list):
@@ -916,6 +963,7 @@ public enum Echo: Equatable, Sendable {
             ticket = t
             choices = []
             let generated = proposedByModel || goal != nil
+            trace("PLAN \(Trace.plan(p)), chosen by \(generated ? "the model" : "rules or the person")")
             let deletion = p.action.chord.map { ["delete", "forwarddelete"].contains($0.key) } == true
             let focused = s.get(s.focus)
             let searchReturn = p.action.chord?.key == "return" && p.action.chord?.mods.isEmpty == true
@@ -994,9 +1042,15 @@ public enum Echo: Equatable, Sendable {
         job = Task {
             do {
                 let fresh = try await desk.review(t)
+                if detail != nil {
+                    let report = await desk.report
+                    trace("CHECKED the target is still there. \(report)")
+                }
                 try gate.claim(t, fresh, allowed: true)
                 changed()
+                let begun = now()
                 try await desk.perform(t, lock)
+                trace("DONE「\(plan.words)」 in \(Int((now() - begun) * 1000)) ms")
                 try check(t.epoch)
                 acted = now()
                 recentActions = Array(recentActions.suffix(7)) + [plan.words]
@@ -1012,6 +1066,7 @@ public enum Echo: Equatable, Sendable {
                     return
                 }
                 let echo = await desk.settle(t)
+                trace("WINDOW \(echo) \(Int((now() - acted) * 1000)) ms after the action")
                 try check(t.epoch)
                 if case .waiting(let why) = echo { return cancel(why) }
                 if goal != nil, queued == nil {
@@ -1059,6 +1114,10 @@ public enum Echo: Equatable, Sendable {
                     say(echo == .silent ? "\(plan.words)，未核实效果" : "\(plan.words) ✓")
                 }
             } catch let p as Problem {
+                if detail != nil {
+                    let report = await desk.report
+                    trace("FAILED \(p) at \(plan.words). \(report)")
+                }
                 guard t.epoch == gate.epoch else { return }
                 queued = nil
                 if p == .stale, gate.phase == .preview, !lastPhrase.isEmpty, retries < 2 {

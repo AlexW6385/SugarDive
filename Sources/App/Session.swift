@@ -118,7 +118,8 @@ import SwiftUI
     // MARK: Finding problems
 
     private var log: FileHandle?, written = "", reported = 0.0, ticked = 0.0
-    func record(to path: String?) {
+    /// `detail` adds everything on screen, what the model reads and every decision. It is off unless asked for.
+    func record(to path: String?, detail: Bool = false) {
         let fm = FileManager.default
         let directory = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/SugarDive")
         do {
@@ -138,6 +139,11 @@ import SwiftUI
             log = handle
             mic.note = { [weak self] in self?.write("mic " + $0) }
             write("start " + stamp)
+            if detail {
+                flow.detail = { [weak self] in self?.write($0) }
+                engine.detail = { [weak self] in self?.write($0) }
+                write("FIXED INSTRUCTIONS of the model\n<<<\n\(Prompt.start)\n>>>")
+            }
         } catch { flow.say("会话日志无法创建，请检查磁盘空间和权限") }
     }
     func write(_ line: String) {

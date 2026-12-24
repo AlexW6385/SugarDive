@@ -154,6 +154,7 @@ import CoreAudio
         before = await desktop.changes
         return try await desktop.review(t)
     }
+    public var report: String { get async { await desktop.trace } }
     public func perform(_ t: Ticket, _ lock: Interlock) async throws {
         let a = t.plan.action
         try lock.check(t.epoch)

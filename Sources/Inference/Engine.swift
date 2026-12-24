@@ -116,6 +116,16 @@ import Foundation
 
     /// Whether it still reads what is on screen.
     public private(set) var busy = false
+    /// Set while tracing. Gets the whole text that the model reads and what it wrote.
+    public var detail: ((String) -> Void)?
+    private func trace(_ s: Scene, _ words: String) {
+        guard let detail else { return }
+        var text = Prompt.whole(s, words)
+        if text.hasPrefix(Prompt.start) {
+            text = "(the fixed instructions, written once at the start of this log)\n" + text.dropFirst(Prompt.start.count)
+        }
+        detail("MODEL INPUT \(text.count) characters, answers limited to \(s.targets.count) names\n<<<\n\(text)\n>>>")
+    }
     public func look(_ s: Scene) {
         guard state == .ready, reading?.scene != s else { return }
         reading?.task.cancel()
@@ -161,12 +171,19 @@ import Foundation
             "stream": true, "prompt": Prompt.whole(s, words), "n_predict": s.navigating ? 96 : 160, "temperature": 0, "cache_prompt": true,
             "grammar": s.grammar, "stop": ["<|im_end|>"],
         ]
+        trace(s, words)
         let start = now()
         let answer = try await completion(body, start: start)
         guard let text = answer["content"] as? String, answer["truncated"] as? Bool != true else {
             throw Problem.invalid
         }
         note("model 「\(words)」 → \(text), \(Engine.spent(answer, since: start))")
+        if let detail {
+            let t = answer["timings"] as? [String: Any]
+            func n(_ key: String) -> String { (t?[key] as? NSNumber).map { "\($0.intValue)" } ?? "?" }
+            detail(
+                "MODEL OUTPUT for「\(words)」\n<<<\n\(text)\n>>>\n  known already \(n("cache_n")) tokens, read \(n("prompt_n")) in \(n("prompt_ms")) ms, wrote \(n("predicted_n")) in \(n("predicted_ms")) ms, \(Int((now() - start) * 1000)) ms in all")
+        }
         return text
     }
     // Measure first content separately. Only a complete, validated response may reach the executor.

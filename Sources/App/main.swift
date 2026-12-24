@@ -36,10 +36,9 @@ final class Host: NSHostingView<Control> {
         }
         watch()
         let arguments = Array(CommandLine.arguments.drop { !$0.hasPrefix("--") })
-        if arguments.isEmpty || arguments.first == "--log" {
-            session.record(to: arguments.dropFirst().first)
-        }
-        if !arguments.isEmpty, arguments[0] != "--log" {
+        let plain = arguments.isEmpty || ["--log", "--trace"].contains(arguments[0])
+        if plain { session.record(to: arguments.dropFirst().first, detail: arguments.first == "--trace") }
+        if !plain {
             Task { await Check.run(arguments, session) }
         } else {
             panel.orderFrontRegardless()
