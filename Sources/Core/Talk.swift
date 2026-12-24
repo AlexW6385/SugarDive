@@ -88,6 +88,7 @@ extension Plan {
         case .quit, .hide: return "quit " + name
         case .key: return "key " + (action.chord?.written ?? "") + times
         case .type: return (action.submit ? "search " : "type ") + (action.text ?? "")
+        case .volume: return "volume " + (action.text ?? "") + "%"
         case .web: return (Plan.address(action.text ?? "") == nil ? "search " : "go ") + (action.text ?? "")
         case .slide: return "slide \(name) → \(action.text ?? "")"
         case .scroll:
@@ -98,10 +99,11 @@ extension Plan {
     }
     /// What somebody would notice after it.
     func effect(_ echo: Echo) -> String {
+        if echo == .silent { return "画面没变" }
         let k = action.chord?.key ?? ""
+        if action.op == .volume { return "音量已核实" }
         if ["volumeup", "volumedown", "mute", "unmute"].contains(k) { return "音量变了" }
         if ["brighter", "darker"].contains(k) { return "亮度变了" }
-        if echo == .silent { return "画面没变" }
         return action.op == .type && !action.submit ? "字打上了" : "画面变了"
     }
 }

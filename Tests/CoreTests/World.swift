@@ -94,6 +94,7 @@ func short(_ p: Plan) -> String {
     case .scroll: out = "scroll \(a.scroll!.x) \(a.scroll!.y) \(a.scroll!.percent)"
     case .key: out = "key \(a.chord!.symbol)"
     case .type: out = "type \(p.target?.id ?? 0) \(a.text!)\(a.submit ? " ↩" : "")"
+    case .volume: out = "volume " + a.text!
     case .web: out = "web \(a.text!)"
     case .slide: out = "slide \(p.target!.id) \(a.text!)"
     case .drag: out = "drag \(p.target!.id) \(p.to!.id)"

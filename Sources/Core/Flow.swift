@@ -84,6 +84,10 @@ extension Desk { public var report: String { get async { "" } } }
     private var talk = Talk()
     /// The step the model asked for, in its own words, and whether it wants to see the screen again after it.
     private var chosen: String?, more = false
+    private var openedApps = Set<String>()
+    private var previousModelAction: String?
+    private var repeatTabPID: Int32?
+    private var tabSequenceInterrupted = false
     /// Words whose request was stopped because the person went on speaking.
     private var held: (words: String, at: Double)?
     /// More steps than this are a loop and not a request.
@@ -144,7 +148,9 @@ extension Desk { public var report: String { get async { "" } } }
             trace("INTERRUPTED, somebody speaks again")
             cancel("")
             if !first.isEmpty { held = (first, t) }
-        case .executing, .verifying: (rest, more) = (nil, false)
+        case .executing, .verifying:
+            tabSequenceInterrupted = true
+            (rest, more) = (nil, false)
         default: break
         }
     }
@@ -258,7 +264,10 @@ extension Desk { public var report: String { get async { "" } } }
         guard let mind, let world, !world.snapshot.secret, !Reader.bare(words), held == nil,
             !Reply.noise(words), [.idle, .verifying].contains(gate.phase)
         else { return }
-        let whole = talk.text(adding: Reader.command(words))
+        let command = Reader.command(words)
+        guard !Reader.feedback(command), Reader.tabCount(command) == nil, Reader.volume(command) == nil,
+              !Reader.quitFront(command), !Reader.question(command) else { return }
+        let whole = talk.text(adding: command)
         guard ahead?.words != whole else { return }
         ahead?.answer.cancel()
         let scene = self.scene(world, query: words)
@@ -388,7 +397,8 @@ extension Desk { public var report: String { get async { "" } } }
         trace("HEARD「\(text)」 of \(versions.count) versions: \(versions.joined(separator: " / "))")
         // They went on speaking before the first half was done, so both halves are one request.
         var whole = false
-        if let first = held, now() - first.at < 20, Reply.of(text) == .request, !Reader.stopTask(text), !Reader.question(text) {
+        if let first = held, now() - first.at < 20, Reply.of(text) == .request,
+           !Reader.feedback(Reader.command(text)), !Reader.stopTask(text), !Reader.question(text) {
             text = Transcript.join([[first.words], [text]])[0]
             whole = true
         }
@@ -432,6 +442,12 @@ extension Desk { public var report: String { get async { "" } } }
         let text = spoken ? Reader.command(original) : original
         guard !text.isEmpty else { return }
         trace("==== REQUEST「\(text)」 as heard「\(original)」 while \(gate.phase)")
+        if Reader.feedback(text) {
+            lastPhrase = ""
+            repeatTabPID = nil
+            cancel("已停下，请说下一步要做什么")
+            return
+        }
         if Reader.stopTask(text) { cancel("已停止当前任务"); return }
         if ["你在干嘛","你在做什么","你在干什么","你现在在做什么"].contains(key(text)) {
             if gate.phase == .idle {
@@ -454,6 +470,7 @@ extension Desk { public var report: String { get async { "" } } }
             return
         }
         if Reader.question(text) {
+            repeatTabPID = nil
             cancel("")
             start(text)
             return
@@ -510,7 +527,12 @@ extension Desk { public var report: String { get async { "" } } }
             let had = ticket != nil || !choices.isEmpty
             cancel(had ? "那是哪一个？说位置或名字" : "请再说一次")
             return
+        case .again(let n) where repeatTabPID != nil && n == 1 && now() - acted < 60:
+            begin("新建标签页", spoken: false, versions: [], repeatIn: repeatTabPID)
+            return
         case .again(let n) where !lastPhrase.isEmpty:
+            previousModelAction = nil
+            openedApps.removeAll()
             (goal, rest, more, stepNumber) = (nil, nil, false, 0)
             talk.begin(lastPhrase)
             start(lastPhrase, times: n)
@@ -572,7 +594,11 @@ extension Desk { public var report: String { get async { "" } } }
         }
         begin(text, spoken: spoken, versions: versions)
     }
-    private func begin(_ text: String, spoken: Bool, versions: [String]) {
+    private func begin(_ text: String, spoken: Bool, versions: [String], repeatIn: Int32? = nil) {
+        repeatTabPID = nil
+        tabSequenceInterrupted = false
+        previousModelAction = nil
+        openedApps.removeAll()
         paused = nil
         goal = nil
         talk.begin(text)
@@ -591,10 +617,10 @@ extension Desk { public var report: String { get async { "" } } }
         (rest, more) = (tail, false)
         stepNumber = 0
         retries = 0
-        start(first, spoken: spoken, versions: tail == nil && !versions.isEmpty ? versions : [first])
+        start(first, spoken: spoken, versions: tail == nil && !versions.isEmpty ? versions : [first], repeatIn: repeatIn)
     }
     /// `again` is another look at the screen for the same request, which only the model can do.
-    private func start(_ text: String, times: Int = 1, spoken: Bool = false, versions: [String] = [], again: Bool = false) {
+    private func start(_ text: String, times: Int = 1, spoken: Bool = false, versions: [String] = [], again: Bool = false, repeatIn: Int32? = nil) {
         // The target on offer, so that 另一个 can leave it out.
         let offered = ticket?.plan
         received = now()
@@ -617,7 +643,9 @@ extension Desk { public var report: String { get async { "" } } }
                     if case .drag = $0 { return true } else { return false }
                 }
                 let explicitSearch = Reader.search(text).first
-                let review = TurnContext.contextual(text) || Reader.question(text) || explicitSearch != nil
+                let count = Reader.tabCount(text)
+                let question = Reader.question(text)
+                let review = count != nil || repeatIn != nil || TurnContext.contextual(text) || question || explicitSearch != nil
                 var w = try await desk.look(fresh: !first || review, wide: wide)
                 try check(epoch)
                 for _ in 0..<12 where again && w.snapshot.loading {
@@ -637,9 +665,42 @@ extension Desk { public var report: String { get async { "" } } }
                     present(found, world ?? w)
                     return
                 }
-                if !screen.secret, goal == nil {
+                if !screen.secret, question {
+                    _ = context.related(text, screen, question: true, trace: diagnostic)
+                }
+                if !screen.secret, goal == nil, !question {
                     let finder = Finder(w)
                     let k = key(text)
+                    if let pid = repeatIn {
+                        lastPhrase = text
+                        guard screen.pid == pid else { return cancel("应用已切换，请重新说明要做什么") }
+                        return run(Plan(Action(.key, chord: Chord("t", .command))), w)
+                    }
+                    if let percent = Reader.volume(text) {
+                        lastPhrase = text
+                        return run(Plan(Action(.volume, text: String(percent))), w)
+                    }
+                    if ["声音", "音量", "系统音量", "把音量", "把声音", "volume", "set volume"].contains(where: k.hasPrefix),
+                       ["百分之", "%", "％", "percent"].contains(where: text.contains) {
+                        return cancel("请说明 0 到 100 之间的整数音量百分比")
+                    }
+                    if Reader.quitFront(text) {
+                        lastPhrase = ""
+                        guard let app = w.front else { return cancel("没能确认当前应用") }
+                        return run(Plan(Action(.quit), app), w)
+                    }
+                    if let count {
+                        lastPhrase = ""
+                        guard (1...20).contains(count), let tabs = screen.readableTabs, tabs.count >= count,
+                              w.menu.elements.contains(where: { $0.chord == Chord("w", .command) && $0.enabled }) else {
+                            return cancel("无法核实标签页数量或关闭方式，已停下")
+                        }
+                        return closeTab(count, w)
+                    }
+                    if text.contains("输入一下说"), !Reader.typing(text).isEmpty {
+                        lastPhrase = text
+                        return present(finder.resolve(text), w)
+                    }
                     if ["退出","退出去","退出一下","关掉这个","退出这个"].contains(k) {
                         if screen.elements.contains(where: { !$0.hidden && ["AXSheet","AXDialog","AXPopover"].contains($0.role) }) {
                             run(Plan(Action(.key, chord: Chord("escape"))), w)
@@ -647,7 +708,7 @@ extension Desk { public var report: String { get async { "" } } }
                         else { cancel("要退出哪个界面？退出应用请说应用名") }
                         return
                     }
-                    if let result = context.related(text, screen, question: Reader.question(text), trace: diagnostic) {
+                    if let result = context.related(text, screen, question: false, trace: diagnostic) {
                         trace("ROUTE rules: a button that belongs to the thing that was named")
                         present(result, w)
                         return
@@ -681,7 +742,7 @@ extension Desk { public var report: String { get async { "" } } }
                         return
                     }
                 }
-                if Reader.question(text) {
+                if question {
                     guard !w.snapshot.secret else { cancel("当前有密码框，已暂停读屏"); return }
                     guard let mind else { cancel("本地问答模型不可用"); return }
                     trace("ROUTE a question: the model answers and does nothing")
@@ -1065,7 +1126,28 @@ extension Desk { public var report: String { get async { "" } } }
                     ? "现在没有要确认的" : "没找到「\(miss.name)」。说「显示编号」可以按编号选")
         }
     }
+    private func modelAction(_ plan: Plan, _ screen: Snapshot) -> String {
+        "\(screen.window)|\(Goal.signature(screen))|\(plan.step)|\(String(describing: plan.target?.rect))"
+    }
+
+    private func closeTab(_ remaining: Int, _ w: World) {
+        var p = Plan(Action(.key, chord: Chord("w", .command)))
+        p.tabsRemaining = remaining
+        run(p, w)
+    }
+
     private func run(_ p: Plan, _ w: World) {
+        if p.closes || p.action.op == .quit || p.action.chord == Chord("q", .command) {
+            guard p.action.times == 1 else { return cancel("无法核实关闭次数，请说明要关闭几个标签页") }
+            more = false
+        }
+        if proposedByModel, stepNumber > 0, previousModelAction == modelAction(p, w.snapshot) {
+            return cancel("界面和操作都没变，已停止重复执行")
+        }
+        if proposedByModel, p.action.op == .open, let app = p.target,
+           openedApps.contains(app.label) {
+            return cancel("已打开「\(app.label)」，没有继续重复打开")
+        }
         do {
             if gate.phase != .planning { reset(.planning) }
             var s = w.snapshot
@@ -1146,6 +1228,8 @@ extension Desk { public var report: String { get async { "" } } }
                 gate.sent()
                 ticket = nil
                 last = plan
+                previousModelAction = proposedByModel ? modelAction(plan, t.snapshot) : nil
+                if plan.action.op == .open, let app = plan.target { openedApps.insert(app.label) }
                 world = nil
                 if goal == nil { talk.did(chosen ?? plan.step) }
 
@@ -1155,11 +1239,34 @@ extension Desk { public var report: String { get async { "" } } }
                     goOn(next)
                     return
                 }
-                let echo = await desk.settle(t)
+                var echo = await desk.settle(t)
                 trace("WINDOW \(echo) \(Int((now() - acted) * 1000)) ms after the action")
                 try check(t.epoch)
                 if case .waiting(let why) = echo { return cancel(why) }
+
+                if echo != .silent, plan.action.times == 1,
+                   (plan.action.chord ?? plan.target?.chord) == Chord("t", .command) {
+                    repeatTabPID = t.snapshot.pid
+                } else { repeatTabPID = nil }
+                if let remaining = plan.tabsRemaining, queued == nil {
+                    guard let before = t.snapshot.readableTabs else { return cancel("无法核实标签页数量") }
+                    let after = try await desk.look(fresh: true, wide: false)
+                    try check(t.epoch)
+                    guard after.snapshot.pid == t.snapshot.pid, after.snapshot.window == t.snapshot.window,
+                          let tabs = after.snapshot.readableTabs, tabs.count == before.count - 1 else {
+                        return cancel("未核实标签页减少一个，已停止关闭")
+                    }
+                    echo = .changed
+                    guard !tabSequenceInterrupted else { return cancel("已停止关闭标签页") }
+                    if remaining > 1 {
+                        stepNumber += 1
+                        return closeTab(remaining - 1, after)
+                    }
+                }
                 if goal == nil { talk.saw(plan.effect(echo)) }
+                if echo == .silent, queued == nil, plan.action.op == .volume {
+                    return cancel("未能核实系统音量，请检查输出设备")
+                }
                 if echo == .silent, queued == nil, more || rest != nil || goal != nil || !quiet(plan) {
                     return cancel(opening ? "\(plan.words)，但它一直没出现" : "\(plan.words)，但没看到窗口有反应")
                 }
@@ -1206,6 +1313,8 @@ extension Desk { public var report: String { get async { "" } } }
                     rest = after
                     stepNumber += 1
                     start(first)
+                } else if plan.tabsRemaining != nil {
+                    say("已核实关闭指定的标签页 ✓")
                 } else {
                     say(echo == .silent ? "\(plan.words)，未核实效果" : "\(plan.words) ✓")
                 }
@@ -1216,6 +1325,10 @@ extension Desk { public var report: String { get async { "" } } }
                 }
                 guard t.epoch == gate.epoch else { return }
                 queued = nil
+                if plan.tabsRemaining != nil || plan.closes || plan.action.op == .quit || plan.action.chord == Chord("q", .command) {
+                    return cancel("未核实关闭结果，已停止")
+                }
+                if plan.action.op == .volume { return cancel("当前输出设备无法设置或核实音量") }
                 if p == .stale, gate.phase == .preview, !lastPhrase.isEmpty, retries < 2 {
                     // It moved between showing and doing. Find it again and ask again.
                     retries += 1

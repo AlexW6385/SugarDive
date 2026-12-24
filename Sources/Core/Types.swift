@@ -18,6 +18,8 @@ public enum Op: String, Sendable, CaseIterable {
     case press, doubleClick, rightClick, hover, focus, drag, scroll, type, key, open, quit, hide
     /// Goes to an address, or looks words up, in the browser that the person uses.
     case web
+    /// An absolute system output level expressed as an integer percentage.
+    case volume
     /// Puts a slider, such as the one of a video, to a share like 50% or to a time like 3:20.
     case slide
 }
@@ -236,6 +238,8 @@ public struct Action: Equatable, Sendable {
 public struct Plan: Equatable, Sendable {
     public var action: Action, target: Element?, to: Element?
     /// Every word was understood and the name matched exactly. Anything else is a guess.
+    /// Counted tab requests dispatch exactly one shortcut per verified snapshot.
+    public var tabsRemaining: Int?
     public var resetNumber = false
     public var seekSeconds: Double?
     public var sure: Bool
@@ -260,10 +264,18 @@ public struct Plan: Equatable, Sendable {
         ]
         guard target != nil || !needsTarget.contains(action.op), (to != nil) == (action.op == .drag),
             to == nil || to?.id != target?.id,
-            (action.text != nil) == [.type, .web, .slide].contains(action.op),
+            (action.text != nil) == [.type, .web, .slide, .volume].contains(action.op),
             (action.chord != nil) == (action.op == .key), (action.scroll != nil) == (action.op == .scroll),
             (1...60).contains(action.times)
         else { throw Problem.invalid }
+        if let count = tabsRemaining {
+            guard (1...20).contains(count), action.chord == Chord("w", .command), action.times == 1 else {
+                throw Problem.invalid
+            }
+        }
+        if action.op == .volume {
+            guard let value = Int(action.text ?? ""), (0...100).contains(value), action.times == 1 else { throw Problem.invalid }
+        }
         if let text = action.text {
             if action.op == .web || action.submit {
                 let value = text.trimmingCharacters(in: .whitespacesAndNewlines)

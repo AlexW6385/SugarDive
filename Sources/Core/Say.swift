@@ -55,6 +55,7 @@ extension Plan {
     /// The plan in one line, as the person would say it.
     public var words: String {
         func name(_ e: Element?) -> String { e.map { $0.label.isEmpty ? $0.called : "「\($0.label)」" } ?? "" }
+        if tabsRemaining != nil { return "关闭当前标签页" }
         let times = action.times > 1 ? " \(action.times) 次" : ""
         switch action.op {
         case .press:
@@ -80,6 +81,7 @@ extension Plan {
         case .type:
             let into = target.map { $0.label.isEmpty ? "" : "到\(name($0))" } ?? ""
             return "输入「\(action.text!)」\(into)\(action.submit ? "并回车" : "")"
+        case .volume: return "把系统音量设为\(action.text!)%"
         case .web: return "\(Plan.address(action.text!) == nil ? "上网搜" : "打开网址")「\(action.text!)」"
         case .slide: return "把\(name(target))调到 \(action.text!)"
         case .scroll:

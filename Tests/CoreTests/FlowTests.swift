@@ -510,3 +510,34 @@ extension Flow {
     let button = Element(91, "AXButton", ["OK"], box(50, 50))
     #expect(Plan(Action(.press), button).requiresConfirmation(in: Snapshot(3, [sheet, button])))
 }
+
+private func tabStrip(_ count: Int) -> [Element] {
+    (0..<count).map { i in
+        Element(i + 1, "AXTab", ["New Tab"], box(50 + Double(i) * 100, 20), state: i == 0 ? "1" : "0", parent: 10)
+    }
+}
+
+@MainActor @Test func closeTabsOneAtATime() async {
+    for q in ["两个标签页都删除", "把两个标签页都关掉", "关闭2个标签页", "close 2 tabs"] {
+        let (f, d) = make(tabStrip(3))
+        d.onPerform = { desk in desk.world = world(tabStrip(3 - desk.done.count)) }
+        await f.tell(q)
+        #expect(d.done == ["key ⌘W","key ⌘W"], "\(q) \(d.done) \(f.message)")
+    }
+    let (f, d) = make(tabStrip(3))
+    await f.tell("两个标签页都关掉")
+    #expect(d.done == ["key ⌘W"] && !f.message.contains("✓"))
+    let (g, e) = make(tabStrip(3))
+    e.onPerform = { desk in desk.world = world(tabStrip(2)); desk.world.snapshot.window = 2 }
+    await g.tell("关闭两个标签页")
+    #expect(e.done == ["key ⌘W"])
+}
+
+@Test func duplicateChromeStripsCountOnce() {
+    let tabs = tabStrip(3)
+    var shot = Snapshot(1, tabs)
+    shot.hidden = tabs.map { var t = $0; t.parent = 20; t.id += 10; return t }
+    #expect(shot.readableTabs?.count == 3)
+    shot.hidden.removeLast()
+    #expect(shot.readableTabs == nil)
+}

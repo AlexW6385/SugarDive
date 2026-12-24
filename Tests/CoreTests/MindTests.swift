@@ -653,3 +653,68 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     #expect(toggle.conflicts(with: "关闭蓝牙"))
     #expect(!Plan(Action(.web, text: "明天开会")).matchesContent(in: "搜索「明天不开会」"))
 }
+
+@MainActor @Test func observationsAndCorrectionsDoNotExecute() async {
+    for (q, reply) in [
+        ("你只关了一个呀", "key cmd+w x4"), ("不是没让你调低音量啊", "key volumedown"),
+        ("你看看现在是不是单曲循环", "key volumedown"), ("现在是不是静音", "key mute"),
+        ("把这个玩意给我关了", "key cmd+w x4"),
+    ] {
+        let (f, d, _) = make([q: reply])
+        await f.tell(q)
+        #expect(d.done.isEmpty, "\(q) \(d.done)")
+    }
+    let q = "你看看现在是不是单曲循环"
+    let (f, d, _) = make([q: "say 这里看不出播放模式"])
+    await f.tell(q)
+    #expect(d.done.isEmpty && f.message.contains("播放模式"))
+}
+
+@MainActor @Test func repeatTheLastTabOnce() async {
+    let (f, d, _) = make(["no new ta": "key cmd+t", "uh do it again": "open Chrome\nmore"])
+    await f.tell("no new ta")
+    await f.tell("uh do it again")
+    #expect(d.done == ["key ⌘T", "key ⌘T"], "\(d.done)")
+}
+
+@MainActor @Test func repeatedAppOpenStopsAndQuitAddressesTheApp() async {
+    let q = "瞅瞅有没有新的"
+    let (f, d, _) = make([q: "open Safari\nmore", q + "【已做完：open Safari，画面变了】": "open Safari\nmore",
+                          "不是这个App把这个App关掉": "key cmd+w x4"])
+    await f.tell(q)
+    #expect(d.done == ["open Safari"])
+    await f.tell("不是这个App把这个App关掉")
+    #expect(d.done == ["open Safari", "quit Google Chrome"], "\(d.done)")
+}
+
+@MainActor @Test func dictateHereKeepsTheLiteral() async {
+    let q = "嗯在这里输入一下说嗯你去看一下日志现在还是有些问题你看看是什么原因"
+    let (f, d, _) = make([:])
+    await f.tell(q)
+    #expect(d.done == ["type 4 你去看一下日志现在还是有些问题你看看是什么原因"], "\(d.done)")
+    await f.tell("输入「一下说嗯」")
+    #expect(d.done.last == "type 4 一下说嗯")
+}
+
+@MainActor @Test func exactVolumeBypassesTheModel() async {
+    let (f, d, _) = make(["音量调到百分之十": "scroll down"])
+    d.echo = .silent
+    await f.tell("音量调到百分之十")
+    #expect(d.done == ["volume 10"])
+    #expect(!f.message.contains("✓"))
+    #expect(Plan(Action(.key, chord: Chord("volumeup"))).effect(.silent) != "音量变了")
+    #expect(Reader.volume("把系统音量设为百分之五十五") == 55)
+    #expect(Reader.volume("set volume to 35%") == 35)
+    #expect(Reader.volume("音量调到百分之零") == 0)
+    #expect(Reader.volume("音量调到百分之一百") == 100)
+    #expect(Reader.volume("音量调到101%") == nil)
+    #expect(Reader.volume("输入音量调到10%") == nil)
+    #expect(Reader.volume("音量调到1.5%") == nil)
+}
+
+@MainActor @Test func unchangedScreenDoesNotGetTheSameClickTwice() async {
+    let q = "帮我把那个弄一下"
+    let (f, d, _) = make([q: "click 分享\nmore", q + "【已做完：click 分享，画面变了】": "click 分享\nmore"])
+    await f.tell(q)
+    #expect(d.done == ["press 8"] && f.message.contains("重复"))
+}

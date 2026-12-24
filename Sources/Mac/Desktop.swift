@@ -747,6 +747,12 @@ public actor Desktop {
         case .scroll: try scroll(a.scroll!, a.times, e, ref, t, check)
         case .slide: try slide(e!, ref, a.text!, t.nonce, check)
         case .key:
+            if plan.tabsRemaining != nil {
+                guard windowID == t.snapshot.window, let window,
+                      let current = element(AXUIElementCreateApplication(pid), "AXFocusedWindow"),
+                      CFEqual(current, window), element(current, "AXSheet") == nil,
+                      value(current, "AXModal") as? Bool != true else { throw Problem.stale }
+            }
             for _ in 0..<a.times {
                 try check()
                 try strike(a.chord!)
@@ -780,7 +786,7 @@ public actor Desktop {
                 try editing()
                 try strike(Chord("return"))
             }
-        case .open, .quit, .hide, .web: throw Problem.invalid
+        case .open, .quit, .hide, .web, .volume: throw Problem.invalid
         }
     }
     /// Types into the address field, which ⌘L reaches in every browser. `apart` opens a new tab for it.

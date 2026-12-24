@@ -2,6 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import Core
 import CoreAudio
+import AudioToolbox
 
 /// The Mac as the flow sees it: one place that joins the window, the menus, the apps and the names.
 @MainActor public final class Hands: Desk {
@@ -10,6 +11,7 @@ import CoreAudio
     public var only: pid_t?
     /// Why text on screen could not be read, for the check log.
     public private(set) var reading = ""
+    private var levelBefore: (ticket: UUID, device: AudioObjectID, level: Float?)?
     private var recent = [pid_t]()
     private var menuIndex: (pid: pid_t, count: Int, index: Index)?
     private var appIndex: (running: [String: URL], count: Int, front: pid_t?, index: Index, urls: [Int: URL])?
@@ -146,7 +148,7 @@ import CoreAudio
     }
     public func review(_ t: Ticket) async throws -> Plan {
         if let only {
-            guard t.snapshot.pid == only, front?.processIdentifier == only, t.plan.target?.place != .app,
+            guard t.plan.action.op != .volume, t.snapshot.pid == only, front?.processIdentifier == only, t.plan.target?.place != .app,
                 t.plan.action.op != .web || browser == front?.bundleURL,
                 t.plan.action.chord.map({ Media.keys[$0.key] == nil }) ?? true
             else { throw Problem.denied }
@@ -186,7 +188,15 @@ import CoreAudio
         case .web:
             try lock.check(t.epoch)
             try await browse(a.text!, t, lock)
+        case .volume:
+            guard let device = Media.speaker, let percent = Float(a.text ?? "") else { throw Problem.unavailable }
+            levelBefore = (t.nonce, device, Media.level(device))
+            try lock.check(t.epoch)
+            try Media.setLevel(percent / 100, on: device)
         case .key where Media.keys[a.chord!.key] != nil:
+            if let device = Media.speaker {
+                levelBefore = (t.nonce, device, Media.level(device))
+            }
             try lock.check(t.epoch)
             // One key does both. With nothing playing 暂停 would start the music, and 静音 said twice would
             // bring the sound back.
@@ -264,6 +274,25 @@ import CoreAudio
         return NSWorkspace.shared.runningApplications.first(where: same)
     }
     public func settle(_ t: Ticket) async -> Echo {
+        let action = t.plan.action
+        let key = action.chord?.key ?? ""
+        if action.op == .volume || ["volumeup", "volumedown", "mute", "unmute"].contains(key) {
+            guard let old = levelBefore, old.ticket == t.nonce else { return .silent }
+            for _ in 0..<12 {
+                guard !Task.isCancelled, old.device == Media.speaker else { return .silent }
+                if key == "mute" || key == "unmute" {
+                    if Media.muted == (key == "mute") { return .changed }
+                } else if let current = Media.level(old.device) {
+                    if action.op == .volume, let percent = Float(action.text ?? "") {
+                        if abs(current * 100 - percent) <= 0.5 { return .changed }
+                    } else if let prior = old.level, key == "volumeup" ? current > prior : current < prior {
+                        return .changed
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            return .silent
+        }
         switch t.plan.action.op {
         case .open:
             guard let action = appAction, action.ticket == t.nonce else { return .silent }
@@ -378,7 +407,24 @@ enum Media {
             $0 != 0
         }
     }
-    private static var speaker: AudioObjectID? {
+    private static var outputLevel: AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+            mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+    }
+    static func level(_ device: AudioObjectID) -> Float? {
+        var address = outputLevel, value: Float = 0
+        var size = UInt32(MemoryLayout<Float>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr else { return nil }
+        return value
+    }
+    static func setLevel(_ level: Float, on device: AudioObjectID) throws {
+        var address = outputLevel, value = level, writable: DarwinBoolean = false
+        guard (0...1).contains(value), device == speaker,
+              AudioObjectIsPropertySettable(device, &address, &writable) == noErr, writable.boolValue,
+              AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<Float>.size), &value) == noErr
+        else { throw Problem.unavailable }
+    }
+    static var speaker: AudioObjectID? {
         read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice)
     }
     private static func read(

@@ -261,6 +261,10 @@ public enum Reader {
                 // 写封信 and 写一句祝福 describe a text, they are not the text.
                 if verb == "写", "一个封篇段句首几两".contains(rest.first!) { return nil }
                 var text = rest
+                if verb == "输入", let intro = text.range(of: #"^一下[，, ]*说[，, ]*[嗯呃额]*[，, ]*"#,
+                    options: .regularExpression), intro.upperBound < text.endIndex {
+                    text.removeSubrange(intro)
+                }
                 var submit = false
                 if let r = text.range(
                     of:
@@ -274,7 +278,8 @@ public enum Reader {
                 where text.count > 2 && text.hasPrefix(a) && text.hasSuffix(b) {
                     text = String(text.dropFirst().dropLast())
                 }
-                return .type(text, field: field, submit: submit)
+                let here = field == "这" && raw.contains("在这里输入")
+                return .type(text, field: here ? "" : field, submit: submit)
             }
             if !asks.isEmpty { return asks }
         }
@@ -312,6 +317,10 @@ public enum Reader {
     }
 
     static func command(_ text: String) -> String {
+        if text.range(of: #"^(uh|um|erm)([ ,]+)(do it again|one more time)$"#,
+                      options: [.caseInsensitive, .regularExpression]) != nil {
+            return "do it again"
+        }
         let plain = text.replacingOccurrences(of: #"^([呃嗯额哎]+[，,、 ]*)+"#, with: "", options: .regularExpression)
         if let r = plain.range(of: #"^(不是.*?[，,]\s*)?只(?=搜|查找)"#, options: .regularExpression) {
             return String(plain[r.upperBound...])
@@ -326,7 +335,7 @@ public enum Reader {
 
     static func aboutScreen(_ text: String) -> Bool {
         let q = key(text)
-        return ["页面","屏幕","界面","窗口","看到","看见","评论","列举","这些","显示","可见","列表","这页","这里","这条","这段"].contains(where: q.contains)
+        return ["是不是","是否","页面","屏幕","界面","窗口","看到","看见","评论","列举","这些","显示","可见","列表","这页","这里","这条","这段"].contains(where: q.contains)
     }
 
     static func limitScreenClaim(_ text: String, reply: String) -> String {
@@ -344,6 +353,11 @@ public enum Reader {
     static func question(_ text: String) -> Bool {
         let k = key(text)
         if Sum.said(text) != nil { return false }
+        if ["是不是", "有没有", "是否", "能不能"].contains(where: k.contains),
+           typing(text).isEmpty && search(text).isEmpty,
+           ["你看看", "看看现在", "现在", "你看一下", "是不是", "是否", "当前"].contains(where: k.hasPrefix) {
+            return true
+        }
         if ["列举一下", "给我列出", "能读到", "看得见", "看不见吗","看得到吗","看到了吗","能看到吗","在哪儿","你看得到","你能看见"].contains(where: k.contains) { return true }
         if ["你打开哪","你点了哪","你刚才做了什么"].contains(where: k.hasPrefix) { return true }
         if ["请问", "我想问", "回答我", "告诉我", "为什么", "怎么", "如何", "什么是", "你能看到",

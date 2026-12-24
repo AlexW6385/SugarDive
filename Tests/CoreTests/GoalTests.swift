@@ -19,7 +19,7 @@ import Testing
 @MainActor private func drain(_ f: Flow) async {
     for _ in 0..<24 {
         await f.job?.value
-        if [.preview, .idle, .asking].contains(f.phase) { break }
+        if f.needsConfirmation || [.idle, .asking].contains(f.phase) { break }
     }
 }
 
