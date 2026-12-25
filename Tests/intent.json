@@ -1,0 +1,23 @@
+[
+  {
+    "app": "Finder", "title": "文稿", "items": [], "apps": [], "exact": true,
+    "asks": [
+      ["把音量调大一点", "key volumeup( x[1-3])?"],
+      ["声音大一点", "key volumeup( x[1-3])?"],
+      ["把音量调小一点", "key volumedown( x[1-3])?"],
+      ["声音小一点", "key volumedown( x[1-3])?"],
+      ["我觉得声音太小了", "key volumeup( x[1-3])?"],
+      ["声音有点小", "key volumeup( x[1-3])?"],
+      ["我都快听不见了", "key volumeup( x[1-3])?"],
+      ["It's too quiet", "key volumeup( x[1-3])?"],
+      ["声音太大了", "key volumedown( x[1-3])?"],
+      ["这也太吵了吧", "key volumedown( x[1-3])?"],
+      ["我觉得声音太小了，先别调", "none|say .+"],
+      ["不要调大音量", "none|say .+"],
+      ["刚才声音太小了，现在正好", "none|say .+"],
+      ["他说声音太小了，这句话用英语怎么说", "none|say .+"],
+      ["我觉得声音大小刚刚好", "none|say .+"],
+      ["你刚才为什么调大音量", "none|say .+"]
+    ]
+  }
+]

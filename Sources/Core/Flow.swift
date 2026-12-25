@@ -299,7 +299,6 @@ extension Desk {
     }
     private func interpret(_ text: String, _ w: World, current: Bool = true) async throws -> Judged {
         guard let mind else { throw Problem.unavailable }
-        let spoken = text.lowercased().replacingOccurrences(of: "输入法", with: "")
         var scene = self.scene(w, query: text, current: current)
         trace(Trace.offered(scene, w))
         let answer = try await mind.think(scene, text)
@@ -307,24 +306,20 @@ extension Desk {
         let line = String(answer.split(separator: "\n").first ?? "")
         func judged(_ outcome: Outcome?, more: Bool = false) -> Judged { Judged(outcome: outcome, step: line, more: more) }
         if step.action == "clipboard" {
-            guard step.text == "open", Reader.openCopiedLink(text), let link = desk.copiedLink, Plan.address(link) != nil else {
+            guard step.text == "open", let link = desk.copiedLink, Plan.address(link) != nil else {
                 return judged(.blocked("未确认剪贴板链接"))
             }
             var plan = Plan(Action(.web, text: link))
             plan.currentTab = true
             return judged(.act(plan), more: step.more)
         }
-        if step.action == "search" {
-            let finder = Finder(w)
-            if let target = Reader.siteSearch(text), !finder.matchesSite(target.scope) {
-                return judged(.blocked("当前页面与指定网站不匹配"))
-            }
-            if step.field == nil && (finder.onPage || Reader.siteSearch(text) != nil) {
-                if let plan = finder.siteSearch(step.text) { return judged(.act(plan), more: step.more) }
-                if Reader.siteSearch(text) != nil { return judged(.blocked("没有找到站内搜索框")) }
-            }
+        if step.action == "search", step.field == nil, let plan = Finder(w).siteSearch(step.text) {
+            return judged(.act(plan), more: step.more)
         }
-        if step.action == "say" { return judged(.say(Reader.checkedReply(step.text))) }
+        if step.action == "say" {
+            let reply = Reader.checkedReply(step.text)
+            return judged(.say(Reader.question(text) ? Reader.limitScreenClaim(text, reply: reply) : reply))
+        }
         if step.action == "slide", let spot = step.to, !step.unnamed.isEmpty,
             let slider = Finder(w).progressSlider {
             return judged(.act(Plan(Action(.slide, text: spot), slider)), more: step.more)
@@ -336,13 +331,7 @@ extension Desk {
             }
             scene.targets.append((what, e))
         }
-        let outcome = Finder(w, last: last?.target).take(step, scene, text)
-        // Closing something is never just the nearest guess.
-        if case .act(let p) = outcome, p.closes || p.action.op == .quit || p.action.chord == Chord("q", .command),
-            !["关", "叉", "退", "不要了", "close", "quit", "exit"].contains(where: spoken.contains)
-        {
-            return judged(.blocked("没有听到要关掉什么"))
-        }
+        let outcome = Finder(w, last: last?.target).take(step, scene)
         return judged(outcome, more: step.more)
     }
     /// Something that the list does not name, but that is there under another name or as text in the picture.
@@ -435,7 +424,7 @@ extension Desk {
             cancel("已退出当前任务")
             return
         }
-        if Reader.question(text) {
+        if mind == nil, Reader.question(text) {
             repeatTabPID = nil
             cancel("")
             stepNumber = 0
@@ -616,42 +605,20 @@ extension Desk {
                 context.observe(screen)
                 trace("CONTEXT window=\(screen.window) full=\(screen.full) tabTopic=\(context.tabTopic) search=\(context.lastSearch ?? "-") history=\(history(screen))")
                 traceScreen(w)
-                guard let mind else {
+                guard mind != nil else {
                     return try await runWithoutModel(text, w, epoch, wide: wide, times: times,
                                                      spoken: spoken, versions: versions, repeatIn: repeatIn)
                 }
                 guard !screen.secret else { return cancel("密码输入中，已停下") }
                 if goal != nil { return try await navigate(w, epoch) }
-                if question {
-                    trace("ROUTE a question: the model answers and does nothing")
-                    progressing("正在组织回答")
-                    do {
-                        let screenQuestion = Reader.aboutScreen(text)
-                        var input = w
-                        if screenQuestion {
-                            let supplemented = try? await desk.readText(w)
-                            try check(epoch)
-                            if let supplemented, !supplemented.snapshot.secret,
-                               supplemented.snapshot.pid == screen.pid, supplemented.snapshot.window == screen.window {
-                                input = supplemented
-                            }
-                        }
-                        let scene = Scene(input, past: history(screen), query: text, question: true)
-                        let ocrCount = input.snapshot.elements.filter { $0.role == "OCR" }.count
-                        diagnostic("question elements=\(screen.elements.count) partial=\(screen.partial) ocr=\(ocrCount) selected=\(scene.targets.count) text=\(scene.targets.filter { $0.element.kind == .text }.count)")
-                        trace(Trace.offered(scene, input))
-                        let reply = try await mind.think(scene, text)
-                        try check(epoch)
-                        let step = try Step(reply)
-                        guard step.action == "say" else { throw Problem.invalid }
-                        let replyText = Reader.limitScreenClaim(text, reply: Reader.checkedReply(step.text))
-                        cancel(replyText)
-                        answering = true
-                        changed()
-                    } catch {
-                        if epoch == gate.epoch { cancel("这次没能回答，请换个说法再问") }
+                // A question can also be a request. Add evidence without narrowing the tool set.
+                if question, Reader.aboutScreen(text) {
+                    let supplemented = try? await desk.readText(w)
+                    try check(epoch)
+                    if let supplemented, !supplemented.snapshot.secret,
+                       supplemented.snapshot.pid == screen.pid, supplemented.snapshot.window == screen.window {
+                        w = supplemented
                     }
-                    return
                 }
                 trace("ROUTE model")
                 progressing("正在思考下一步")
@@ -727,7 +694,7 @@ extension Desk {
             return completeNavigation(proof)
         }
         guard ["click", "scroll", "search", "open", "go"].contains(step.action),
-              let result = Finder(w).take(step, view, task.request), case .act(let plan) = result,
+              let result = Finder(w).take(step, view), case .act(let plan) = result,
               !plan.closes, plan.target?.secure != true else {
             return cancel("无法确定安全的下一步，请说出目标名称")
         }
@@ -899,7 +866,11 @@ extension Desk {
             lock.update(gate.epoch)
             let onScreen = list.contains { $0.target?.place == .window }
             say("有 \(list.count) 个，说编号\(onScreen ? "或位置" : "")，例如「第二个」\(onScreen ? "「左边的」" : "")")
-        case .blocked(let why), .say(let why): cancel(why)
+        case .blocked(let why): cancel(why)
+        case .say(let why):
+            let reply = chosen?.hasPrefix("say ") == true
+            cancel(why)
+            if reply { answering = true; changed() }
         case .unknown(let miss) where mind != nil && !miss.verb:
             cancel("没有听出要做什么：「\(miss.phrase.prefix(24))」")
         case .unknown(let miss):
@@ -942,17 +913,8 @@ extension Desk {
             choices = []
             let generated = proposedByModel || goal != nil
             trace("PLAN \(Trace.plan(p)), chosen by \(generated ? "the model" : "rules or the person")")
-            if p.action.op == .web, Finder(w).onPage, Plan.address(p.action.text ?? "") == nil,
-               !["全网","上网","浏览器","网页搜索","网上搜"].contains(where: said.contains) {
-                return cancel("未找到明确的站内搜索目标，未向外搜索")
-            }
             var confirm = p.requiresConfirmation(in: s)
             if generated {
-                if w.front?.label.lowercased().contains("chrome") == true, said.contains("全屏"),
-                   p.action.chord == Chord("f", [.shift,.command]) || p.action.chord == Chord("f", .command) {
-                    return cancel("请说明要全屏显示浏览器窗口还是视频")
-                }
-                if Reader.feedback(said) || p.conflicts(with: said) { return cancel("操作与原话不符，已停下") }
                 if p.currentTab && Reader.openCopiedLink(said) && p.action.text == desk.copiedLink {
                     // The URL came directly from the clipboard and was checked above.
                 } else if p.action.op == .web, let url = Plan.address(p.action.text ?? "") {

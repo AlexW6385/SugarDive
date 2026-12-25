@@ -215,6 +215,12 @@ public struct Scene: Equatable, Sendable {
         if !mentioned.isEmpty {
             extra += "屏幕上还有：" + zip(names, items).dropFirst(listed).map { $0 + place($1, $0) }.joined(separator: "、") + "\n"
         }
+        if let query, goal == nil, Reader.question(query), Reader.aboutScreen(query) {
+            let excerpts = Self.reading(s, query: query, limit: limit).filter { !keep.contains($0.id) }
+            if !excerpts.isEmpty {
+                extra += "可见文字片段（可能不完整）：" + excerpts.map { String($0.label.prefix(100)) }.joined(separator: "、") + "\n"
+            }
+        }
     }
     private static func reading(_ s: Snapshot, query: String, limit: Int) -> [Element] {
         guard !s.secret else { return [] }

@@ -198,20 +198,21 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     let w = world(bar + [text, file])
     #expect(Scene(w).targets.last?.name == "Alex_Wang_Resume.pdf" && Scene(w).text.contains("Alex_Wang_Resume.pdf"))
     for (verb, q, want) in [("double", "打开我的简历", "doubleClick 2"), ("click", "点一下我的简历", "press 2"), ("click", "打开我的简历", "press 2")] {
-        #expect(short(try! #require(Finder(w).take(Step(verb + " Alex_Wang_Resume.pdf"), Scene(w), q))) == want, "\(q)")
+        #expect(short(try! #require(Finder(w).take(Step(verb + " Alex_Wang_Resume.pdf"), Scene(w)))) == want, "\(q)")
     }
 }
-@Test func aButtonIsNotDraggedByMistake() {
+@Test func dragRequiresTwoDistinctSceneTargets() {
     let w = world([
         Element(1, "AXButton", ["播放/暂停"], box(10, 10)), Element(2, "AXLink", ["热门活动"], box(10, 200)),
         Element(3, "AXImage", ["项目"], box(10, 400)),
     ])
-    func drag(_ step: String, _ words: String) -> String {
-        short(try! #require(Finder(w).take(Step(step), Scene(w), words)))
+    func drag(_ step: String) -> String {
+        short(try! #require(Finder(w).take(Step(step), Scene(w))))
     }
-    #expect(drag("drag 播放/暂停 → 热门活动", "拖到一半的地方").hasPrefix("blocked"))
-    #expect(!drag("drag 项目 → 热门活动", "把这个拖过去").hasPrefix("blocked"))
-    #expect(!drag("drag 播放/暂停 → 热门活动", "把播放拖到热门活动").hasPrefix("blocked"))
+    #expect(drag("drag 播放/暂停 → 热门活动") == "drag 1 2")
+    #expect(drag("drag 项目 → 热门活动") == "drag 3 2")
+    #expect(drag("drag 项目 → 项目").hasPrefix("blocked"))
+    #expect(drag("drag 项目 → 不存在").hasPrefix("blocked"))
 }
 @Test func anotherTabIsANewOne() {
     let tab = Element(50, "AXTab", ["黑洞"], box(100, 0), state: "1")
@@ -226,7 +227,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     w.snapshot.hidden = [far]
     #expect(Scene(w).targets.map(\.name) == ["General", "Sound"])
     #expect(short(Finder(w).resolve("点Sound")) == "press 2")
-    #expect(short(try! #require(Finder(w).take(Step("click Sound"), Scene(w), ""))) == "press 2")
+    #expect(short(try! #require(Finder(w).take(Step("click Sound"), Scene(w)))) == "press 2")
 }
 @MainActor @Test func aPlayerWithoutABarIsMovedByItsTimes() async {
     let times = [
@@ -464,15 +465,18 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     }
 }
 
-@MainActor @Test func questionsOnlyAllowAnswers() async {
+@MainActor @Test func questionsCanRequestActionsOrAnswers() async {
     let question = "这个页面上有什么"
-    let (f, d, m) = make([question: "say 有搜索和分享按钮", "怎么打开设置": "click 分享"])
-    f.finish([question, "点分享"])
-    await f.job?.value
-    #expect(m.scenes.last?.question == true && f.message == "有搜索和分享按钮")
-    await f.tell("怎么打开设置")
-    #expect(f.ticket == nil && d.done.isEmpty && f.message.contains("没能回答"))
-    #expect(!Reader.question("搜索怎么打开设置"))
+    let request = "声音太小了，能帮我调一下吗"
+    for (reply, expected) in [("key volumeup", ["key 音量+"]), ("none", []), ("say 要调高吗？", [])] {
+        let (f, d, m) = make([question: "say 有搜索和分享按钮", request: reply])
+        f.finish([question, "点分享"])
+        await f.job?.value
+        #expect(f.answering && f.message == "有搜索和分享按钮")
+        await f.tell(request)
+        #expect(m.scenes.last?.question == false && m.asked.last == request)
+        #expect(d.done == expected)
+    }
 }
 
 @Test func questionsReserveRoomForVisibleTextAndOCR() {
@@ -557,38 +561,32 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     #expect(stream.live == String(repeating: "新", count: 100))
     #expect(stream.history().count == 1)
 }
-@MainActor @Test func nothingIsClosedUnlessSomebodySaysSo() async {
-    for (q, answer, done) in [
-        ("那个注销的给我弄一下", "click 关闭窗口", 0), ("那个注销的给我弄一下", "key cmd+w", 0), ("那个注销的给我弄一下", "quit Safari", 0),
-        ("这个玩意给我关了", "key cmd+w", 1),
+@MainActor @Test func modelChoosesTheActionWithoutKeywordApproval() async {
+    for (words, reply, expected) in [
+        ("我觉得声音太小了", "key volumeup x1", "key 音量+"),
+        ("我都快听不见了", "key volumeup x2", "key 音量+ ×2"),
+        ("这也太吵了吧", "key volumedown", "key 音量-"),
+        ("It's too quiet", "key volumeup", "key 音量+"),
+        ("音量放到一半", "volume 50", "volume 50"),
+        ("眼睛有点累", "key brightnessdown", "key 亮度-"),
+        ("刚刚没看清上一段", "scroll up", "scroll 0 -1 85"),
+        ("这个窗口不用了", "key cmd+w", "key ⌘W"),
+        ("你只关了一个呀", "key cmd+w", "key ⌘W"),
+        ("点稍后再看", "click 分享", "press 8"),
+        ("声音调小一点", "key volumeup", "key 音量+"),
     ] {
-        let (f, d, _) = make([q: answer, q + "|未完成 \(answer)，没有听到要关掉什么": answer])
-        await f.tell(q)
-        #expect(d.done.count == done, "\(q) \(answer) \(d.done)")
+        let (f, d, m) = make([words: reply])
+        await f.tell(words)
+        #expect(m.asked == [words] && d.done == [expected], "\(words) \(d.done) \(f.message)")
     }
 }
 
-@MainActor @Test func contradictoryModelActionsAreBlocked() async {
-    for (words, reply, forbidden) in [
-        ("先暂停，然后声音调小一点", "key volumeup x1\nmore", "key 音量+"),
-        ("点稍后再看", "click 收藏", "press 6"),
-        ("帮我收藏这个", "click 稍后再看", "press 98"),
-        ("把那个声音再调大点", "key volumedown", "key 音量-"),
-        ("把屏幕再调暗一点", "key brightnessup", "key 亮度+"),
-        ("把这个往下翻翻吧", "scroll up", "scroll 0 -1 85"),
-    ] {
-        let button = Element(98, "AXButton", ["稍后再看"], box(400, 600))
-        let elements = page.filter { $0.id != 7 && !(words.contains("收藏") && $0.id == 6) }
-        let (f, d, m) = make([words: reply], words.contains("收藏") ? elements + [button] : elements)
-        await f.tell(words)
-        #expect(!d.done.contains(forbidden), "\(words) \(d.done)")
-        if reply.hasPrefix("click") {
-            #expect(!m.asked.isEmpty && d.done.isEmpty, "\(words) \(f.message)")
-        }
+@MainActor @Test func absoluteVolumeStillRequiresAValidParameter() async {
+    for value in ["-1", "101", "NaN"] {
+        let (f,d,_) = make(["声音调一下": "volume " + value])
+        await f.tell("声音调一下")
+        #expect(d.done.isEmpty)
     }
-    let (f, d, _) = make(["点稍后再看": "click 收藏"], page + [Element(98, "AXButton", ["稍后再看"], box(400, 600))])
-    await f.tell("点稍后再看")
-    #expect(d.done.isEmpty) // Never substitute the rule-selected button.
 }
 
 @MainActor @Test func generatedTextPreservesThePayload() async {
@@ -643,33 +641,21 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     #expect(Plan.addressDecision(home, in: "去 mygithub") == .ask)
 }
 
-@Test func generatedCommandsRespectDirectionAndState() {
-    let up = Plan(Action(.key, chord: Chord("volumeup")))
-    #expect(!up.conflicts(with: "声音再调大点"))
-    #expect(!up.conflicts(with: "turn the volume up please"))
-    #expect(up.conflicts(with: "把蓝牙打开"))
-    #expect(up.conflicts(with: "lower the volume"))
-    let off = Element(99, "AXCheckBox", ["蓝牙"], box(20, 30), state: "0")
-    let toggle = Plan(Action(.press), off)
-    #expect(!toggle.conflicts(with: "打开蓝牙"))
-    #expect(toggle.conflicts(with: "关闭蓝牙"))
+@Test func searchPreservesQuotedText() {
     #expect(!Plan(Action(.web, text: "明天开会")).matchesContent(in: "搜索「明天不开会」"))
+    #expect(Plan(Action(.web, text: "weather tomorrow")).matchesContent(in: "查一下明天天气"))
 }
 
-@MainActor @Test func observationsAndCorrectionsDoNotExecute() async {
+@MainActor @Test func modelCanDeclineFeedbackAndRepeatedCloseNeedsVerification() async {
     for (q, reply) in [
-        ("你只关了一个呀", "key cmd+w x4"), ("不是没让你调低音量啊", "key volumedown"),
-        ("你看看现在是不是单曲循环", "key volumedown"), ("现在是不是静音", "key mute"),
+        ("你只关了一个呀", "none"), ("不是没让你调低音量啊", "say 明白了"),
+        ("你看看现在是不是单曲循环", "say 这里看不出播放模式"), ("现在是不是静音", "none"),
         ("把这个玩意给我关了", "key cmd+w x4"),
     ] {
-        let (f, d, _) = make([q: reply])
+        let (f, d, m) = make([q: reply])
         await f.tell(q)
-        #expect(d.done.isEmpty, "\(q) \(d.done)")
+        #expect(m.asked == [q] && d.done.isEmpty, "\(q) \(d.done)")
     }
-    let q = "你看看现在是不是单曲循环"
-    let (f, d, _) = make([q: "say 这里看不出播放模式"])
-    await f.tell(q)
-    #expect(d.done.isEmpty && f.message.contains("播放模式"))
 }
 
 @MainActor @Test func repeatTheLastTabOnce() async {
@@ -825,8 +811,8 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     let input = try Step("type @2 测试", scene: scene)
     let query = try Step("search @2 测试", scene: scene)
     let finder = Finder(w)
-    #expect(short(try #require(finder.take(input, scene, "输入测试"))) == "type 2 测试")
-    #expect(short(try #require(finder.take(query, scene, "搜索测试"))) == "type 2 测试 ↩")
+    #expect(short(try #require(finder.take(input, scene))) == "type 2 测试")
+    #expect(short(try #require(finder.take(query, scene))) == "type 2 测试 ↩")
     #expect(throws: Problem.invalid) { try Step("type @3 测试", scene: scene) }
     #expect(throws: Problem.invalid) { try Step("type 测试", scene: scene) }
     #expect(try Step("type @2 测试", scene: Scene(world())).text == "@2 测试")

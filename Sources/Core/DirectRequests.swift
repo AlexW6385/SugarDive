@@ -6,14 +6,6 @@ extension Reader {
             && ["复制","拷贝","剪贴板"].contains(where: text.contains)
     }
 
-    /// These are observations about an earlier action. Never pass them to the action model.
-    static func feedback(_ text: String) -> Bool {
-        let k = key(text)
-        return k.range(of: #"^(我觉得|我感觉)?(你|你的)?(这个)?(输入|打字|文字输入)限制(有点|好像|也|实在|太|很)*(严|严格|多|死板)(了|啊|呀)?$"#, options: .regularExpression) != nil
-            || k.range(of: #"^(不是|但是|可是|我|刚才|刚刚|你|又|并|啊|呀|哎)*(没让你|没有让你|没叫你|没说要|没要你|不是让你|只(关|开|点|删|做|打|调)了|怎么又|关多了|关少了|关错了|还没关|没关掉|没打开)"#, options: .regularExpression) != nil
-            || ["you only ", "i didnt ask", "i did not ask", "you werent supposed"].contains(where: k.hasPrefix)
-    }
-
     static func quitFront(_ text: String) -> Bool {
         key(text).range(of: #"^(不是这个(app|应用|软件))?(请|帮我|给我)?(把)?((这个|当前|当前的)(app|应用|应用程序|软件)(关掉|关闭|退出)|(关掉|关闭|退出)(这个|当前|当前的)(app|应用|应用程序|软件))(直接按q)?吧?$|^(quit|close) (this|the current) app$"#, options: .regularExpression) != nil
     }

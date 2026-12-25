@@ -1096,9 +1096,8 @@ public struct Finder: Sendable {
         return .act(plan)
     }
 
-    /// What the step means on this screen. It goes through the same checks as a phrase that was understood by
-    /// itself. Nil when the words were not meant for this Mac.
-    func take(_ s: Step, _ scene: Scene, _ words: String) -> Outcome? {
+    /// Resolve the model's chosen action against this scene without reinterpreting speech.
+    func take(_ s: Step, _ scene: Scene) -> Outcome? {
         func item(_ name: String?) -> Element? {
             guard let e = scene.targets.first(where: { $0.name == name })?.element else { return nil }
             // The window may have been read again since the model saw it.
@@ -1117,15 +1116,11 @@ public struct Finder: Sendable {
         case "hover": return go(.hover)
         case "volume":
             guard let n = Int(s.text), (0...100).contains(n) else { return .blocked("音量范围是 0 到 100") }
-            guard Reader.volume(words) == n else { return .blocked("未核实指定的音量百分比") }
             return .act(Plan(Action(.volume, text: String(n))))
         case "double": return go(.double)
         case "right": return go(.right)
         case "drag":
             guard let a = item(s.text), let b = item(s.to), a.id != b.id else { return .blocked(Finder.lost) }
-            // Nobody drags a button without saying so. A place such as 一半 is not another thing.
-            let named = (a.names + b.names).contains { Finder.shared(key(words), key($0)) >= 2 }
-            guard named || a.kind != .button else { return .blocked(Finder.lost) }
             return .act(Plan(Action(.drag), a, to: b))
         case "slide":
             guard let e = item(s.text), e.kind == .slider || e.role == "seen",
@@ -1139,9 +1134,6 @@ public struct Finder: Sendable {
             if let name = s.field {
                 guard let e = item(name), e.kind == .field, !e.secure, e.enabled, !e.hidden else {
                     return .blocked(Finder.lost)
-                }
-                if submit, Reader.siteSearch(words) != nil, addressed(e) || up(e, "AXToolbar") {
-                    return .blocked("目标不是站内搜索框")
                 }
                 return .act(Plan(Action(.type, text: s.text, submit: submit, harmless: submit && e.role == "AXSearchField"), e))
             }
