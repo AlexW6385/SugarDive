@@ -33,7 +33,11 @@ Real apps change, show dialogs and hold real data. [Lab](../Sources/Lab/main.swi
 
 Computer voices are far too clean, and all early speech numbers in this project came from ten of them. [`Tests/record.html`](../Tests/record.html) is one page for getting real ones: it shows a sentence, records it, and the space bar goes on to the next. Thirty sentences, ten Chinese, ten English and ten mixed, take about three minutes. At the end it saves a ZIP with the WAV files and `samples.json`, which `Scripts/check speech` reads directly. Nothing leaves the browser. The recordings themselves are not in this repository.
 
-## Present numbers
+## Current logic tests
+
+On 2026-12-25, `Scripts/swift test` passed all 169 tests. These cover program behavior. The model and real-window benchmarks below still need a new run after the change to model-driven desktop actions.
+
+## Historical baseline
 
 MacBook Air M2, 8 GB, 2026-12-24.
 
@@ -46,7 +50,7 @@ MacBook Air M2, 8 GB, 2026-12-24.
 | Lab, 21 steps on a real window | 21, 0.25 s from the words to the action |
 | Whole requests, the same 72 | 49: 37 of 48 with one step, 3 of 11 with several, 9 of 13 that should do nothing |
 
-The first-step numbers are the model alone. In the app, rules answer plain commands before it and put some of its slips right after it.
+The first-step scores measure the model alone. At the time, the app also handled some plain commands with rules. Ordinary desktop requests now go through the model.
 
 From the version of 2026-12-23, not repeated in full since: 70 of 81 steps in real apps, Lab included. Calculator and switching apps 9 of 9, writing 11 of 11, browser 9 of 9, op.gg 6 of 6, folders 4 of 7, settings 4 of 6, Bilibili 6 of 12.
 

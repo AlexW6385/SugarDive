@@ -110,6 +110,26 @@ import Foundation
                     let header = String(decoding: try file.read(upToCount: 128) ?? Data(), as: UTF8.self)
                     guard let key = header.components(separatedBy: "\n").first?.dropFirst(5).prefix(36),
                           UUID(uuidString: String(key)) != nil else { throw CocoaError(.fileReadCorruptFile) }
+                    // Refresh the viewer once for older archives, preserving every event block.
+                    let viewer = "<!-- \(key) -->\n" + LogReport.page.replacingOccurrences(of: "__TOKEN__", with: String(key))
+                    try file.seek(toOffset: 0)
+                    let head = try file.read(upToCount: viewer.utf8.count + 4096) ?? Data()
+                    let end = Data("</script>".utf8)
+                    if !head.starts(with: viewer.utf8), let boundary = head.range(of: end)?.upperBound {
+                        let tmp = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+                        defer { try? fm.removeItem(at: tmp) }
+                        guard fm.createFile(atPath: tmp.path, contents: Data(viewer.utf8), attributes: [.posixPermissions: 0o600])
+                        else { throw CocoaError(.fileWriteUnknown) }
+                        let out = try FileHandle(forWritingTo: tmp)
+                        defer { try? out.close() }
+                        try out.seekToEnd()
+                        try file.seek(toOffset: UInt64(boundary))
+                        while let chunk = try file.read(upToCount: 1 << 20), !chunk.isEmpty {
+                            try out.write(contentsOf: chunk)
+                        }
+                        try out.synchronize()
+                        guard rename(tmp.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+                    }
                     token = String(key)
                 } else {
                     let key = UUID().uuidString
@@ -163,6 +183,7 @@ header{position:sticky;top:0;background:var(--bg);padding:22px 0 15px;z-index:1;
 h1{font-size:20px;margin:0 auto 0 0}small,time{color:var(--sub)}time{font:13px/26px ui-monospace,monospace}
 button,input{font:inherit;border:1px solid var(--line);color:inherit;background:var(--card);border-radius:9px;padding:6px 12px}
 input{width:160px}button,summary{cursor:pointer}button:hover,summary:hover,b{color:var(--accent)}
+article.pause{background:color-mix(in srgb,var(--accent) 8%,transparent);border-radius:7px;margin:3px -8px 9px;padding:0 8px}
 article{display:grid;grid-template-columns:145px 1fr;align-items:baseline}
 section{border-left:1px solid var(--line);padding:10px 0 10px 20px;min-width:0;position:relative}
 section:before{content:'';position:absolute;left:-4px;top:19px;width:7px;height:7px;border-radius:50%;background:var(--accent)}
@@ -238,6 +259,7 @@ if(self!==top){
   const fragment=document.createDocumentFragment()
   for(const e of batch){
    const a=document.createElement('article'),d=new Date(e.time)
+   if(e.kind.startsWith('停顿'))a.className='pause'
    fragment.prepend(a)
    make(a,'time',String(d.getMonth()+1).padStart(2,'0')+'/'+String(d.getDate()).padStart(2,'0')+' '+d.toTimeString().slice(0,8)+'.'+String(d.getMilliseconds()).padStart(3,'0')).title=d.toLocaleString()
    const s=make(a,'section'),detail=e.body?make(s,'details'):null,h=detail?make(detail,'summary'):s

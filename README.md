@@ -75,7 +75,7 @@ Audio, screen content and transcripts stay on the Mac. Password fields are not r
 
 声音、屏幕内容和转写都留在本机，不读取密码框。会话日志持续追加到 `~/Library/Logs/SugarDive/history.log`，含转写和部分窗口文字，分享前请检查。
 
-用 Debug 构建、运行 `Scripts/trace.command` 或通过 `open SugarDive.app --args --debug` 启动后，点卡片日志按钮打开同目录的 `history.log.html`。时间轴自动更新，最新事件在上方。展开模型输入可查看上下文和完整提示词。浏览器限制自动更新时可直接刷新。`history.log.html.live.html` 只供页面读取最近更新。日志持续保留，包含转写和窗口内容，请注意本机磁盘占用和隐私。
+用 Debug 构建、运行 `Scripts/trace.command` 或通过 `open SugarDive.app --args --debug` 启动后，点卡片日志按钮打开同目录的 `history.log.html`。时间轴自动更新，最新事件在上方。语音停顿用浅色背景标出，方便从停顿处往上查看后续事件。展开模型输入可查看上下文和完整提示词。浏览器限制自动更新时可直接刷新。`history.log.html.live.html` 只供页面读取最近更新。日志持续保留，包含转写和窗口内容，请注意本机磁盘占用和隐私。
 
 ## License
 

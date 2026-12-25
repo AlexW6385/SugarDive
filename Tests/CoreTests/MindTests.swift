@@ -797,6 +797,11 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     first.add("模型原始输出 #1","</script><script>alert(1234)</script>")
     first.finish()
     let old = try Data(contentsOf: first.url)
+    // Simulate an older viewer while keeping the archive token and event bytes intact.
+    let viewer = String(decoding: old, as: UTF8.self)
+    #expect(viewer.contains("article.pause"))
+    try viewer.replacingOccurrences(of: "article.pause", with: "article.legacy")
+        .write(to: first.url, atomically: true, encoding: .utf8)
     let next = LogReport(url)
     next.record("listening off")
     try await next.save()
