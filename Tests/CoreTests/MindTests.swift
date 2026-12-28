@@ -547,6 +547,20 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     await f.tell("输入你好")
     #expect(d.done == before)
 }
+@Test func screenPreloadingFollowsSpeech() {
+    var window = PreloadWindow()
+    #expect(!window.active(at: 0))
+    window.heard(at: 1)
+    #expect(window.active(at: 1))
+    #expect(window.active(at: 20.9))
+    window.heard(at: 20.9)
+    #expect(window.active(at: 21))
+    #expect(!window.active(at: 41))
+    window.heard(at: 60)
+    #expect(window.active(at: 60))
+    #expect(!window.active(at: 80))
+}
+
 @Test func speechWindowCountsCharactersNotAnnotations() {
     var stream = SpeechWindow()
     stream.commit(String(repeating: "甲", count: 96))
@@ -559,7 +573,15 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     #expect(stream.history(excluding: stream.latest).first?.contains("已完成") == true)
     stream.commit(String(repeating: "新", count: 110))
     #expect(stream.live == String(repeating: "新", count: 100))
-    #expect(stream.history().count == 1)
+    #expect(stream.history().count == 3)
+    let english = "Please keep the entire first part of my request " + String(repeating: "abc ", count: 50)
+    stream.commit(english)
+    for n in 1...4 { stream.commit("第\(n)条") }
+    let preloaded = stream.history()
+    stream.commit("现在执行")
+    #expect(stream.history(excluding: stream.latest) == preloaded)
+    #expect(preloaded == ["「\(english)」", "「第1条」", "「第2条」", "「第3条」", "「第4条」"])
+    #expect(stream.history().count == 5 && stream.history().first == "「第1条」")
 }
 @MainActor @Test func modelChoosesTheActionWithoutKeywordApproval() async {
     for (words, reply, expected) in [
@@ -816,4 +838,57 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     #expect(throws: Problem.invalid) { try Step("type @3 测试", scene: scene) }
     #expect(throws: Problem.invalid) { try Step("type 测试", scene: scene) }
     #expect(try Step("type @2 测试", scene: Scene(world())).text == "@2 测试")
+}
+
+@Test func distinguishClaimsFromQuestions() {
+    for answer in ["收到，已执行。", "明白了，打开 Chrome 里的新标签页。", "抱歉。现在为您打开新标签页。", "Done.", "I've opened Chrome."] {
+        #expect(Reader.checkedReply(answer) != answer)
+    }
+    for answer in ["搜索框在上方", "点击刷新按钮即可", "要现在打开吗？", "我没有执行。", "请说明目标"] {
+        #expect(Reader.checkedReply(answer) == answer)
+    }
+}
+
+@MainActor @Test func anAcknowledgementCannotStandInForAnAction() async {
+    let q = "帮我打开一个标签页"
+    let (f, d, m) = make([q: "say 收到，已执行。"])
+    await f.tell(q)
+    #expect(m.asked == [q, q] && d.done.isEmpty)
+    #expect(f.message.contains("没有执行"))
+    await f.tell("继续")
+    let history = m.scenes.last?.historyForLog.joined() ?? ""
+    #expect(history.contains("未执行操作") && !history.contains("收到，已执行"))
+    #expect(!history.contains("请直接选工具"))
+}
+
+@MainActor @Test func correctedPlanGoesThroughNormalExecutionOnce() async {
+    let q = "open a new tab"
+    let (f, d, m) = make([q: "say 已为您打开新标签页。",
+        q + "|未完成 say，未执行操作。若要求操作，请直接选工具": "key cmd+t",
+        "你看到什么": "say 搜索框在上方"])
+    await f.tell(q)
+    #expect(d.done == ["key ⌘T"])
+    await f.tell("你看到什么")
+    #expect(m.scenes.last?.historyForLog.joined().contains("已执行 key cmd+t") == true)
+    await f.tell("好的谢谢")
+    #expect(m.scenes.last?.historyForLog.joined().contains("仅回复，未执行操作：搜索框在上方") == true)
+    #expect(d.done.count == 1)
+}
+
+@MainActor @Test func responseIsNotVerification() async {
+    let (f, d, m) = make(["打开新标签页": "key cmd+t"])
+    d.echo = .responded
+    await f.tell("打开新标签页")
+    #expect(f.message.contains("结果未核实") && !f.message.contains("✓"))
+    await f.tell("刚才做了什么")
+    #expect(m.scenes.last?.historyForLog.last?.contains("已执行 key cmd+t，窗口有响应，结果未核实") == true)
+    #expect(d.done == ["key ⌘T"])
+}
+
+@MainActor @Test func questionWithFalseClaimDoesNotTriggerAnActionRetry() async {
+    let q = "你刚才做了什么"
+    let (f, d, m) = make([q: "say 已经打开了网页。"])
+    await f.tell(q)
+    #expect(m.asked == [q] && d.done.isEmpty)
+    #expect(!f.message.contains("已经打开"))
 }

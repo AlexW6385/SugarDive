@@ -251,9 +251,9 @@ if(self!==top){
    make(box,'summary',label+' · '+text.length+' 字符')
    box.ontoggle=()=>{if(box.open&&box.childElementCount===1)make(box,'pre',text)}
   }
-  if(turn)part('用户消息',turn)
-  part('完整模型输入',prompt)
-  if(end>=0)part('输出格式',e.body.slice(end+marker.length))
+  if(turn)part('用户消息（下方提示词中的原文）',turn)
+  part('完整提示词（prompt）',prompt)
+  if(end>=0)part('输出限制（grammar，单独传入）',e.body.slice(end+marker.length))
  }
  function render(batch){
   const fragment=document.createDocumentFragment()

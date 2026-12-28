@@ -1,10 +1,27 @@
 import Foundation
 
-/// One user request and the attempts made for it. Earlier turns live in TurnContext.
+/// Only speech extends the period for speculative screen reads.
+public struct PreloadWindow {
+    public private(set) var lastVoice: Double?
+    public init() {}
+    public mutating func heard(at time: Double) { lastVoice = time }
+    public func active(at time: Double) -> Bool {
+        guard let lastVoice else { return false }
+        return time - lastVoice < 20
+    }
+}
+
+/// One user request and the attempts made for it. Earlier turns live in SpeechWindow.
 struct Talk {
     private(set) var id = UUID()
     private(set) var request = ""
+    private(set) var performed = false
     private(set) var steps: [String] = []
+    // A rejected answer was never shown or executed. Only the next decision needs the hint.
+    var rejectedReply = false
+    var progress: [String] {
+        rejectedReply ? steps + ["未完成 say，未执行操作。若要求操作，请直接选工具"] : steps
+    }
 
     mutating func begin(_ words: String, id: UUID) {
         self = Talk()
@@ -13,7 +30,8 @@ struct Talk {
     }
 
     mutating func did(_ step: String) {
-        steps.append("已执行 " + String(step.prefix(96)))
+        performed = true
+        steps.append("已执行 " + step)
     }
 
     mutating func saw(_ effect: String) {
@@ -26,35 +44,31 @@ struct Talk {
     }
 }
 
-/// ASR replaces its draft repeatedly. Pauses commit once, and only spoken characters
-/// count against the window. Labels and action results are separate annotations.
+/// Keep five complete prior utterances plus the request currently being decided.
+/// The live preview has a separate display limit.
 struct SpeechWindow {
     private struct Segment {
         let id: UUID
-        var words: String, status = ""
+        let words: String
+        var status = ""
         var line: String { "「\(words)」" + (status.isEmpty ? "" : "【\(status)】") }
     }
+    private static let historyLimit = 5
     private var segments = [Segment]()
     private var draft = ""
     var latest: UUID { segments.last?.id ?? UUID() }
     mutating func update(_ words: String) { draft = String(words.suffix(100)) }
     mutating func commit(_ words: String) {
-        update(words)
-        guard !draft.isEmpty else { return }
-        segments.append(Segment(id: UUID(), words: draft))
         draft = ""
-        var space = 100
-        for i in segments.indices.reversed() {
-            segments[i].words = String(segments[i].words.suffix(space))
-            space -= segments[i].words.count
-            if space == 0 { segments.removeFirst(i); break }
-        }
+        guard !words.isEmpty else { return }
+        segments.append(Segment(id: UUID(), words: words))
+        if segments.count > Self.historyLimit + 1 { segments.removeFirst() }
     }
     var live: String {
         String((segments.map(\.words).joined() + draft).suffix(100))
     }
     func history(excluding id: UUID? = nil) -> [String] {
-        segments.filter { $0.id != id }.map(\.line)
+        segments.filter { $0.id != id }.suffix(Self.historyLimit).map(\.line)
     }
     func containsSearch(_ value: String) -> Bool {
         segments.dropLast().contains { segment in
@@ -66,12 +80,18 @@ struct SpeechWindow {
     }
     mutating func mark(_ id: UUID, _ status: String) {
         guard let i = segments.lastIndex(where: { $0.id == id }) else { return }
-        segments[i].status = String(status.prefix(100))
+        segments[i].status = status
     }
-    mutating func remember(_ talk: Talk, result: String = "") {
-        var detail = talk.steps.suffix(2).joined(separator: "；")
-        if !result.isEmpty { detail = String(detail.prefix(52)) + (detail.isEmpty ? "" : "；") + result }
-        mark(talk.id, detail)
+    mutating func remember(_ talk: Talk, result: String = "", reply: Bool = false) {
+        var entries = talk.steps
+        if !result.isEmpty {
+            if reply {
+                entries.append((talk.performed ? "回复：" : "仅回复，未执行操作：") + result)
+            } else {
+                entries.append((talk.performed ? "结果：" : "未执行操作：") + result)
+            }
+        }
+        mark(talk.id, entries.joined(separator: "；"))
     }
 }
 

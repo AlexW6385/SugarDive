@@ -157,7 +157,7 @@ extension Desk {
     private func interrupt(_ t: Double) {
         switch gate.phase {
         case .planning:
-            speech.mark(talk.id, "已打断")
+            speech.remember(talk, result: "已打断")
             trace("INTERRUPTED " + talk.request)
             cancel("")
         case .executing, .verifying:
@@ -193,7 +193,7 @@ extension Desk {
         if let goal {
             return Scene(w, limit: 40, past: past, goal: goal.request, progress: Array(goal.history.suffix(5)))
         }
-        return Scene(w, limit: 26, past: past, query: query, progress: current ? talk.steps : [])
+        return Scene(w, limit: 26, past: past, query: query, progress: current ? talk.progress : [])
     }
     /// What is on screen, for the speech recognizer. Knowing the names makes them much easier to hear.
     public private(set) var labels = [String](), apps = [String]()
@@ -300,6 +300,7 @@ extension Desk {
     private func interpret(_ text: String, _ w: World, current: Bool = true) async throws -> Judged {
         guard let mind else { throw Problem.unavailable }
         var scene = self.scene(w, query: text, current: current)
+        if current { talk.rejectedReply = false }
         trace(Trace.offered(scene, w))
         let answer = try await mind.think(scene, text)
         let step = try Step(answer, scene: scene)
@@ -318,6 +319,12 @@ extension Desk {
         }
         if step.action == "say" {
             let reply = Reader.checkedReply(step.text)
+            if reply != step.text {
+                // Never feed an invented success back as evidence, or redo a dispatched action.
+                if talk.performed { return judged(.say("已尝试操作，请查看实际结果")) }
+                if Reader.question(text) { return judged(.say(reply)) }
+                return Judged(outcome: .blocked(reply), step: "say", more: false)
+            }
             return judged(.say(Reader.question(text) ? Reader.limitScreenClaim(text, reply: reply) : reply))
         }
         if step.action == "slide", let spot = step.to, !step.unnamed.isEmpty,
@@ -726,6 +733,11 @@ extension Desk {
         for again in [false, true] {
             if again {
                 w = try await desk.look(fresh: true, wide: false)
+                try check(epoch)
+                if w.snapshot.secret {
+                    clearSpeechHistory()
+                    return .blocked("密码输入中，已停下")
+                }
                 trace("RETRY on a fresh copy of the screen")
                 traceScreen(w)
             }
@@ -744,7 +756,8 @@ extension Desk {
             kept = outcome
             switch outcome {
             case .blocked(let why) where !again:
-                talk.failed(judged.step, String(why.prefix(16)))
+                if judged.step == "say" { talk.rejectedReply = true }
+                else { talk.failed(judged.step, String(why.prefix(16))) }
                 continue
             case .say where !again && judged.step.contains(" ?") && !judged.step.hasPrefix("say"):
                 talk.failed(judged.step, "没找到")
@@ -869,7 +882,7 @@ extension Desk {
         case .blocked(let why): cancel(why)
         case .say(let why):
             let reply = chosen?.hasPrefix("say ") == true
-            cancel(why)
+            end(why, reply: reply)
             if reply { answering = true; changed() }
         case .unknown(let miss) where mind != nil && !miss.verb:
             cancel("没有听出要做什么：「\(miss.phrase.prefix(24))」")
@@ -933,6 +946,7 @@ extension Desk {
     }
 
     private func ask(_ p: Plan) {
+        speech.remember(talk, result: "等待确认 " + p.step)
         say("要\(p.words)吗？\(rest.map { "然后\($0)。" } ?? "")说「确定」就做")
     }
 
@@ -1085,6 +1099,8 @@ extension Desk {
                     start(first)
                 } else if plan.tabsRemaining != nil {
                     say("已核实关闭指定的标签页 ✓")
+                } else if echo == .responded {
+                    say("\(plan.words)，窗口有响应，结果未核实")
                 } else {
                     say(echo == .silent ? "\(plan.words)，未核实效果" : "\(plan.words) ✓")
                 }
@@ -1171,11 +1187,13 @@ extension Desk {
 
     // MARK: Ending
 
-    public func cancel(_ note: String = "已取消") {
+    public func cancel(_ note: String = "已取消") { end(note, reply: false) }
+
+    private func end(_ note: String, reply: Bool) {
         if !note.isEmpty {
             trace("END " + note)
-            if gate.phase == .planning || gate.phase == .verifying {
-                speech.remember(talk, result: note)
+            if [.planning, .preview, .verifying].contains(gate.phase) {
+                speech.remember(talk, result: note, reply: reply)
                 trace("HISTORY " + speech.history().joined(separator: " ｜ "))
             }
         }

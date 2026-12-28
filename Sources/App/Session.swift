@@ -24,7 +24,14 @@ import SwiftUI
     private var nextCheck = 0.0, nextScan = 0.0
     private var asked = (question: UUID?.none, strength: Float(0))
     /// The last moment somebody spoke, for tests.
-    private(set) var lastVoice = 0.0
+    private var preload = PreloadWindow()
+    var lastVoice: Double { preload.lastVoice ?? 0 }
+    private var warming: Bool { listening && preload.active(at: now()) }
+
+    private func stopPreloading() {
+        preload = PreloadWindow()
+        engine.preloading = false
+    }
     /// Something can happen soon, so the clock has to run fast.
     var busy: Bool { listening || flow.phase != .idle }
     @Published private(set) var transcript = ""
@@ -98,11 +105,14 @@ import SwiftUI
                 trackingSpeech = true
                 timeline?.add("开始说话", "")
             }
+            preload.heard(at: now())
+            engine.preloading = true
             flow.warm()
         }
         mic.voice = { [weak self] in
-            self?.lastVoice = now()
-            self?.flow.voice()
+            guard let self, listening else { return }
+            preload.heard(at: now())
+            flow.voice()
         }
         mic.heard = { [weak self] text, final in
             guard let self, listening else { return }
@@ -110,8 +120,8 @@ import SwiftUI
             flow.hearing([text], settled: final)
         }
         mic.hints = { [weak self] in
-            guard let flow = self?.flow else { return "" }
-            return Transcript.hints(flow.labels, apps: flow.apps)
+            guard let self else { return "" }
+            return Transcript.hints(warming ? flow.labels : [], apps: flow.apps)
         }
         mic.names = { [weak self] in
             guard let flow = self?.flow else { return [] }
@@ -120,7 +130,7 @@ import SwiftUI
         mic.failed = { [weak self] why in
             self?.flow.discardSpeech()
             self?.listening = false
-            self?.engine.preloading = false
+            self?.stopPreloading()
             self?.level = 0
             self?.flow.say(why)
         }
@@ -143,7 +153,7 @@ import SwiftUI
             }
             if downloading { fresh = true }
             // What is on screen now is the first thing that it reads.
-            if listening, engine.state == .ready { flow.warm() }
+            if warming, engine.state == .ready { flow.warm() }
         }
     }
     private func refresh() {
@@ -240,19 +250,18 @@ import SwiftUI
         write("listening on")
         transcript = ""
         listening = true
-        engine.preloading = true
+        stopPreloading()
         engine.start()
         flow.say("")
         mic.start()
         updateSpeechStatus()
-        flow.warm()
     }
     func sleep() {
         trackingSpeech = false
         write("listening off")
         flow.discardSpeech()
         listening = false
-        engine.preloading = false
+        stopPreloading()
         level = 0
         mic.stop()
         objectWillChange.send()
@@ -280,14 +289,18 @@ import SwiftUI
         if listening, trackingSpeech, flow.heard.isEmpty, now() - lastVoice > 2, !mic.recognizing {
             trackingSpeech = false
         }
+        guard warming else {
+            if engine.preloading { stopPreloading() }
+            return
+        }
         // AX notifications are cheap; also rescan periodically for apps missing notifications.
-        if listening, flow.phase == .idle, !readingChanges, now() >= nextCheck {
+        if flow.phase == .idle, !readingChanges, now() >= nextCheck {
             nextCheck = now() + 0.25
             readingChanges = true
             Task {
                 defer { readingChanges = false }
                 let version = await hands.desktop.changes
-                guard listening, flow.phase == .idle, version != observedVersion || now() >= nextScan else { return }
+                guard warming, flow.phase == .idle, version != observedVersion || now() >= nextScan else { return }
                 observedVersion = version
                 nextScan = now() + 2
                 flow.warm()
@@ -297,8 +310,8 @@ import SwiftUI
     func arrived(_ app: NSRunningApplication) {
         flow.frontChanged()
         Task {
-            await hands.arrived(app)
-            if listening { flow.warm() }
+            await hands.arrived(app, preload: warming)
+            if warming { flow.warm() }
         }
     }
 }

@@ -65,7 +65,7 @@ Maps、Mail、Clock
 
 See [ToolSpec](Sources/Core/Tools.swift) for the standard tools. Places such as 右上 are only for the model to tell things apart. The coordinates stay in the program, which turns the name back into a point.
 
-SpeechWindow keeps the latest 100 transcript characters across pauses. Each pause commits a segment. Action results and interruptions are tracked separately. The current request goes last, in full, after earlier segments and the progress of this turn.
+SpeechWindow keeps five complete previous utterances. Only the live preview uses a 100-character limit. Each committed utterance carries its own action results, replies and interruptions. The current request goes last, in full, after earlier segments and the progress of this turn.
 
 ## Who decides what
 
@@ -80,7 +80,7 @@ SpeechWindow keeps the latest 100 transcript characters across pauses. Each paus
 
 ## Why it is fast enough
 
-While listening, a stable change to the window can start a prefill of the fixed instructions and screen information. Only the newest pending scene is kept. The foreground request waits for an active prefill to finish and sends the full prompt to the same slot. The backend reuses the matching token prefix. Check cache_n and prompt_n for each response to measure actual reuse.
+Starting the microphone loads the weights and fixed instructions. Speech onset triggers a screen read. Stable changes can trigger further prefills until 20 seconds after the last voice activity. During silence beyond that window, both periodic scans and speculative app-switch reads pause. Only the newest pending scene is kept. The foreground request waits for an active prefill to finish and sends the full prompt to the same slot. The backend reuses the matching token prefix. Check cache_n and prompt_n for each response to measure actual reuse.
 
 ## The parts
 

@@ -35,11 +35,11 @@ import AudioToolbox
         NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == getpid() ? nil : $0 }
     }
     /// Reads what will be needed for this app before anybody asks.
-    public func arrived(_ app: NSRunningApplication) async {
+    public func arrived(_ app: NSRunningApplication, preload: Bool) async {
         recent.removeAll { $0 == app.processIdentifier }
         recent.insert(app.processIdentifier, at: 0)
         recent = Array(recent.prefix(20))
-        guard app.processIdentifier != getpid(), AXIsProcessTrusted(),
+        guard preload, app.processIdentifier != getpid(), AXIsProcessTrusted(),
             only == nil || only == app.processIdentifier
         else { return }
         _ = await dictionary(app)
