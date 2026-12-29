@@ -207,8 +207,14 @@ public final class Microphone {
             }
         }
     }
+    private var flushing = false
+    public func finalizeSegment() {
+        guard recognizing, !flushing else { return }
+        flushing = true
+        finish()
+    }
     private func begin() {
-        guard active else { return }
+        guard active, !flushing else { return }
         serial += 1
         let id = serial
         let sound = speech.listen(hints()) { [weak self] text, over in self?.update(id, text, over) }
@@ -223,11 +229,19 @@ public final class Microphone {
         parts[id] = done && Reply.noise(text) ? nil : Part(sound: part.sound, text: text, done: done)
         let list = parts.sorted { $0.key < $1.key }.map(\.value)
         let whole = Transcript.join(list.map(\.text).filter { !$0.isEmpty }.map { [$0] }).first
-        if let whole { heard(whole, list.allSatisfy(\.done)) }
+        let final = list.allSatisfy(\.done)
+        if final && flushing {
+            flushing = false
+            // Release any onset queued while waiting for the final transcript.
+            _ = gate.close()
+        }
+        if let whole { heard(whole, final) }
+        else if final { heard("", true) }
         if whole == nil, done, gate.voiced { hint("Couldn’t make out the words. Try again.") }
     }
     /// The phrase is over. Whatever is said from now on belongs to the next one.
     public func next() {
+        flushing = false
         finish()
         strength = parts.filter { !$0.value.text.isEmpty }.compactMap { tops[$0.key] }.max() ?? 0
         tops = [:]

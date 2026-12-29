@@ -1,6 +1,31 @@
 import Foundation
 
 extension Reader {
+    /// Restrict only a complete, literal key request. Never take a letter from
+    /// dictation, a question, a negation or a longer sequence of instructions.
+    static func literalKey(_ words: String) -> String? {
+        let text = command(words).lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let desktop = #"^(?:(?:请|你|帮我|给我|直接)*(?:回到|返回|切回|显示|回)(?:一下)?(?:主屏幕|桌面)(?:吧|啊|呀)?|(?:please )?(?:show|go to|return to|go back to) (?:the )?(?:desktop|home screen))[。.!！]?$"#
+        if text.range(of: desktop, options: .regularExpression) != nil { return "f11" }
+        let prefix = #"^(?:(?:不是[，, ]*(?:我是说|我说|我的意思是)[，, ]*)?(?:请|你|帮我|给我|直接)*(?:按|摁)(?:一下|下|一次)?\s*(?:键盘(?:上)?(?:的)?)?|(?:please )?(?:press|hit|tap)\s+(?:the\s+)?(?:key\s+)?)\s*"#
+        guard let start = text.range(of: prefix, options: .regularExpression) else { return nil }
+        var name = String(text[start.upperBound...])
+            .replacingOccurrences(of: #"\s*(?:键|key)?(?:吧|呀)?[。!！]?$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        if name.count > 1 && name.last == "." { name.removeLast() }
+        let aliases = ["空格":"space", "回车":"return", "退格":"delete", "向前删除":"forwarddelete",
+                       "上方向":"up", "下方向":"down", "左方向":"left", "右方向":"right",
+                       "逗号":",", "句号":".", "斜杠":"/", "反斜杠":"\\", "分号":";", "减号":"-",
+                       "comma":",", "period":".", "slash":"/", "backslash":"\\", "semicolon":";", "equals":"="]
+        name = aliases[name] ?? name
+        if name.hasPrefix("f ") || ["forward delete","page up","page down"].contains(name) {
+            name = name.replacingOccurrences(of: " ", with: "")
+        }
+        guard !name.contains(" "), !name.contains("+"), let chord = Chord(written: name),
+              chord.mods.isEmpty, chord.key.count == 1 || Chord.spoken.contains(chord.key) else { return nil }
+        return chord.key
+    }
+
     static func openCopiedLink(_ text: String) -> Bool {
         key(text).range(of: #"^(请|帮我|给我|再|直接)*(去|打开|访问|前往|跳转到|转到|进入|去打开)(一下)?(这个|那个|我|你|刚才|刚刚|之前|已|复制|拷贝|过|好|了|剪贴板|里|上|的|网页)*(网址|链接|网页)(啊|吧|呀|呢)?$"#, options: .regularExpression) != nil
             && ["复制","拷贝","剪贴板"].contains(where: text.contains)

@@ -355,7 +355,6 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     f.warm()
     try? await Task.sleep(nanoseconds: 30_000_000)
     let t = now()
-    f.voice(at: t)
     f.hearing(["那个再来一页空白的"], settled: true, at: t)
     f.tick(t + 0.3)
     try? await Task.sleep(nanoseconds: 30_000_000)
@@ -932,8 +931,8 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 }
 
 @Test func everyAdvertisedToolHasMatchingGrammarAndParser() throws {
-    let scene = Scene(world(page), query: "按 F5")
-    let prompt = Prompt.whole(scene, "按 F5")
+    let scene = Scene(world(page), query: "有哪些快捷键和 F5")
+    let prompt = Prompt.whole(scene, "有哪些快捷键和 F5")
     for tool in ToolSpec.system + ToolSpec.pageTools(fieldCount: scene.inputFields.count) + ToolSpec.responses {
         #expect(prompt.contains(tool.help))
         #expect(scene.grammar.contains(tool.rule))
@@ -953,4 +952,36 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     #expect(Trace.observation(volume, .changed).contains("50%"))
     #expect(Trace.observation(volume, .silent).contains("not detected"))
     #expect(Trace.observation(Plan(Action(.key, chord: Chord("t", .command))), .responded) == "Window responded")
+}
+
+@Test func literalKeysAndDesktopHaveUnambiguousOutputs() throws {
+    for (q, expected) in [("press F","f"),("呃按一下f","f"),("按一下键盘F","f"),("press 7","7"),("按 F1","f1"),("你回到主屏幕吧","f11"),("show desktop","f11")] {
+        let s = Scene(world([]), query: q)
+        #expect(s.grammar == "root ::= \"key \(expected)\"")
+        guard case .act(let p) = Finder(world([])).take(try Step("key " + expected, scene: s), s) else {
+            Issue.record("Missing key action"); continue
+        }
+        #expect(p.action.chord == Chord(expected))
+    }
+    for q in ["不要按F", "press F?", "type F", "press F then go back", "不要回到主屏幕"] {
+        #expect(Reader.literalKey(q) == nil)
+    }
+    #expect(Reader.checkedReply("正在返回主屏幕。").contains("No action"))
+}
+
+@MainActor @Test func stableWordsFlushAudioBeforeDispatch() async {
+    let (f,d,m) = make(["按一下F":"key f"])
+    var flushed = false
+    f.recognizing = { true }
+    f.finalizeSpeech = { flushed = true }
+    f.hearing(["按一下"], at: 100)
+    f.tick(102.1)
+    #expect(flushed && m.asked.isEmpty)
+    f.recognizing = { false }
+    f.hearing(["按一下F"], settled: true, at: 102.2)
+    f.tick(102.4)
+    #expect(m.asked.isEmpty)
+    f.tick(104.4)
+    await f.job?.value
+    #expect(m.asked == ["按一下F"] && d.done == ["key F"])
 }

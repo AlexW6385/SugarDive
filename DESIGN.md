@@ -29,7 +29,7 @@ flowchart TD
 ```
 
 1. **Hear.** While it is quiet only the loudness is measured. Speech opens a part, which also gets the 0.8 s before it, so no first syllable is lost. X-ASR writes along, about every half second.
-2. **Notice the pause.** After 0.42 s of silence the recognizer gets two seconds of artificial silence at once, which makes it write the last words within 0.1 s. The request goes to the model when it has been quiet for 0.85 to 2 s, depending on how complete the sentence is.
+2. **Notice the pause.** After 0.42 s of silence the recognizer gets two seconds of artificial silence at once, which makes it write the last words within 0.1 s. The turn ends after 0.85 to 2 seconds of stable recognized words. If sound continues, the app requests the final transcript before acting.
 3. **Look.** A changed screen can trigger prefill. The actual cache hit depends on the shared prefix.
 4. **Choose.** Each ordinary request goes to the model. It can select a tool, answer, ask for clarification or decline to act.
 5. **Check and act.** The control is looked up again just before the click. If it moved, is covered or is gone, nothing is clicked. The mouse really moves there, so you can see it.

@@ -89,6 +89,7 @@ import SwiftUI
             self?.write("user " + text)
         }
         flow.recognizing = { [weak self] in self?.mic.recognizing == true }
+        flow.finalizeSpeech = { [weak self] in self?.mic.finalizeSegment() }
         flow.phraseEnded = { [weak self] in
             self?.trackingSpeech = false
             self?.mic.next()
@@ -112,10 +113,10 @@ import SwiftUI
         mic.voice = { [weak self] in
             guard let self, listening else { return }
             preload.heard(at: now())
-            flow.voice()
         }
         mic.heard = { [weak self] text, final in
             guard let self, listening else { return }
+            if text.isEmpty { flow.discardSpeech(); return }
             last = text
             flow.hearing([text], settled: final)
         }

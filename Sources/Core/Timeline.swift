@@ -200,7 +200,12 @@ extension LogReport {
    make(out,'small','Model output')
    make(out,'code',run.output.title)
   }
-  if(run.error)make(s,'strong',run.error.kind+' '+run.error.body)
+  if(run.error?.kind.startsWith('Cancelled')){
+   if(!run.row.results.some(takeover))make(s,'small','Request cancelled')
+  }else if(run.error)make(s,'strong',run.error.kind+' '+run.error.body)
+ }
+ function takeover(e){
+  return e.kind==='Reply'&&['Stopped when you took control','Cancelled when you took control'].includes(e.title)
  }
  function render(row){
   const a=document.createElement('article')
@@ -224,6 +229,7 @@ extension LogReport {
    for(const e of row.events){
     if(inputs.has(e)){model(s,inputs.get(e));continue}
     if(!row.results.includes(e))continue
+    if(takeover(e)){make(s,'small','Stopped when you took control');continue}
     if(e.kind==='Reply'&&row.runs.at(-1)?.output?.title==='say '+e.title)continue
     const line=make(s,'div');line.className='result'
     make(line,'b',e.kind);line.append(document.createTextNode(e.title))

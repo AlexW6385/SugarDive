@@ -105,7 +105,7 @@ extension Desk {
     private var rest: String?, stepNumber = 0, queued: String?, retries = 0
     private var asked: Ask?, last: Plan?, lastPhrase = "", grid: (CGRect, Int)?
     private var world: World?, looking: Task<Void, Never>?, running: UUID?
-    private var since = 0.0, lastVoice = 0.0, lastText = 0.0, complete = false, settled = false,
+    private var since = 0.0, lastText = 0.0, complete = false,
         others = [String]()
     public init(_ desk: Desk, mind: Mind) {
         self.desk = desk
@@ -116,11 +116,10 @@ extension Desk {
 
     // MARK: Speech
 
-    /// Sound above the background level. Used to notice the end of a phrase early.
-    public func voice(at t: Double = now()) { lastVoice = t }
+    /// Flush buffered audio before committing a stable partial transcript.
+    public var finalizeSpeech: () -> Void = {}
     /// The transcript so far, best version first. `settled` means that only new words can still change it.
     public func hearing(_ versions: [String], settled: Bool = false, at t: Double = now()) {
-        self.settled = settled
         guard let text = versions.first else { return }
         if Reply.noise(text) {
             guard !heard.isEmpty else { return }
@@ -133,16 +132,17 @@ extension Desk {
         }
         if text == heard {
             others = Array(versions.dropFirst())
+            if settled { tick(t) }
             return
         }
         if heard.isEmpty {
             warm()
             if Reply.of(text) == .request, !Reader.stopTask(text) { interrupt(t) }
         }
+        if heard.isEmpty || key(text) != key(heard) { lastText = t }
         speech.update(text)
         heard = text
         others = Array(versions.dropFirst())
-        lastText = t
         // A stop does not wait for the end of the phrase.
         if ([.stop, .cancel].contains(Reply.of(text)) || Reader.stopTask(text)), gate.phase != .idle {
             finish(reason: "Stop")
@@ -249,21 +249,20 @@ extension Desk {
     public func tick(_ t: Double = now()) {
         if let goal, t >= goal.deadline { cancel("Navigation timed out before reaching the destination") }
         if !heard.isEmpty {
-            let quiet = t - lastVoice
             let steady = t - lastText
             let typing = !Reader.typing(heard).isEmpty || !Reader.search(heard).isEmpty
             // An ASR segment or a successful prediction is not an end-of-turn signal.
             // Before the pause its last words are still missing.
             let wait = Reader.searchPrefix(heard) ? 2.0 : typing || Reader.bare(heard) ? 1.35 : complete ? 0.85 : 1.1
-            if quiet >= wait, steady >= 0.25 {
+            if steady >= wait {
                 if recognizing() {
-                    if quiet >= 4 {
+                    if steady >= 4 {
                         discardSpeech()
                         phraseEnded()
                         cancel("Couldn’t hear the full request. Try again.")
-                    }
-                } else if settled || steady >= 0.5 {
-                    finish(reason: String(format: "Pause %.2f s", quiet))
+                    } else { finalizeSpeech() }
+                } else {
+                    finish(reason: String(format: "Pause %.2f s", steady))
                 }
             }
         }
@@ -282,7 +281,6 @@ extension Desk {
         heard = ""
         others = []
         draft = nil
-        settled = false
         complete = false
         changed()
     }
@@ -383,7 +381,6 @@ extension Desk {
         let text = mind != nil || Reader.openCopiedLink(heard) ? heard : (world.map { sensible(versions, $0) } ?? heard)
         heard = ""
         others = []
-        settled = false
         draft = nil
         transcribed(text)
         phraseEnded()

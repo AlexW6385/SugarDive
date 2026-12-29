@@ -373,13 +373,12 @@ extension Flow {
         var t = 100.0
         f.phraseEnded = { ended = t }
         for p in parts {
-            f.voice(at: t)
             f.hearing([p], at: t + 0.15)
             t += 0.3
         }
         let last = t - 0.3
         while ended < 0, t < last + 5 {
-            if noise && t < last + 2 { f.voice(at: t) }
+            if noise && t < last + 2 { f.hearing([parts.last!], at: t) }
             f.tick(t)
             t += 0.02
         }
@@ -389,9 +388,9 @@ extension Flow {
     #expect(await time(["点", "点分享"]) >= 0.85)
     #expect(await time(["点", "点右边的"]) > 0.7)
     #expect(await time(["输入", "输入你好"]) > 0.8)
-    // The transcript lags behind the voice, so a word that is still being spoken must not be cut off.
-    #expect(await time(["点", "点分享"], noise: true) > 2.7)
-    #expect(await time(["点", "点分享"], noise: true) < 3.4)
+    // Repeated partials during background sound cannot keep the turn alive.
+    #expect(await time(["点", "点分享"], noise: true) >= 0.85)
+    #expect(await time(["点", "点分享"], noise: true) < 1.4)
     // A verb alone needs a name, even where it is a command as well, as 打开 and 退出 are.
     for verb in ["打开", "请打开", "退出", "关闭", "切换到", "搜索", "输入", "双击"] {
         #expect(await time([verb]) > 0.7, "\(verb)")
@@ -405,13 +404,12 @@ extension Flow {
     var ended = 0.0
     var t = 100.0
     f.phraseEnded = { ended = t }
-    f.voice(at: t)
     f.hearing(["点分享"], settled: true, at: t + 0.19)
-    while ended == 0, t < 101 {
+    while ended == 0, t < 101.5 {
         t += 0.02
         f.tick(t)
     }
-    #expect(ended - 100 >= 0.85 && ended - 100 < 1)
+    #expect(ended - 100.19 >= 0.85 && ended - 100.19 < 1)
 }
 @MainActor @Test func theScreenChoosesBetweenTranscripts() async {
     let (f, d) = make()
@@ -442,9 +440,7 @@ extension Flow {
 @MainActor @Test func pendingRecognitionNeverExecutesAnOldPrefix() async {
     let (f, d) = make()
     f.recognizing = { true }
-    f.voice(at: 100)
     f.hearing(["点分享"], settled: true, at: 100.4)
-    f.voice(at: 100.7)
     f.tick(102)
     #expect(f.heard == "点分享")
     f.tick(105)

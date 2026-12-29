@@ -330,10 +330,10 @@ public enum Reader {
 
     static func checkedReply(_ reply: String) -> String {
         // Match an assertion or promise at the start of a clause, including after an acknowledgement.
-        let action = "(?:打开|点击|关闭|发送|输入|删除|播放|启动|切换|搜索|点赞|完成|执行|新建|刷新|调高|调低|设置|操作|记录)"
+        let action = "(?:打开|点击|关闭|发送|输入|删除|播放|启动|切换|搜索|点赞|完成|执行|新建|刷新|调高|调低|设置|操作|记录|返回|回到|按下|按键|显示桌面|切回)"
         let claim = #"(?:^|[，,；;：:])\s*(?:好的?|收到|明白了|我|刚刚|刚才|\s)*(?:已(?:经)?|成功|正在|现在|马上|这就|立即|将|为您|为你|帮你|帮您)(?:为您|为你|帮你|帮您|成功|将|把|该|这个|所选|\s)*"# + action
         let promise = #"(?:^|[，,])\s*(?:好的?|明白了|收到)[，, ]+"# + action + #"(?!框|栏|按钮)"#
-        let english = #"(?:^|[,;])\s*(?:done\b|completed\b|(?:i(?:'ve| have)? )?(?:opened|clicked|executed|sent|closed|deleted|switched)\b|i(?:'ll| will) (?:open|click|execute|send|close|delete|switch)\b)"#
+        let english = #"(?:^|[,;])\s*(?:done\b|completed\b|(?:i(?:'ve| have)? )?(?:opened|clicked|executed|sent|closed|deleted|switched|pressed|returned|shown)\b|i(?:'ll| will) (?:open|click|execute|send|close|delete|switch|press|return|show)\b|(?:i am|i’m|i'm) (?:pressing|returning|switching|showing)\b)"#
         let clauses = reply.components(separatedBy: CharacterSet(charactersIn: "。！!.\n"))
         let asserted = clauses.contains { clause in
             guard !clause.contains("？"), !clause.contains("?") else { return false }

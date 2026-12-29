@@ -212,6 +212,9 @@ public struct Scene: Equatable, Sendable {
             if !navigating, query.range(of: #"(?i)f\s*([0-9]|[一二三四五六七八九十])|forward\s*delete|向前删|前向删|功能键|快捷键|显示桌面|回到桌面|show desktop"#, options: .regularExpression) != nil {
                 extra += "可用的其他键名：" + Chord.extendedKeys.joined(separator: " ") + "\n"
             }
+            if !navigating, !question, query.range(of: #"(?i)按|摁|\b(press|hit|tap)\b"#, options: .regularExpression) != nil {
+                extra += "单独按字母、数字或标点用 key 加该键，例如 press F → key f。F 和 F1 不同。\n"
+            }
             let matches = others.filter { app in
                 app.names.contains { !$0.isEmpty && key(query).contains(key($0)) }
             }.filter { app in !apps.prefix(12).contains { $0.id == app.id } }
@@ -297,17 +300,23 @@ public struct Scene: Equatable, Sendable {
     public var grammar: String {
         if question { return #"root ::= "say " [^\n]{1,145}"# }
         if navigating { return "root ::= " + navigationTools.map(\.rule).joined(separator: " | ") }
+        // An explicitly named physical key is already unambiguous. In particular
+        // "press F" must not expand to F1, a shortcut, a text insertion or a reply.
+        if progress.isEmpty, let query = requestForLog, let literal = Reader.literalKey(query) {
+            return "root ::= " + Self.quoted("key " + literal)
+        }
         let actions = (ToolSpec.system + pageTools).map(\.rule).joined(separator: " | ")
         let names = targets.map { Self.quoted($0.name) + " | " }.joined()
         let bars = targets.filter { $0.element.kind == .slider }.map { Self.quoted($0.name) + " | " }.joined()
-        // A lone letter does something different in every app, so nobody can mean it without saying it.
+        // A printable key can be pressed with or without modifiers.
         let keys = Chord.spoken.map(Self.quoted).joined(separator: " | ")
         return #"""
             root ::= step ("\nmore")? | \#(ToolSpec.replies)
             step ::= \#(actions)
             spot ::= [0-9]+ ("%" | ":" [0-5] [0-9])
             way ::= "up" | "down" | "left" | "right" | "top" | "bottom"
-            key ::= \#(keys) | ("cmd+" | "ctrl+" | "option+" | "shift+")+ (\#(keys) | [a-z0-9=,./;'-] | "[" | "]" | "\\" | "`")
+            key ::= \#(keys) | printable | ("cmd+" | "ctrl+" | "option+" | "shift+")+ (\#(keys) | printable)
+            printable ::= [a-z0-9=,./;'-] | "[" | "]" | "\\" | "`"
             text ::= [^\n]+
             other ::= "?" [^\n→:?()%0-9]{1,16}
             bar ::= \#(bars)other

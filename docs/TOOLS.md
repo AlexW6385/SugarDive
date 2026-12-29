@@ -30,7 +30,7 @@ Standard mode offers 18 actions and two reply options. Navigation adds two exclu
 | Display | `brightnessup brightnessdown` |
 | Playback | `play pause next previous` |
 
-Combine `cmd+`, `ctrl+`, `option+` and `shift+` with named keys, letters a–z, digits 0–9, backslash or <code>= , . / ; ' - [ ] &#96;</code>. Bare letters require `type`. Function keys and forward delete are always available in standard mode. Relevant requests also get reminders in the prompt. The front app interprets shortcuts such as `key cmd+r` and `key ctrl+cmd+f`. Media keys target the active playback session.
+Combine `cmd+`, `ctrl+`, `option+` and `shift+` with named keys, letters a–z, digits 0–9, backslash or <code>= , . / ; ' - [ ] &#96;</code>. Use `key f` to press F and `type f` to insert text. Letters, digits and the listed punctuation also work without modifiers. Function keys and forward delete are always available in standard mode. Relevant requests also get reminders in the prompt. The front app interprets shortcuts such as `key cmd+r` and `key ctrl+cmd+f`. Media keys target the active playback session.
 
 ## Eight page actions
 

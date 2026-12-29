@@ -17,7 +17,7 @@ Click the microphone and name one action and target. Watch the card for the resu
 | Unnamed controls | Show numbers. Number 16. Show grid. | Wait for the overlay. Refresh numbers after a page change. |
 | Scroll | Scroll down half a page. Scroll right. Go to the top. | A scrollable area must be available. |
 | Editing | Focus Search. Type hello. Select all. Copy. Paste. Undo. | Check focus. Enter passwords yourself. |
-| Shortcuts | Save. Find. Print. Press Return. Press Escape. | The front app interprets shortcuts. |
+| Shortcuts | Save. Find. Print. Press Return. Press Escape. Press F. Show desktop. | The front app interprets shortcuts. Show desktop sends F11 and depends on the macOS shortcut setting. |
 | Audio | Set volume to 50 percent. Quieter. Mute. Unmute. | Targets the default output. |
 | Display | Set brightness to zero. Set brightness to 100 percent. Brighter. | Absolute values require a supported built-in main display. |
 | Media | Play. Pause. Next track. | The active session may belong to another player. |
@@ -43,7 +43,7 @@ Each pause submits a turn. The model sees the preceding five complete transcript
 
 In debug mode, click the log button. Newest requests appear first. Search includes collapsed content.
 
-- **Pause** shows the silence duration and transcript. A local command may need no model call.
+- **Pause** shows the time since the last transcript change and transcript. A local command may need no model call.
 - **Full model input** shows the actual prompt for one numbered call. A retry or next step gets its own number. **Output constraints** shows the grammar passed separately. **Inference and cache** shows timing, previously processed input tokens, new input and generated tokens. A matching prefix can come from a preload or a previous request.
 - **Details** includes speech onset, context, plan, execution and observations. A checkmark indicates dispatch. A window response alone does not establish task success.
 - **Preload** groups consecutive screen and prompt changes. Listening prepares the model and base prompt. Screen preloading starts with speech and remains active for 20 seconds after the last speech activity. Expand a job to see its baseline, removed and added lines, full text and timing. Late completions remain with their original jobs.
