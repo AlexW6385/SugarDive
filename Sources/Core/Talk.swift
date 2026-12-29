@@ -35,7 +35,7 @@ struct Talk {
     }
 
     mutating func saw(_ effect: String) {
-        guard let n = steps.indices.last else { return }
+        guard !effect.isEmpty, let n = steps.indices.last else { return }
         steps[n] += "，" + effect
     }
 
@@ -112,6 +112,7 @@ extension Plan {
         case .hide: return "hide " + name
         case .key: return "key " + (action.chord?.written ?? "") + times
         case .type: return (action.submit ? "search " : "type ") + (action.text ?? "")
+        case .brightness: return "brightness " + (action.text ?? "") + "%"
         case .volume: return "volume " + (action.text ?? "") + "%"
         case .web: return (Plan.address(action.text ?? "") == nil ? "search " : "go ") + (action.text ?? "")
         case .slide: return "slide \(name) → \(action.text ?? "")"
@@ -124,7 +125,8 @@ extension Plan {
     /// What somebody would notice after it.
     func effect(_ echo: Echo) -> String {
         if echo == .silent { return "画面没变" }
-        if echo == .responded { return "窗口有响应，结果未核实" }
+        if echo == .responded { return "" }
+        if action.op == .brightness { return "亮度已核实" }
         let k = action.chord?.key ?? ""
         if action.op == .volume { return "音量已核实" }
         if ["volumeup", "volumedown", "mute", "unmute"].contains(k) { return "音量变了" }

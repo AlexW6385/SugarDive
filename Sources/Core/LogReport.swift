@@ -6,7 +6,7 @@ import Foundation
     private let queue = DispatchQueue(label: "SugarDive.log-report", qos: .utility)
     private let store: Store
     private var entries = [Entry]()
-    private var plan = "", checked = "", heard = ""
+    private var plan = "", checked = ""
     private var closed = false
     private var revision = 0
     private struct Entry: Codable, Sendable {
@@ -26,33 +26,29 @@ import Foundation
             return String(line[a.upperBound..<b.lowerBound])
         }
         switch line {
-        case "listening on": add("开始监听", "", at: time)
-        case "listening off": add("停止监听", "", at: time)
-        case "stop": add("服务停止", "", at: time)
+        case "listening on": add("Listening started", "", at: time)
+        case "listening off": add("Listening stopped", "", at: time)
+        case "stop": add("Service stopped", "", at: time)
         case _ where line.hasPrefix("HISTORY "):
-            add("上下文", String(line.dropFirst(8)), at: time)
+            add("Context", String(line.dropFirst(8)), at: time)
         case _ where line.hasPrefix("INTERRUPTED"):
-            add("打断", String(line.dropFirst(12)), line, at: time)
-        case _ where line.hasPrefix("HEARD「"): heard = line
+            add("Interrupted", String(line.dropFirst(12)), line, at: time)
+        case _ where line.hasPrefix("RETRY "): add("Retry", String(line.dropFirst(6)), at: time)
         case _ where line.hasPrefix("PLAN "):
             plan = line
             checked = ""
             let action = line.components(separatedBy: " target #")[0].components(separatedBy: ", chosen by")[0]
-            add("计划", String(action.dropFirst(5)), line, at: time)
+            add("Plan", String(action.dropFirst(5)), line, at: time)
         case _ where line.hasPrefix("CHECKED "): checked = line
-        case _ where line.hasPrefix("==== REQUEST「"):
-            let reason = line.components(separatedBy: " · ").last ?? ""
-            let label = reason.hasPrefix("停顿") || reason == "立即停止" ? reason : "输入"
-            add(label, between("as heard「", "」 while"), heard + "\n" + line, at: time)
-            heard = ""
+        case _ where line.hasPrefix("Pause ") || line.hasPrefix("Stop · ") || line.hasPrefix("Input · ") || line.hasPrefix("停顿 ") || line.hasPrefix("立即停止 · ") || line.hasPrefix("输入 · "):
+            guard let split = line.range(of: " · ") else { break }
+            add(String(line[..<split.lowerBound]), String(line[split.upperBound...]), at: time)
         case _ where line.hasPrefix("DONE「"):
-            add("执行", between("DONE「", "」 in "), [plan,checked,line].filter { !$0.isEmpty }.joined(separator: "\n"), at: time)
-        case _ where line.hasPrefix("WINDOW "):
-            add("核验", String(line.dropFirst(7)).replacingOccurrences(of: " after the action", with: ""), line, at: time)
-        case _ where line.hasPrefix("VERIFY "): add("核验", String(line.dropFirst(7)), at: time)
-        case _ where line.hasPrefix("END "): add("返回", String(line.dropFirst(4)), at: time)
+            add("Executed", between("DONE「", "」 in "), [plan,checked,line].filter { !$0.isEmpty }.joined(separator: "\n"), at: time)
+        case _ where line.hasPrefix("OBSERVED "): add("Observation", String(line.dropFirst(9)), at: time)
+        case _ where line.hasPrefix("END "): add("Reply", String(line.dropFirst(4)), at: time)
         case _ where line.hasPrefix("FAILED ") && !line.hasPrefix("FAILED model "):
-            add("失败", String(line.dropFirst(7).prefix(100)), line, at: time)
+            add("Failed", String(line.dropFirst(7).prefix(100)), line, at: time)
         default: break
         }
     }
@@ -171,10 +167,10 @@ import Foundation
     }
 
     nonisolated private static let page = #"""
-<!doctype html><html lang="zh"><meta charset="utf-8">
+<!doctype html><html lang="en"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SugarDive · 时间轴</title>
+<title>SugarDive · Timeline</title>
 <style>
 :root{color-scheme:light dark;--bg:#f6f8fb;--card:white;--ink:#202d40;--sub:#58687d;--line:#dce4ed;--accent:#007568}
 @media(prefers-color-scheme:dark){:root{--bg:#10151c;--card:#19212c;--ink:#e6edf6;--sub:#a6b7cc;--line:#334051;--accent:#64dac3}}
@@ -183,18 +179,38 @@ header{position:sticky;top:0;background:var(--bg);padding:22px 0 15px;z-index:1;
 h1{font-size:20px;margin:0 auto 0 0}small,time{color:var(--sub)}time{font:13px/26px ui-monospace,monospace}
 button,input{font:inherit;border:1px solid var(--line);color:inherit;background:var(--card);border-radius:9px;padding:6px 12px}
 input{width:160px}button,summary{cursor:pointer}button:hover,summary:hover,b{color:var(--accent)}
-article.pause{background:color-mix(in srgb,var(--accent) 8%,transparent);border-radius:7px;margin:3px -8px 9px;padding:0 8px}
-article{display:grid;grid-template-columns:145px 1fr;align-items:baseline}
+article.pause{margin:10px 0;padding:6px 14px;background:var(--card);border:1px solid var(--line);border-radius:14px}
+article.pause section{border:0;padding-left:8px}
+article.pause section:before{display:none}
+article.pause section>div:first-child{font-size:17px;font-weight:550}
+article.pause section>div:first-child b{font-size:12px;background:color-mix(in srgb,var(--accent) 10%,transparent);padding:2px 8px;border-radius:6px}
+#pending{margin-left:16px;color:var(--accent)}
+.model,.result{padding-top:7px}
+.model>div{margin:5px 0;display:flex;gap:14px;align-items:baseline}
+.model small{flex-shrink:0}
+code{font-size:14px;white-space:pre-wrap}
+strong{color:#c65332}
+details{font-size:14px;margin:3px 0;color:var(--sub)}
+details details{margin:6px 0 6px 12px;padding-left:12px;border-left:2px solid var(--line)}
+details small{display:block;margin-top:7px;font-weight:600}
+details pre{margin:6px 0;color:var(--ink);background:var(--bg)}
+.model>details>summary{color:var(--accent)}
+.pause section>details{margin-top:8px;font-size:13px}
+.warm section{padding-block:6px}
+.session section{padding-block:3px}
+article time{padding-left:12px;font-variant-numeric:tabular-nums}
+article.pause time{padding-left:0}
+article{display:grid;grid-template-columns:96px minmax(0,1fr);align-items:baseline}
 section{border-left:1px solid var(--line);padding:10px 0 10px 20px;min-width:0;position:relative}
 section:before{content:'';position:absolute;left:-4px;top:19px;width:7px;height:7px;border-radius:50%;background:var(--accent)}
 b{font-size:13px;display:inline-block;margin-right:14px}
 summary,section{overflow-wrap:anywhere;white-space:pre-wrap}
 pre{background:var(--card);border:1px solid var(--line);border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 ui-monospace,monospace;padding:16px;max-height:55vh;overflow:auto}
 [hidden]{display:none}#latest{position:fixed;bottom:16px;right:24px;color:var(--accent)}
-@media(max-width:600px){article{grid-template-columns:112px 1fr}time{font-size:11px}section{padding-left:13px}}
+@media(max-width:600px){article{grid-template-columns:72px minmax(0,1fr)}article.pause{display:block}article.pause section{padding:2px 0}input{max-width:46vw}time{font-size:11px}section{padding-left:13px}}
 </style>
-<header><h1>SugarDive　时间轴</h1><small id="state"></small><input type="search" placeholder="搜索输入和输出"><button id="refresh">刷新</button></header>
-<small id="info"></small><main></main><button id="older" hidden>更早记录</button><button id="latest" hidden>查看最新 ↑</button>
+<header><h1>SugarDive　Timeline</h1><small id="state"></small><input type="search" placeholder="Search inputs and outputs" aria-label="搜索Timeline"><button id="refresh">Refresh</button></header>
+<small id="info"></small><small id="pending" role="status"></small><main></main><button id="older" hidden>Older entries</button><button id="latest" hidden>Latest ↑</button>
 <script>
 const token='__TOKEN__'
 function blocks(){return [...document.querySelectorAll('script[type="application/octet-stream"]')].map(s=>[s.id,s.textContent])}
@@ -209,79 +225,8 @@ if(self!==top){
  }
 }else{
  const $=s=>document.querySelector(s),main=$('main'),q=$('input'),latest=$('#latest'),state=$('#state')
- const rows=[]
  let cursor="",reader,timer
- function make(p,t,x){const e=document.createElement(t);if(x)e.textContent=x;p.append(e);return e}
- let remaining=0
- const older=$('#older')
- function match(e){
-  const term=q.value.trim().toLowerCase()
-  return !term||(e.kind+e.title+e.body).toLowerCase().includes(term)
- }
- function loadOlder(){
-  const batch=[]
-  while(remaining>0&&batch.length<100){
-   const e=rows[--remaining]
-   if(match(e))batch.push(e)
-  }
-  main.append(render(batch.reverse()))
-  older.hidden=!remaining
- }
- function filter(){
-  main.replaceChildren()
-  remaining=rows.length
-  loadOlder()
- }
- older.onclick=loadOlder
- function reveal(detail,e){
-  if(!detail.open||detail.childElementCount>1)return
-  if(!e.kind.startsWith('模型输入')){make(detail,'pre',e.body);return}
-  const marker='\n\n── 可选指令与参数 ──\n',end=e.body.lastIndexOf(marker)
-  const prompt=end<0?e.body:e.body.slice(0,end)
-  const user='<|im_start|>user\n',pos=prompt.lastIndexOf(user)
-  const turn=pos<0?'':prompt.slice(pos+user.length).split('<|im_end|>')[0]
-  make(detail,'small','本轮指令')
-  make(detail,'pre',e.title)
-  if(e.history){
-   make(detail,'small','上下文')
-   make(detail,'pre',e.history.join('\n')||'∅')
-  }
-  function part(label,text){
-   const box=make(detail,'details')
-   make(box,'summary',label+' · '+text.length+' 字符')
-   box.ontoggle=()=>{if(box.open&&box.childElementCount===1)make(box,'pre',text)}
-  }
-  if(turn)part('用户消息（下方提示词中的原文）',turn)
-  part('完整提示词（prompt）',prompt)
-  if(end>=0)part('输出限制（grammar，单独传入）',e.body.slice(end+marker.length))
- }
- function render(batch){
-  const fragment=document.createDocumentFragment()
-  for(const e of batch){
-   const a=document.createElement('article'),d=new Date(e.time)
-   if(e.kind.startsWith('停顿'))a.className='pause'
-   fragment.prepend(a)
-   make(a,'time',String(d.getMonth()+1).padStart(2,'0')+'/'+String(d.getDate()).padStart(2,'0')+' '+d.toTimeString().slice(0,8)+'.'+String(d.getMilliseconds()).padStart(3,'0')).title=d.toLocaleString()
-   const s=make(a,'section'),detail=e.body?make(s,'details'):null,h=detail?make(detail,'summary'):s
-   make(h,'b',e.kind);h.append(document.createTextNode(e.title))
-   if(detail)h.setAttribute('aria-label','展开事件详情 '+e.kind)
-   if(detail)detail.ontoggle=()=>reveal(detail,e)
-  }
-  return fragment
- }
- function append(batch){
-  const initial=!rows.length,atTop=scrollY<4,oldTop=scrollY,oldHeight=main.offsetHeight
-  for(const e of batch)rows.push(e)
-  state.textContent='自动更新'
-  $('#info').textContent=rows.length?new Date(rows.at(-1).time).toLocaleDateString()+'　·　最新在前':'等待第一条指令…'
-  if(!batch.length)return
-  if(initial)filter()
-  else main.prepend(render(batch.filter(match)))
-  if(!atTop){
-   window.scrollTo(0,oldTop+main.offsetHeight-oldHeight)
-   latest.hidden=false
-  }
- }
+\#(timeline)
  window.onscroll=()=>{if(scrollY<4)latest.hidden=true}
  latest.onclick=()=>{latest.hidden=true;scrollTo(0,0)}
  q.oninput=filter
@@ -300,7 +245,7 @@ if(self!==top){
   if(reader||document.hidden)return
   reader=document.createElement('iframe');reader.hidden=true
   reader.src=location.href.split(/[?#]/)[0]+(full===true?'':'.live.html')+'?'+cursor+'&'+Date.now()+'#'+token
-  timer=setTimeout(()=>{clear();state.textContent='自动更新不可用，请刷新'},4000)
+  timer=setTimeout(()=>{clear();state.textContent='Live updates unavailable. Refresh to reload.'},4000)
   document.body.append(reader)
  }
  $('#refresh').onclick=()=>location.reload()

@@ -341,7 +341,7 @@ public enum Reader {
                 clause.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil
             }
         }
-        return asserted ? "这次没有执行操作，请说明目标" : reply
+        return asserted ? "No action taken. Please specify the target." : reply
     }
 
     static func aboutScreen(_ text: String) -> Bool {
@@ -355,9 +355,9 @@ public enum Reader {
         let exhaustive = ["只有","仅有","仅剩","一共","总共","全部","没有其他","没有更多","就是这些"]
         if exhaustive.contains(where: reply.contains) {
             let excerpts = reply.components(separatedBy: CharacterSet(charactersIn: "“”「」")).enumerated().compactMap { $0.offset % 2 == 1 ? $0.element : nil }
-            return "我只能确认读到的部分，无法确定总数。" + excerpts.joined(separator: "；")
+            return "I can’t confirm the total. Visible items include " + excerpts.joined(separator: "；")
         }
-        if exhaustive.contains(where: q.contains) { return "无法确认是否完整。" + reply }
+        if exhaustive.contains(where: q.contains) { return "The list may be incomplete. " + reply }
         return reply
     }
 

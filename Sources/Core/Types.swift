@@ -18,8 +18,8 @@ public enum Op: String, Sendable, CaseIterable {
     case press, doubleClick, rightClick, hover, focus, drag, scroll, type, key, open, quit, hide
     /// Goes to an address, or looks words up, in the browser that the person uses.
     case web
-    /// An absolute system output level expressed as an integer percentage.
-    case volume
+    /// Absolute system volume or screen brightness as an integer percentage.
+    case volume, brightness
     /// Puts a slider, such as the one of a video, to a share like 50% or to a time like 3:20.
     case slide
 }
@@ -161,17 +161,19 @@ public struct Chord: Hashable, Sendable {
         "return": "↩", "tab": "⇥", "space": "␣", "delete": "⌫", "forwarddelete": "⌦", "escape": "⎋",
         "left": "←", "right": "→",
         "up": "↑", "down": "↓", "pageup": "⇞", "pagedown": "⇟", "home": "↖", "end": "↘",
-        "volumeup": "音量+", "volumedown": "音量-", "mute": "静音", "unmute": "取消静音", "play": "播放", "pause": "暂停",
-        "next": "下一首",
-        "previous": "上一首", "brighter": "亮度+", "darker": "亮度-",
+        "volumeup": "Volume +", "volumedown": "Volume −", "mute": "Mute", "unmute": "Unmute", "play": "Play", "pause": "Pause",
+        "next": "Next",
+        "previous": "Previous", "brighter": "Brightness +", "darker": "Brightness −",
     ]
     /// The keys that have a name, as the model writes them.
-    static let spoken = [
+    static let commonKeys = [
         "return", "space", "tab", "escape", "delete", "left", "right", "up", "down", "pageup", "pagedown",
         "home",
         "end", "volumeup", "volumedown", "mute", "unmute", "brightnessup", "brightnessdown", "play", "pause",
         "next", "previous",
     ]
+    static let extendedKeys = ["forwarddelete"] + (1...12).map { "f\($0)" }
+    static let spoken = commonKeys + extendedKeys
     /// cmd+t, shift+cmd+n, return or volumeup, as people write shortcuts. Nil when there is no such key.
     public init?(written text: String) {
         let parts = text.lowercased().replacingOccurrences(of: " ", with: "").components(separatedBy: "+")
@@ -250,6 +252,10 @@ public struct Plan: Equatable, Sendable {
         self.to = to
         self.sure = sure
     }
+    /// Ordinary dictation inserts at the cursor. Calculator input has no field.
+    public var replacesQuery: Bool {
+        action.op == .type && action.submit && target?.kind == .field
+    }
     /// It should make a window, a tab or an app go away, so it can be seen whether it did.
     public var closes: Bool {
         let chord = action.chord ?? (target?.place == .menu ? target?.chord : nil)
@@ -265,7 +271,7 @@ public struct Plan: Equatable, Sendable {
         ]
         guard target != nil || !needsTarget.contains(action.op), (to != nil) == (action.op == .drag),
             to == nil || to?.id != target?.id,
-            (action.text != nil) == [.type, .web, .slide, .volume].contains(action.op),
+            (action.text != nil) == [.type, .web, .slide, .volume, .brightness].contains(action.op),
             (action.chord != nil) == (action.op == .key), (action.scroll != nil) == (action.op == .scroll),
             (1...60).contains(action.times)
         else { throw Problem.invalid }
@@ -274,7 +280,7 @@ public struct Plan: Equatable, Sendable {
                 throw Problem.invalid
             }
         }
-        if action.op == .volume {
+        if action.op == .volume || action.op == .brightness {
             guard let value = Int(action.text ?? ""), (0...100).contains(value), action.times == 1 else { throw Problem.invalid }
         }
         if let text = action.text {

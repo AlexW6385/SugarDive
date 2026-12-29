@@ -2,6 +2,22 @@
 
 How to tell whether a change made SugarDive better, what is there for it, and what went wrong on the way. [Design](../DESIGN.md) · [Decisions](DECISIONS.md)
 
+## Model replay suites
+
+The default `Scripts/check steps` runs 74 requests in `Tests/steps.json`. It accepts some output variations and requires at least 70% correct. The following suites use exact matching against their expected patterns. One missed exact case fails that run.
+
+| File under `Tests/` | Requests | Focus |
+|---|---:|---|
+| `model-routing.json` | 11 | Tool selection and fields |
+| `voice-replay.json` | 5 | Recent conversation |
+| `continuation.json` | 13 | Corrections and follow-ups |
+| `brightness.json` | 7 | Absolute and relative brightness |
+| `search-replacement.json` | 4 | Replacement versus insertion |
+| `function-keys.json` | 3 | Function keys and forward delete |
+| `intent.json` | 16 | Experimental volume and intent study |
+
+Run one with `Scripts/check steps Tests/continuation.json`. This can close an existing app instance. These development suites have different purposes and scoring rules. No single score measures overall assistant quality.
+
 ## Five kinds of tests
 
 Each one answers a different question. A failure further down says little as long as the ones above are not known.
@@ -56,7 +72,7 @@ From the version of 2026-12-23, not repeated in full since: 70 of 81 steps in re
 
 ## What went wrong, and what it taught
 
-**A score of 94 % on tests and a person who finds it stupid.** The 65 written requests were answered almost perfectly while daily use was disappointing. They were clean sentences on short, tidy windows. Real sentences begin with 呃, stop in the middle and are heard on pages with sixty controls, half of them called "New Tab". Now the requests come from logs and the windows are the ones that were open.
+**A score of 94 % on tests and a person who finds it stupid.** The 65 written requests were answered almost perfectly while daily use was disappointing. They were clean sentences on short, tidy windows. Real sentences begin with “uh”, stop in the middle and are heard on pages with sixty controls, half of them called "New Tab". Now the requests come from logs and the windows are the ones that were open.
 
 **Made-up tasks measure the one who makes them up.** The first comparison of ways to do several steps used 57 invented tasks, most of them long. A look into the logs showed that nearly everything ever said was a single step, mixed with talk to other people. The set was thrown away and replaced by 72 requests, 13 of which should do nothing at all.
 

@@ -44,9 +44,9 @@ private func q(_ s: String, _ e: [Element], partial: Bool = false) -> String {
 }
 @Test func disabledTargetIsNotReplaced() {
     let es = [button(1, "收藏", 10, 10), button(2, "收藏", 300, 10, enabled: false)]
-    #expect(q("点右边的收藏", es) == "blocked 「收藏」现在不可用")
+    #expect(q("点右边的收藏", es) == "blocked 「收藏」 is unavailable")
     #expect(q("点左边的收藏", es) == "press 1")
-    #expect(ask("点保存", world([button(1, "保存", 10, 10, enabled: false)])) == "blocked 「保存」现在不可用")
+    #expect(ask("点保存", world([button(1, "保存", 10, 10, enabled: false)])) == "blocked 「保存」 is unavailable")
 }
 @Test func nestedDuplicateCollapses() {
     let text = Element(2, "AXStaticText", ["收藏"], box(20, 15, 40, 18), active: false, parent: 1)
@@ -82,7 +82,7 @@ private func q(_ s: String, _ e: [Element], partial: Bool = false) -> String {
     let on = [Element(1, "AXCheckBox", ["蓝牙"], box(10, 10), state: "1"), button(2, "网络", 10, 90)]
     #expect(q("关闭蓝牙", on) == "press 1")
     #expect(q("打开蓝牙", on) == "say 「蓝牙」已经是打开的")
-    #expect(q("关闭网络", on) == "blocked 「网络」不能这样关闭")
+    #expect(q("关闭网络", on) == "blocked 「网络」 can’t be closed this way")
 }
 @Test func textIsTypedAsSaid() {
     let field = Element(1, "AXTextField", ["备注"], box(10, 10, 200))
@@ -93,7 +93,7 @@ private func q(_ s: String, _ e: [Element], partial: Bool = false) -> String {
     #expect(ask("在密码里输入abc", w).hasPrefix("unknown"))
     #expect(
         ask("输入abc", world([Element(2, "AXSecureTextField", ["密码"], box(10, 90, 200))], focus: 2))
-            == "blocked 密码请自己输入")
+            == "blocked Enter the password yourself")
     #expect(ask("输入abc", world([button(1, "好", 10, 10)])) == "type 0 abc")
 }
 @Test func chineseForEnglishControls() {
@@ -119,8 +119,8 @@ private func q(_ s: String, _ e: [Element], partial: Bool = false) -> String {
             path: ["File", "Save"]),
     ]
     let w = World(Snapshot(1, []), menu: Index(mail, names), names: names)
-    #expect(ask("刷新", w) == "blocked 这个应用没有「刷新」")
-    #expect(ask("保存", w) == "blocked 「Save」现在不可用")
+    #expect(ask("刷新", w) == "blocked This app doesn’t offer 「刷新」")
+    #expect(ask("保存", w) == "blocked 「Save」 is unavailable")
     // Without a readable menu the standard shortcut remains.
     #expect(ask("粘贴", world(menus: false)) == "key ⌘V")
 }

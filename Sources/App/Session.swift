@@ -40,9 +40,9 @@ import SwiftUI
     private func updateSpeechStatus() {
         let value: String
         if !listening { value = "" }
-        else if !mic.running { value = flow.message.isEmpty ? "正在打开麦克风…" : "" }
-        else if mic.recognizing && flow.heard.isEmpty { value = "正在识别…" }
-        else if engine.state == .loading { value = "正在加载操作模型…" }
+        else if !mic.running { value = flow.message.isEmpty ? "Starting microphone…" : "" }
+        else if mic.recognizing && flow.heard.isEmpty { value = "Transcribing…" }
+        else if engine.state == .loading { value = "Loading model…" }
         else if case .failed(let message) = engine.state { value = message }
         else { value = "" }
         if speechStatus != value { speechStatus = value }
@@ -64,19 +64,19 @@ import SwiftUI
         if flow.phase == .idle, flow.message.isEmpty || !listening {
             if case .downloading(let line, _) = engine.state { return line }
             if case .failed(let why) = engine.state, !Engine.installed { return why }
-            if flow.message.isEmpty, !AXIsProcessTrusted() { return "点麦克风开始。第一次要允许「辅助功能」" }
+            if flow.message.isEmpty, !AXIsProcessTrusted() { return "Click the mic and allow Accessibility access" }
         }
         if flow.phase == .planning {
-            return flow.message.hasPrefix("第") && flow.message.contains("步 · ") ? flow.message : flow.progressPrefix + flow.activity + "…"
+            return flow.message.hasPrefix("Step ") && flow.message.contains(" · ") ? flow.message : flow.progressPrefix + flow.activity + "…"
         }
-        if flow.phase == .preview && !flow.needsConfirmation { return flow.progressPrefix + "准备" + flow.message }
-        if flow.phase == .verifying { return flow.progressPrefix + "正在检查结果 · " + flow.message }
+        if flow.phase == .preview && !flow.needsConfirmation { return flow.progressPrefix + "Ready · " + flow.message }
+        if flow.phase == .verifying { return flow.progressPrefix + "Checking result · " + flow.message }
         return flow.progressPrefix + flow.message
     }
     func stopTask() {
         flow.discardSpeech()
         mic.next()
-        flow.cancel("已停止当前任务")
+        flow.cancel("Task stopped")
     }
 
     init() {
@@ -103,7 +103,7 @@ import SwiftUI
             guard let self, listening else { return }
             if !trackingSpeech {
                 trackingSpeech = true
-                timeline?.add("开始说话", "")
+                timeline?.add("Speech started", "")
             }
             preload.heard(at: now())
             engine.preloading = true
@@ -149,7 +149,7 @@ import SwiftUI
             write("model \(engine.state)")
             if fresh, engine.state == .off {
                 fresh = false
-                flow.say("准备好了，点麦克风开始说话")
+                flow.say("Ready. Click the mic to speak.")
             }
             if downloading { fresh = true }
             // What is on screen now is the first thing that it reads.
@@ -175,7 +175,7 @@ import SwiftUI
                 try await timeline.save()
                 let report = timeline.url
                 if !NSWorkspace.shared.open(report) { NSWorkspace.shared.activateFileViewerSelecting([report]) }
-            } catch { flow.say("无法生成 HTML，已定位到原始日志")
+            } catch { flow.say("Couldn’t create HTML. Showing the raw log.")
                 NSWorkspace.shared.activateFileViewerSelecting([debugLog])
             }
         }
@@ -204,7 +204,7 @@ import SwiftUI
             write("start " + stamp)
             let report = LogReport(file)
             timeline = report
-            report.add("服务启动", stamp)
+            report.add("Service started", stamp)
             if detail {
                 engine.timeline = report
                 debugLog = file
@@ -213,20 +213,20 @@ import SwiftUI
                 engine.detail = { [weak self] in self?.write($0) }
                 write("FIXED INSTRUCTIONS of the model\n<<<\n\(Prompt.start)\n>>>")
             }
-        } catch { flow.say("会话日志无法创建，请检查磁盘空间和权限") }
+        } catch { flow.say("Can’t create log. Check disk space and permissions.") }
     }
     func write(_ line: String) {
         guard let log, line != written || (debugLog != nil && !line.hasPrefix("flow ")) else { return }
         written = line
         if debugLog == nil && line.hasPrefix("user ") {
-            timeline?.add("输入", String(line.dropFirst(5)))
+            timeline?.add("Input", String(line.dropFirst(5)))
         } else if debugLog == nil && line.hasPrefix("flow idle heard「」 says「") && !flow.message.isEmpty {
-            timeline?.add("返回", flow.message)
+            timeline?.add("Reply", flow.message)
         } else { timeline?.record(line) }
         do { try log.write(contentsOf: Data("\(String(format: "%.2f", now())) \(line)\n".utf8)) }
         catch {
             self.log = nil
-            flow.say("会话日志写入失败")
+            flow.say("Couldn’t write to the log")
         }
     }
 

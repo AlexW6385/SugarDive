@@ -1,0 +1,15 @@
+[
+  {
+    "exact": true, "app": "Google Chrome", "title": "视频", "apps": [], "items": [],
+    "history": ["「音量调到百分之五十」【已执行 volume 50%，音量已核实】", "「音量调到零」【已执行 volume 0%，音量已核实】"],
+    "asks": [
+      ["亮度调到零","brightness 0"],
+      ["亮度调到一百","brightness 100"],
+      ["把屏幕亮度设置为百分之五十","brightness 50"],
+      ["亮度调到35","brightness 35"],
+      ["亮度调高一点","key brightnessup( x[12])?"],
+      ["调暗一点","key brightnessdown( x[12])?"],
+      ["音量调到百分之五十","volume 50"]
+    ]
+  }
+]

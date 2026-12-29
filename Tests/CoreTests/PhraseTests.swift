@@ -121,10 +121,10 @@ private func check(_ table: String, _ w: World, _ topic: String) {
         press New Folder <- 新建一个文件夹 / 帮我新建一个文件夹
         press Zoom In <- 放大一点 / 再放大一点
         key ⌃⇥ <- 切换标签页 / 下一个标签页
-        key 静音 <- 把声音关掉 / 静音 / 关掉声音
-        key 取消静音 <- 取消静音 / 打开声音
-        key 音量+ <- 音量调高一点 / 再大声一点 / 把音量调大
-        key 亮度+ <- 亮度调高一点 / 屏幕亮一点
+        key Mute <- 把声音关掉 / 静音 / 关掉声音
+        key Unmute <- 取消静音 / 打开声音
+        key Volume + <- 音量调高一点 / 再大声一点 / 把音量调大
+        key Brightness + <- 亮度调高一点 / 屏幕亮一点
         doubleClick 11 <- 双击打开项目 / 双击项目
         open Safari <- 打开 Safari / 启动 Safari / 切换到 Safari / 切到 safari / open safari
         open 微信 <- 切换到微信 / 打开微信 / 帮我打开一下微信 / 打开微信应用
@@ -133,7 +133,7 @@ private func check(_ table: String, _ w: World, _ topic: String) {
         open 系统设置 <- 打开系统设置
         quit Safari <- 退出 Safari / 关闭 Safari / 把 Safari 关掉
         hide Safari <- 隐藏 Safari
-        blocked 「微信」没有在运行 <- 退出微信
+        blocked 「微信」 is not running <- 退出微信
         press AXCloseButton <- 关闭窗口 / 关掉窗口 / 关闭这个窗口 / 把窗口关掉 / 关闭当前窗口
         press AXMinimizeButton <- 最小化窗口 / 最小化 / 把窗口最小化 / 最小化这个窗口
         press AXFullScreenButton <- 全屏 / 进入全屏 / 窗口全屏
@@ -152,7 +152,7 @@ private func check(_ table: String, _ w: World, _ topic: String) {
         open Safari <- 切换应用 / 上一个应用 / 切回去
         press Zoom Out <- 缩小
         press Fill <- 最大化 / 最大化窗口 / 把窗口最大化
-        blocked 这个应用没有「另存为」 <- 另存为
+        blocked This app doesn’t offer 「另存为」 <- 另存为
         key ⇧⌘3 <- 截图 / 截屏
         key ⌃⌘Q <- 锁屏 / 锁定屏幕
         """, world(), "windows and apps")

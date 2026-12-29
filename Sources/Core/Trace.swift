@@ -48,6 +48,36 @@ enum Trace {
         case .unknown(let miss): return "unknown: no match for「\(miss.name)」"
         }
     }
+    /// Only describe evidence supplied by Hands.settle or Desktop.settle.
+    static func observation(_ p: Plan, _ echo: Echo) -> String {
+        switch echo {
+        case .responded: return "Window responded"
+        case .silent: return "Expected change not detected"
+        case .waiting(let why): return why
+        case .changed: break
+        }
+        switch p.action.op {
+        case .volume: return "System volume matches \(p.action.text ?? "")% (±0.5 percentage points)"
+        case .brightness: return "Built-in display brightness matches \(p.action.text ?? "")% (±0.5 percentage points)"
+        case .open: return "Target app is in front"
+        case .quit: return "Target process exited"
+        case .hide: return "Target app hidden"
+        case .focus: return "Target control focused"
+        case .press: return "Switch state changed"
+        case .slide, .scroll: return "Control reached the target range"
+        case .key:
+            switch p.action.chord?.key {
+            case "mute": return "Output is muted"
+            case "unmute": return "Output is unmuted"
+            case "volumeup": return "Volume increased"
+            case "volumedown": return "Volume decreased"
+            default: break
+            }
+        default: break
+        }
+        return "Change detected"
+    }
+
     static func plan(_ p: Plan) -> String {
         var text = "\(p.action.op.rawValue)「\(p.words)」 \(p.sure ? "exact" : "guess")"
         if p.grave { text += " needs-confirmation" }

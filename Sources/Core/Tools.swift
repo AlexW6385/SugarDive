@@ -36,6 +36,7 @@ struct ToolSpec: Sendable {
         .init("calc", "算式"),
         .init("key", "键名 可加 cmd+、ctrl+、option+、shift+ 和次数 x2", #"key (" x" [1-9] [0-9]?)?"#),
         .init("volume", "整数 仅指定百分比时设置系统音量（0到100）", #"([0-9] [0-9]? | "100")"#),
+        .init("brightness", "整数 仅明确指定数值时设置屏幕亮度（0到100），禁止猜测数值。调亮一点用 key brightnessup，调暗一点用 key brightnessdown", #"([0-9] [0-9]? | "100")"#),
         .init("clipboard", "open 打开复制的网址", #""open""#),
         .init("scroll", "up/down/left/right/top/bottom，半页用 scroll down 50%", #"way (" " [1-9] [0-9]? "%")?"#),
     ]

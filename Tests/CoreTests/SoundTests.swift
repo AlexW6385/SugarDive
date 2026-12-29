@@ -58,7 +58,7 @@ import Testing
     }
     await hear(["切换到所有"])
     #expect(flow.choices.map { $0.target!.label } == ["Safari", "微信", "系统设置", "备忘录", "Visual Studio Code"])
-    #expect(flow.message.hasPrefix("没听清是哪个应用"))
+    #expect(flow.message.hasPrefix("Which app?"))
     await hear(["第二个"])
     #expect(desk.done == ["open 微信"])
     // One that comes much closer than the others is the one.
@@ -67,7 +67,7 @@ import Testing
     #expect(desk.done.last == "open Google Chrome")
     // 打开 can mean anything, so it is not answered with a list.
     await hear(["打开所有"])
-    #expect(flow.choices.isEmpty && flow.message.hasPrefix("没"))
+    #expect(flow.choices.isEmpty && flow.message.hasPrefix("Couldn’t"))
 }
 @MainActor @Test func aLostFirstSyllableIsMadeUpFor() async {
     let plain = [Element(1, "AXButton", ["分享"], box(10, 10))]
@@ -138,7 +138,7 @@ import Testing
         return out
     }
     // 点一首歌 is one sound away from 下一首歌.
-    #expect(taken == ["点一首歌: 下一首 ✓"], "\(taken.joined(separator: "\n"))")
+    #expect(taken == ["点一首歌: Press Next ✓"], "\(taken.joined(separator: "\n"))")
 }
 
 @Test func namesAreSpelledAsTheRecognizerWritesThem() {

@@ -109,7 +109,7 @@ import Testing
     f.mind = Navigator(["click 分享"])
     f.submit("任务 找到分享选项")
     f.submit("等一下")
-    #expect(f.phase == .idle && f.message.contains("暂停"))
+    #expect(f.phase == .idle && f.message.contains("Paused"))
     f.submit("取消")
     await drain(f)
     #expect(d.done.isEmpty && f.phase == .idle)

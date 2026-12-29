@@ -74,7 +74,7 @@ import Foundation
     public func install() {
         guard !Engine.installed, !installing else { return }
         installing = true
-        state = .downloading("正在准备下载模型…", nil)
+        state = .downloading("Preparing model download…", nil)
         Task {
             do {
                 try await Installer.run(into: Engine.folder) { line, part in
@@ -87,9 +87,9 @@ import Foundation
                 installing = false
                 note("download failed: \(error)")
                 if case Installer.Trouble.space = error {
-                    state = .failed("空间不够，模型需要约 4 GB 空闲空间")
+                    state = .failed("Free about 4 GB for the models")
                 } else {
-                    state = .failed("模型没有下载完，点麦克风继续下载")
+                    state = .failed("Click the mic to resume downloading")
                 }
             }
         }
@@ -112,14 +112,14 @@ import Foundation
                     try await Task.sleep(nanoseconds: 100_000_000)
                 }
                 // The instructions are the same every time. Reading them once by themselves keeps them ready.
-                timeline?.add("预加载", "固定提示词", Prompt.start)
+                timeline?.add("Preload", "Base prompt", Prompt.start)
                 let spent = try await read(Prompt.start)
-                timeline?.add("预加载完成", spent)
+                timeline?.add("Preload complete", spent)
                 used = now()
                 state = .ready
             } catch {
                 stop()
-                state = .failed("模型没有启动起来")
+                state = .failed("Model failed to start")
                 throw error
             }
         }
@@ -220,15 +220,15 @@ import Foundation
             activeWarm = job
             defer { activeWarm = nil }
             let name = String(s.text.prefix(while: { !$0.isNewline }).prefix(80))
-            let reason = lastScreen.isEmpty ? "首次读取界面" : lastScreen == s.text ? "更新上下文" : "页面变化"
+            let reason = lastScreen.isEmpty ? "First screen" : lastScreen == s.text ? "Context updated" : "Screen changed"
             lastScreen = s.text
-            timeline?.add(reason, "\(name) · \(s.targets.count) 个候选", s.text)
-            timeline?.add("预加载 \(job)", "", prefix)
+            timeline?.add(reason, "\(name) · \(s.targets.count) candidates", s.text)
+            timeline?.add("Preload \(job)", "", prefix)
             if let spent = try? await read(prefix), generation == epoch {
-                timeline?.add("预加载完成 \(job)", spent)
+                timeline?.add("Preload complete \(job)", spent)
                 cachedPrefix = prefix
                 note("model read \(s.targets.count) things, \(spent)")
-            } else { timeline?.add("预加载结束 " + job, "未完成") }
+            } else { timeline?.add("Preload ended " + job, "Incomplete") }
         }
     }
     private func read(_ text: String) async throws -> String {
@@ -257,18 +257,18 @@ import Foundation
         callNumber += 1
         let call = "#\(callNumber)"
         let requested = now()
-        timeline?.add("模型输入 \(call)", new.requestForLog ?? words,
-                      Prompt.whole(new, words) + "\n\n── 可选指令与参数 ──\n" + new.grammar,
-                      history: new.historyForLog + new.progress.map { "本轮步骤：" + $0 }, words: words)
+        timeline?.add("Model input \(call)", new.requestForLog ?? words,
+                      Prompt.whole(new, words) + "\n\n── Output grammar ──\n" + new.grammar,
+                      history: new.historyForLog + new.progress.map { "Current step · " + $0 }, words: words)
         if busy || state != .ready {
-            let cause = activeWarm.map { "等待预加载 " + $0 + " 完成" } ?? (busy ? "等待上一次调用结束" : "等待模型启动")
-            timeline?.add("等待 \(call)", cause)
+            let cause = activeWarm.map { "Waiting for preload " + $0 } ?? (busy ? "Waiting for previous call" : "Waiting for model startup")
+            timeline?.add("Waiting \(call)", cause)
         }
         do {
             return try await generate(new, words, call, requested)
         } catch {
             let cancelled = Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
-            timeline?.add((cancelled ? "已取消 " : "调用失败 ") + call, new.requestForLog ?? words, String(describing: error))
+            timeline?.add((cancelled ? "Cancelled " : "Call failed ") + call, new.requestForLog ?? words, String(describing: error))
             detail?("FAILED model \(call) for「\(words)」 \(error)")
             throw error
         }
@@ -297,14 +297,14 @@ import Foundation
             "stream": true, "id_slot": 0, "prompt": Prompt.whole(s, words), "n_predict": s.navigating ? 96 : 160, "temperature": 0, "cache_prompt": true,
             "grammar": s.grammar, "stop": ["<|im_end|>"],
         ]
-        timeline?.add("开始推理 \(call)", reuse ? "前缀相同" : "前缀变化")
+        timeline?.add("Inference started \(call)", reuse ? "Same prefix" : "Prefix changed")
         trace(s, words)
         detail?("GRAMMAR temperature=0 cache_prompt=true max_tokens=\(s.navigating ? 96 : 160)\n\(s.grammar)")
         let start = now()
         let answer = try await completion(body, start: start)
         try Task.checkCancellation()
         guard let text = answer["content"] as? String, answer["truncated"] as? Bool != true else {
-            timeline?.add("模型输出 \(call)", "内容不完整", answer["content"] as? String ?? "")
+            timeline?.add("Model output \(call)", "Incomplete output", answer["content"] as? String ?? "")
             detail?("FAILED model missing or truncated output for「\(words)」 \(answer["content"] as? String ?? "")")
             throw Problem.invalid
         }
@@ -312,12 +312,12 @@ import Foundation
         cachedPrefix = prefix
         if let timeline {
             let stats = answer["timings"] as? [String: Any]
-            func count(_ key: String) -> String { (stats?[key] as? NSNumber)?.stringValue ?? "未知" }
+            func count(_ key: String) -> String { (stats?[key] as? NSNumber)?.stringValue ?? "unknown" }
             let total = Int((now() - requested) * 1000)
-            let timing = "模型调用共 \(total) ms · 启动等待 \(Int((waiting - requested) * 1000)) ms · 排队 \(waited) ms · 前缀\(reuse ? "一致" : "变化") · 请求发出后 \(Int((now() - start) * 1000)) ms"
-            let tokens = "缓存复用 \(count("cache_n")) · 本次新读 \(count("prompt_n")) · 生成 \(count("predicted_n")) token"
-            timeline.add("模型原始输出 \(call)", text, text + "\n\n" + timing + "\n" + tokens)
-            timeline.add("耗时 \(call)", "\(total) ms · cache_n=\(count("cache_n")) prompt_n=\(count("prompt_n"))", timing + "\n" + tokens)
+            let timing = "Total \(total) ms · Startup \(Int((waiting - requested) * 1000)) ms · Queue \(waited) ms · Prefix \(reuse ? "unchanged" : "changed") · After dispatch \(Int((now() - start) * 1000)) ms"
+            let tokens = "Reused \(count("cache_n")) · New input \(count("prompt_n")) · Generated \(count("predicted_n")) tokens"
+            timeline.add("Raw model output \(call)", text, text + "\n\n" + timing + "\n" + tokens)
+            timeline.add("Timing \(call)", "\(total) ms · cache_n=\(count("cache_n")) prompt_n=\(count("prompt_n"))", timing + "\n" + tokens)
             detail?("TIMING \(call) \(timing) · \(tokens)")
         }
         note("model 「\(words)」 → \(text), \(Engine.spent(answer, since: start))")

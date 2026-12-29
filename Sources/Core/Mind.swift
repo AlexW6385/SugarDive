@@ -207,6 +207,11 @@ public struct Scene: Equatable, Sendable {
         list = "\(navigating) \(clean(s.title)) \(w.front?.label ?? "")\n" + lines.joined(separator: "\n")
         text = "应用：\(w.front?.label ?? "")「\(clean(s.title).prefix(160))」\(s.full ? "（全屏）" : "")\n" + lines.joined(separator: "\n")
         if let query, !query.isEmpty {
+            // The grammar always accepts these keys. Only spell out the extended
+            // list when relevant, keeping the common, cached prompt small.
+            if !navigating, query.range(of: #"(?i)f\s*([0-9]|[一二三四五六七八九十])|forward\s*delete|向前删|前向删|功能键|快捷键|显示桌面|回到桌面|show desktop"#, options: .regularExpression) != nil {
+                extra += "可用的其他键名：" + Chord.extendedKeys.joined(separator: " ") + "\n"
+            }
             let matches = others.filter { app in
                 app.names.contains { !$0.isEmpty && key(query).contains(key($0)) }
             }.filter { app in !apps.prefix(12).contains { $0.id == app.id } }
@@ -302,7 +307,7 @@ public struct Scene: Equatable, Sendable {
             step ::= \#(actions)
             spot ::= [0-9]+ ("%" | ":" [0-5] [0-9])
             way ::= "up" | "down" | "left" | "right" | "top" | "bottom"
-            key ::= \#(keys) | ("cmd+" | "ctrl+" | "option+" | "shift+")+ (\#(keys) | [a-z0-9=,./;'-] | "[" | "]" | "`")
+            key ::= \#(keys) | ("cmd+" | "ctrl+" | "option+" | "shift+")+ (\#(keys) | [a-z0-9=,./;'-] | "[" | "]" | "\\" | "`")
             text ::= [^\n]+
             other ::= "?" [^\n→:?()%0-9]{1,16}
             bar ::= \#(bars)other
@@ -363,13 +368,14 @@ public enum Prompt {
         默认只写一行动作。搜索会提交，刷新和按键也已完成，不需要 more。只有用户明确要求多步且还有步骤时，才在第二行写 more。完成或无需操作写 none。say 只用于回答问题、回应纯反馈或追问不明确的目标。禁止用 say 承诺操作或声称已完成。
         系统通用工具：\(ToolSpec.system.map(\.help).joined(separator: "；"))
         回复：\(ToolSpec.responses.map(\.help).joined(separator: "；"))
-        键名：\(Chord.spoken.joined(separator:" "))
+        键名：\(Chord.commonKeys.joined(separator:" "))
         key volumeup 调大音量，key volumedown 调小音量。key cmd+w x2 关闭两个标签页，key ctrl+cmd+f 切换窗口全屏。
         数字可能是编号、比分或名称。根据上下文区分，别把目标编号当按键次数。区分浏览器命令与网页文字。
         """
     private static let examples = [
         ("不是网页里的标签，我要浏览器新标签页", "key cmd+t"),
         ("刷新当前网页", "key cmd+r"),
+        ("亮度调到三十", "brightness 30"),
         ("音量小一点", "key volumedown x1"),
         ("回到顶部", "scroll top"),
         ("刚才点错了", "say 想点哪一个？"),
@@ -399,6 +405,8 @@ public enum Prompt {
             if fields.count > 1 {
                 let names = fields.enumerated().map { "@\($0.offset + 1) \($0.element.name)" }
                 blocks.append("输入目标：" + names.joined(separator: "、") + "\n只要求输入、填写时用 type @编号 原文，即使目标叫搜索框。要求发起搜索才用 search @编号 关键词。")
+            } else if fields.count == 1 {
+                blocks.append("search 自动全选替换旧文字并提交，只写新关键词。例：清空后搜索蓝色帽子 → search 蓝色帽子；只输入好的收到 → type 好的收到")
             } else {
                 blocks.append("例：输入好的收到 → type 好的收到；搜索蓝色帽子 → search 蓝色帽子")
             }

@@ -55,43 +55,38 @@ extension Plan {
     /// The plan in one line, as the person would say it.
     public var words: String {
         func name(_ e: Element?) -> String { e.map { $0.label.isEmpty ? $0.called : "「\($0.label)」" } ?? "" }
-        if tabsRemaining != nil { return "关闭当前标签页" }
-        let times = action.times > 1 ? " \(action.times) 次" : ""
+        if tabsRemaining != nil { return "Close current tab" }
+        let times = action.times > 1 ? " × \(action.times)" : ""
         switch action.op {
         case .press:
-            if let e = target, e.place == .menu { return "菜单 " + e.path.joined(separator: " › ") + times }
-            return "点击\(name(target))\(times)"
-        case .doubleClick: return "双击\(name(target))"
-        case .rightClick: return "右键点\(name(target))"
-        case .hover: return "把鼠标移到\(name(target))"
-        case .focus: return "把光标放进\(name(target))"
-        case .drag: return "把\(name(target))拖到\(name(to))"
-        case .open: return "打开\(name(target))"
-        case .quit: return "退出\(name(target))"
-        case .hide: return "隐藏\(name(target))"
+            if let e = target, e.place == .menu { return "Menu · " + e.path.joined(separator: " › ") + times }
+            return "Click \(name(target))\(times)"
+        case .doubleClick: return "Double-click \(name(target))"
+        case .rightClick: return "Right-click \(name(target))"
+        case .hover: return "Hover over \(name(target))"
+        case .focus: return "Focus \(name(target))"
+        case .drag: return "Drag \(name(target)) to \(name(to))"
+        case .open: return "Open \(name(target))"
+        case .quit: return "Quit \(name(target))"
+        case .hide: return "Hide \(name(target))"
         case .key:
             let chord = action.chord!
-            // 截图 says more than ⇧⌘3. The plain keys keep their own names.
-            if !["delete", "escape"].contains(chord.key),
-                let c = Command.all.first(where: { $0.system && $0.chord == chord })
-            {
-                return c.names[0] + times
-            }
-            return "按 \(chord.symbol)\(times)"
+            return "Press \(chord.symbol)\(times)"
         case .type:
-            let into = target.map { $0.label.isEmpty ? "" : "到\(name($0))" } ?? ""
-            return "输入「\(action.text!)」\(into)\(action.submit ? "并回车" : "")"
-        case .volume: return "把系统音量设为\(action.text!)%"
-        case .web: return "\(Plan.address(action.text!) == nil ? "上网搜" : "打开网址")「\(action.text!)」"
-        case .slide: return "把\(name(target))调到 \(action.text!)"
+            let into = target.map { $0.label.isEmpty ? "" : " in \(name($0))" } ?? ""
+            return "Type 「\(action.text!)」\(into)\(action.submit ? " and press Return" : "")"
+        case .brightness: return "Set brightness to \(action.text!)%"
+        case .volume: return "Set volume to \(action.text!)%"
+        case .web: return "\(Plan.address(action.text!) == nil ? "Search for " : "Open URL ")「\(action.text!)」"
+        case .slide: return "Set \(name(target)) to \(action.text!)"
         case .scroll:
             let s = action.scroll!
-            let way = s.y > 0 ? "下" : s.y < 0 ? "上" : s.x > 0 ? "右" : "左"
+            let way = s.y > 0 ? "down" : s.y < 0 ? "up" : s.x > 0 ? "right" : "left"
             switch s.percent {
-            case 0: return s.y != 0 ? "滚到最\(way)面" : "滚到最\(way)边"
-            case ..<30: return "向\(way)滚一点\(times)"
-            case ..<70: return "向\(way)滚半页\(times)"
-            default: return "向\(way)滚一页\(times)"
+            case 0: return "Scroll to " + (s.y > 0 ? "bottom" : s.y < 0 ? "top" : way + " edge")
+            case ..<30: return "Scroll \(way) slightly\(times)"
+            case ..<70: return "Scroll \(way) half a page\(times)"
+            default: return "Scroll \(way) one page\(times)"
             }
         }
     }
@@ -102,18 +97,18 @@ extension Element {
     public var called: String {
         if !label.isEmpty { return label }
         switch role {
-        case "AXCloseButton": return "窗口的关闭按钮"
-        case "AXMinimizeButton": return "窗口的最小化按钮"
-        case "AXZoomButton": return "窗口的缩放按钮"
-        case "AXFullScreenButton": return "窗口的全屏按钮"
+        case "AXCloseButton": return "close button"
+        case "AXMinimizeButton": return "minimize button"
+        case "AXZoomButton": return "zoom button"
+        case "AXFullScreenButton": return "full-screen button"
         default: break
         }
         switch kind {
-        case .field: return "输入框"
-        case .row: return "这一行"
-        case .link: return "这个链接"
-        case .image: return "这张图"
-        default: return "这个控件"
+        case .field: return "text field"
+        case .row: return "this row"
+        case .link: return "this link"
+        case .image: return "this image"
+        default: return "this control"
         }
     }
 }

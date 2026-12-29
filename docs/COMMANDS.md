@@ -1,105 +1,49 @@
-# SugarDive 操作速查
+# Voice commands
 
-[模型指令全集与参数边界](TOOLS.md) · [预加载与提示词实验](PROMPT-STUDY.md)
+[Setup](USAGE.md) · [Tool reference](TOOLS.md) · [Coverage and gaps](CAPABILITIES.md)
 
-[使用与权限](USAGE.md) · [返回首页](../README.md)
+Click the microphone and name one action and target. Watch the card for the result. Say “stop” or click the lower card to interrupt.
 
-点麦克风，先说一个动作和一个目标，例如「打开 Chrome」「新建标签页」「打开复制的链接」。等卡片显示结果，再说下一步。要中断就说「停止」或点卡片下半部。
+## Examples
 
-**先看程序有没有这项能力，再看它能否听懂你的说法。** 普通操作由模型选择动作和参数，程序负责调用和核验。表里的例子是建议说法，实际效果还取决于当前窗口、控件和设备。
-
-## 常用操作
-
-| 想做什么 | 可以这样说 | 需要什么条件 |
+| Task | Try saying | What matters |
 |---|---|---|
-| 打开、切换、隐藏或退出应用 | 打开 Safari · 切换到 Chrome · 隐藏应用 · 退出应用 | 能识别出应用名或当前应用 |
-| 操作窗口 | 最小化窗口 · 窗口全屏 · 退出全屏 · 关闭窗口 | 应用支持相应菜单或快捷键。视频全屏通常要点播放器按钮 |
-| 操作标签页 | 新建标签页 · 上一个标签页 · 关闭两个标签页 · 恢复标签页 | 多个标签页会逐个关闭并核对数量。无法核实时会停止 |
-| 打开网址 | 打开 example.com · 打开复制的链接 | 后者直接读取剪贴板里的一条 HTTP 或 HTTPS 网页地址，浏览器在前台时使用当前标签页 |
-| 站内搜索 | 搜索天气 · 搜索 fish on bush | 需要能识别的站内搜索框。也可以先点输入框，分开说「输入…」「按回车」 |
-| 点击、移动和拖动 | 点右边的收藏 · 双击文件名 · 右键项目 · 悬停在分享 · 把甲拖到乙 | 目标要能定位，拖动还需要能定位终点 |
-| 选择没有名字的控件 | 显示编号 → 等编号出现 → 只说「十六」 | 编号只对当前标记有效。标记消失先重新显示。没有可编号的控件时试「网格」 |
-| 滚动和定位 | 往下翻半页 · 向右滚动 · 回到顶部 · 滚到最下面 | 页面或当前区域可滚动 |
-| 输入和编辑 | 聚焦搜索框 · 输入你好 · 全选 · 复制 · 粘贴 · 撤销 | 先确认光标所在位置。普通输入与提交分开说，密码请自己输入 |
-| 使用菜单和快捷键 | 保存 · 查找 · 打印 · 按回车 · 按 Escape | 具体效果由前台应用决定 |
-| 调节系统音量 | 音量调到百分之五十 · 音量调到 50% · 声音小一点 · 静音 · 取消静音 | 调节默认音频输出设备，设备需支持系统音量控制 |
-| 播放和亮度 | 暂停 · 播放 · 下一首 · 屏幕亮一点 | 取决于媒体会话和设备，媒体键可能控制其他播放器 |
-| 拖动滑块 | 把进度条调到 50% · 跳到 1:30 | 播放器需暴露可定位的滑块，按时间定位还需要可用的时长 |
-| 读屏、问答、计算 | 你能看到哪些按钮 · 35 除以 7 是几 | 只能根据送入模型的片段回答。没读到控件，不代表它不存在 |
-| 分步查找 | 帮我找到帮助中心里的安装指南 · 等一下 · 继续 | 导航每次只走一步，最多 8 步。必要时分成几句明确指令 |
+| Apps | Open Safari. Switch to Chrome. Hide Safari. Quit Safari. | Name an installed or running app. |
+| Windows | Minimize this window. Exit full screen. | App menus vary. Video players may have separate controls. |
+| Tabs | New tab. Previous tab. Close two tabs. Reopen the last tab. | Multiple closes require a readable tab count. |
+| URLs | Open example.com. Open the copied link. | The clipboard must contain a web URL. A frontmost browser can use the current tab. |
+| Site search | Search for weather on this page. | A recognizable search field lets the app replace the query and submit. Otherwise focus the field, type, then press Return. |
+| Pointer | Click Save on the right. Double-click Report. Right-click the folder. Hover over Share. Drag A to B. | Each target must be identifiable. |
+| Unnamed controls | Show numbers. Number 16. Show grid. | Wait for the overlay. Refresh numbers after a page change. |
+| Scroll | Scroll down half a page. Scroll right. Go to the top. | A scrollable area must be available. |
+| Editing | Focus Search. Type hello. Select all. Copy. Paste. Undo. | Check focus. Enter passwords yourself. |
+| Shortcuts | Save. Find. Print. Press Return. Press Escape. | The front app interprets shortcuts. |
+| Audio | Set volume to 50 percent. Quieter. Mute. Unmute. | Targets the default output. |
+| Display | Set brightness to zero. Set brightness to 100 percent. Brighter. | Absolute values require a supported built-in main display. |
+| Media | Play. Pause. Next track. | The active session may belong to another player. |
+| Sliders | Set progress to 50 percent. Jump to 1:30. | Seeking needs an identifiable slider and duration. |
+| Questions | Which buttons can you see? What is 35 divided by 7? | Screen summaries can omit controls. |
+| Navigation | Find the installation guide in the help center. Pause navigation. Resume. | Navigation takes one step at a time, up to eight. |
 
-## 音量为什么有时能调，有时不行
+## How actions reach the Mac
 
-系统音量有两条执行路径。**指定数值**由程序解析 0 到 100 的整数百分比，通过 Core Audio 写入默认输出设备，再读回数值。**相对调节**通过音量键增减，步数不能保证达到某个百分比。
+Accessibility supplies window controls, roles, positions, focus and menus. Optional OCR can add text. A label alone does not establish that the control is clickable. The executor checks the target again before using Accessibility or Core Graphics. Scroll events need the correct container. Text and shortcuts depend on focus, the input source and app menus.
 
-- 设成一半，推荐「音量调到百分之五十」。设到最大，推荐「音量调到百分之一百」或「音量调到 100%」。
-- 也可以说「音量调到百分百」「音量调到百分之百」或「音量调到一百」。语音转写的数字形式也会影响结果。
-- 系统音量、网页播放器音量和外接设备的独立音量是不同的控制项。系统读回 50% 不能证明播放器也在 50%。
+NSWorkspace and NSRunningApplication manage apps. The system or browser address bar opens URLs. The clipboard command uses NSPasteboard for a web link. There is no general browser automation or arbitrary script interface.
 
-## 操作接口清单
+**Absolute volume** writes an integer from 0 to 100 through Core Audio and checks the default output within 0.5 percentage points. Some external devices block software volume changes. A player may have a separate level. **Relative volume** sends media keys whose increments do not guarantee a final percentage. Absolute brightness uses the private DisplayServices framework, which can change across macOS versions.
 
-看一条指令能否完成，先找下表中的执行入口，再看当前设备或应用有没有提供目标。模型只负责选动作和参数。模型没有给出有效动作时，程序不会用规则补做。
+When a request fails, check whether a tool exists, whether the target or device is available, which tool the model selected, and whether a confirmation or safety check stopped the action. See [action types](../Sources/Core/Types.swift), [grammar](../Sources/Core/Mind.swift), [device control](../Sources/Mac/Hands.swift) and [window access](../Sources/Mac/Desktop.swift).
 
-| 执行入口 | 实际调用 | 边界 |
-|---|---|---|
-| 读屏、定位 | macOS 辅助功能 AX 读取前台窗口、菜单、角色、位置和焦点。可选文字识别补充屏幕文字 | 读到文字不代表能点。应用未暴露的控件、被遮挡的目标和密码框可能无法读取 |
-| 点击 press、双击 doubleClick、右击 rightClick、悬停 hover、聚焦 focus、拖动 drag | AX 操作或 Core Graphics 鼠标事件 | 目标要能重新定位。坐标点击不保证应用接受了操作 |
-| 滚动 scroll、滑块 slide | 滚轮事件、滑块属性或模拟鼠标 | 滚动要找对容器。时间定位还取决于播放器提供的数据 |
-| 输入 type、按键 key | 系统键盘事件、输入法切换、应用菜单和快捷键 | 写入位置取决于焦点。能按快捷键不代表每个应用都有对应命令 |
-| 应用 open、quit、hide | NSWorkspace 和 NSRunningApplication | 需能定位已安装或正在运行的应用。退出时应用仍可能弹出保存提示 |
-| 浏览 web | 系统打开网址或定位浏览器地址栏。模型选择 clipboard open 时读取 NSPasteboard | 没有通用的网页后台接口，不能假设已经知道当前页面网址或剪贴板内容 |
-| 系统音量 volume | Core Audio 默认输出设备的音量属性，写入后读回，允许误差 0.5 个百分点 | 只对允许写入音量的当前输出设备有效，不能直接设置某个应用的独立音量 |
-| 媒体与亮度 key | 系统媒体键，支持音量增减、静音切换、播放暂停、上下曲、亮度增减 | 不能用亮度键直接指定屏幕亮度百分比，不能保证控制某个网页播放器 |
-| 编号、网格、确认、停止 | SugarDive 自己的卡片和交互状态 | 编号来自当次屏幕，切换页面后应重新显示 |
-| 算式和回答 | 本地算式解析、模型回答。识别到计算器时也可输入算式 | 回答文字不代表已发出系统操作 |
+## Context
 
-### 按键能用到什么程度
+Each pause submits a turn. The model sees the preceding five complete transcripts with available actions, observations, replies and interruptions. The current request comes last. For example, “The one with a score of 13 to 5” can clarify “Open the second match”. Password entry clears conversation context.
 
-模型可选择回车、空格、Tab、Escape、删除、四个方向键、Page Up、Page Down、Home、End，以及上表的媒体键。可组合 Command、Control、Option、Shift 和字母、数字或部分标点。例如复制对应 `key cmd+c`。菜单和程序内置命令还可以提供模型按键列表以外的操作。
+## Reading the timeline
 
-常见限制可以这样区分：
+In debug mode, click the log button. Newest requests appear first. Search includes collapsed content.
 
-- **没有可执行入口**。不能靠给模型换一种说法添加系统接口。
-- **有入口，但当前不可用**。例如设备音量不可写、输入框没有焦点、页面尚未加载。需要先改变设备或界面状态。
-- **有入口，但没有选对**。例如说「百分之百」被识别成相对调高。可换用明确的百分比说法，并查看模型输出和程序实际操作是否一致。
-- **程序要求确认或停止**。例如目标在执行前已变化、密码输入、无法核对网站或关闭数量。以卡片上的具体原因为准。
-
-接口核对可查 [动作类型](../Sources/Core/Types.swift)、[模型输出格式](../Sources/Core/Mind.swift)、[系统与设备控制](../Sources/Mac/Hands.swift) 和 [窗口操作](../Sources/Mac/Desktop.swift)。
-
-## 模型可以选择哪些动作
-
-使用时无需念英文。下面的名字方便在调试日志里看懂模型输出。
-
-常规操作按是否依赖当前控件分为两类。模型先看到系统通用工具，再看到页面工具和当前控件。工具通用只表示调用方式相同，实际效果仍取决于设备和前台应用。
-
-| 类别 | 工具 | 目标从哪里来 |
-|---|---|---|
-| 系统通用 | 按键和媒体控制 key、设置音量 volume、滚动 scroll、打开 open、退出 quit、隐藏 hide、访问网址 go、打开复制的网址 clipboard open、计算 calc | 指令参数、系统服务或当前窗口。滚动使用统一方向和幅度，由程序定位滚动区域 |
-| 当前页面 | 点击或聚焦 click、双击 double、右键 right、悬停 hover、拖动 drag、滑块 slide、输入 type、搜索 search | 当前控件清单。模型看到名字、位置提示、状态和焦点。程序持有实际坐标和辅助功能引用 |
-
-例如当前有「标题」和「站内搜索」两个框，模型会看到 `@1 标题` 和 `@2 站内搜索`。输出 `type @2 樱花` 只输入，`search @2 樱花` 会提交。编号只在本次模型输入里有效，无需念出来。只有一个可见输入目标时可省去编号。没有可用输入框时，普通输入可能发给当前窗口，普通搜索可能调用浏览器。
-
-`say` 表示回答或追问，`none` 表示无需操作。常规动作需要继续时可在下一行附加 `more`。
-
-| 特殊模式 | 可用指令 |
-|---|---|
-| 分步导航 | 根据当屏提供部分点击、上下滚动、打开应用、搜索和访问网址选项，以及完成 done、询问 ask。不能在此模式直接输出任意按键或输入文字 |
-| 显式只读测试 | 只允许 say。实际语音中的问句仍由模型选择回答或行动 |
-
-相对音量使用 `key volumeup` 或 `key volumedown`，指定音量使用 `volume 50` 等整数百分比。显示编号、网格、停止、取消和确认由程序处理。
-
-**能力边界。** 没有专用接口时，有时仍能通过菜单、按钮或快捷键完成。若程序没有对应动作，当前界面也没有能操作的入口，仅改说法无法补上能力。例如没有专用的屏幕镜像设备选择接口。也没有供模型任意执行脚本的指令。
-
-## 上下文
-
-按停顿分段，保留之前最近五条完整转写。每条分别记录执行步骤、观察到的结果、回复或打断情况。本轮指令完整放在模型输入末尾。比如先说「打开第二局的结果」，再说「十三杠五那一局」，模型能看到前一句和它的执行记录。进入密码框会清空上下文。
-
-## 看日志
-
-调试模式下点卡片的日志按钮。新事件在顶部，点击事件展开原文。
-
-- **开始说话、停顿**　核对转写原文和停顿时长。
-- **预加载**　开启监听时准备模型和固定提示词。检测到语音就开始读取界面，最后一次语音活动后保持 20 秒，继续说话会续期。到期暂停后台扫描和切换应用时的预读，已发出的预加载会读完。按 P 编号查看页面内容和耗时。正在加载时，新请求会等待。
-- **模型输入、模型原始输出**　按 # 编号核对本轮指令、上下文、完整提示词、输出格式和模型返回。编号从每次启动重新计数。直接执行的操作没有模型调用。
-- **耗时**　`cache_n` 是复用的 token 数，`prompt_n` 是本次读取的 token 数。
-- **计划、执行、核验**　分别查看解析出的指令、程序执行的动作和观察到的结果。窗口有变化只能说明界面有响应。
+- **Pause** shows the silence duration and transcript. A local command may need no model call.
+- **Full model input** shows the actual prompt for one numbered call. A retry or next step gets its own number. **Output constraints** shows the grammar passed separately. **Inference and cache** shows timing, previously processed input tokens, new input and generated tokens. A matching prefix can come from a preload or a previous request.
+- **Details** includes speech onset, context, plan, execution and observations. A checkmark indicates dispatch. A window response alone does not establish task success.
+- **Preload** groups consecutive screen and prompt changes. Listening prepares the model and base prompt. Screen preloading starts with speech and remains active for 20 seconds after the last speech activity. Expand a job to see its baseline, removed and added lines, full text and timing. Late completions remain with their original jobs.

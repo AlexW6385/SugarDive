@@ -8,7 +8,7 @@ This page is the blueprint of what is built. Why it is built this way, and what 
 
 SugarDive explores how a model chooses tools from the current screen, recent speech and observed results. The desktop session requires a Mind implementation. ToolSpec supplies the standard action descriptions and decoding rules. The executor resolves targets, checks the plan and records the outcome. A failed inference does not trigger a rule-based substitute.
 
-[中文架构说明](docs/ARCHITECTURE.md)
+[Architecture](docs/ARCHITECTURE.md)
 
 ## One request
 
@@ -20,10 +20,10 @@ flowchart TD
     B -->|pause| F["Qwen3.5 4B writes one line<br/>click Share"]
     D --> F
     F --> G{"Needs confirmation?"}
-    G -->|yes| H[Wait for 确定]
+    G -->|yes| H[Wait for confirmation]
     G -->|no| I[Check the target again, act, watch the window]
     H --> I
-    I --> J["Mark what really happened<br/>【已做完：click Share，画面变了】"]
+    I --> J["Mark what really happened<br/>Clicked Share. Window changed."]
     J -->|the model wrote more| F
     J -->|otherwise| A
 ```
@@ -42,28 +42,28 @@ Speaking again at any point stops what is being thought about. The interrupted r
 Instructions, tools and examples precede the screen and recent history. The current request is the final user message. A sample window follows.
 
 ```
-应用：Shop「Shoes」
-# 按钮
-Cart [右上]
-Add to wishlist [右边]
-Next page [右下]
-# 行
-Boots [左边]
-Sandals [左边]
-# 光标
-无
-# 其他应用
-Maps、Mail、Clock
+App: Shop (Shoes)
+# Buttons
+Cart [top right]
+Add to wishlist [right]
+Next page [bottom right]
+# Rows
+Boots [left]
+Sandals [left]
+# Cursor
+None
+# Other apps
+Maps, Mail, Clock
 ```
 
 | Said | Answer |
 |---|---|
-| 看看购物车里有啥 | `click Cart` |
-| 打开地图然后搜一下医院 | `open Maps` and a second line `more` |
-| 打开地图然后搜一下医院【已做完：open Maps，画面变了】 | `search 医院` |
-| 我刚到家在换鞋呢 | `none` |
+| Show me my cart | `click Cart` |
+| Open Maps and search for hospitals | `open Maps` and a second line `more` |
+| Open Maps and search for hospitals (Maps opened, window changed) | `search hospitals` |
+| I just got home and am changing shoes | `none` |
 
-See [ToolSpec](Sources/Core/Tools.swift) for the standard tools. Places such as 右上 are only for the model to tell things apart. The coordinates stay in the program, which turns the name back into a point.
+See [ToolSpec](Sources/Core/Tools.swift) for the standard tools. Places such as top right are only for the model to tell things apart. The coordinates stay in the program, which turns the name back into a point.
 
 SpeechWindow keeps five complete previous utterances. Only the live preview uses a 100-character limit. Each committed utterance carries its own action results, replies and interruptions. The current request goes last, in full, after earlier segments and the progress of this turn.
 
@@ -74,7 +74,7 @@ SpeechWindow keeps five complete previous utterances. Only the live preview uses
 | When a sentence is over, and when to stop | What the sentence means |
 | Which controls exist, and where | Which one is meant |
 | Whether something was really done | Whether anything is left to do |
-| Which actions need a 确定 | Whether it was spoken to at all (`none`) |
+| Which actions need confirmation | Whether it was spoken to at all (`none`) |
 | Stop, cancel, confirm and numbers | What to type and what to look up |
 | Execute the selected tool | Choose typing or submitting a search |
 
@@ -91,7 +91,7 @@ Starting the microphone loads the weights and fixed instructions. Speech onset t
 | — [`Mind`](Sources/Core/Mind.swift) | The list, the instructions and the grammar for the model |
 | — [`Talk`](Sources/Core/Talk.swift) | What was said and done lately, with the marks |
 | — [`Reader`](Sources/Core/Reader.swift), [`Finder`](Sources/Core/Finder.swift) | The rules: every way to read a phrase, matched with what is on the screen |
-| — [`Say`](Sources/Core/Say.swift) | What needs a 确定, and how a step is put into words |
+| — [`Say`](Sources/Core/Say.swift) | What needs confirmation, and how a step is put into words |
 | [`Audio`](Sources/Audio) | Microphone, loudness, X-ASR |
 | [`Sherpa`](Sources/Sherpa) | The few C calls to the library that runs X-ASR |
 | [`Inference`](Sources/Inference) | Starts and asks the language model, downloads both models |
@@ -99,7 +99,7 @@ Starting the microphone loads the weights and fixed instructions. Speech onset t
 | [`App`](Sources/App) | The card on the screen, the log, the checks |
 | [`Lab`](Sources/Lab) | A window with one of everything, to test against |
 
-About 21,000 pairs of Chinese and English names come from the translation tables of the apps and of macOS, so 分享 finds a button called Share without a word list of its own.
+About 21,000 pairs of Chinese and English names come from the translation tables of the apps and of macOS, so a spoken translation of Share can find the English button without a word list of its own.
 
 ## What it runs on
 
@@ -113,7 +113,7 @@ Both models are downloaded when the app is opened for the first time and checked
 
 ## Limits
 
-- A control that macOS does not list cannot be used by name. 显示编号 numbers what can be clicked, 网格 divides the window.
+- A control that macOS does not list cannot be used by name. “show numbers” numbers what can be clicked, “show grid” divides the window.
 - Requests with several steps work one step at a time but not reliably yet. Finding something across pages still uses an older loop of its own ([`Goal`](Sources/Core/Goal.swift)), with 8 steps and 75 seconds.
 - Some talk that is not meant for the computer is still taken for something to type.
 - Sound from the Mac's own loudspeaker is not filtered out, so a voice in a video can interrupt.

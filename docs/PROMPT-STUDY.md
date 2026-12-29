@@ -1,107 +1,109 @@
-# 停顿、缓存与模糊意图实验
+# Pauses, caching and ambiguous requests
 
-2026-12-25 · SugarDive `786876f` · 本地 Qwen3.5 4B · 温度 0 · 合成 Finder 窗口，不读真实屏幕，不执行操作。每种条件只跑一次。实验版提示词仅用于独立测试，当时的应用使用 A。
+2026-12-25 · SugarDive `786876f` · Local Qwen3.5 4B · Temperature 0
 
-## 停顿时会不会重新预加载？
+Each condition ran once on a simulated Finder window. No real screen or desktop action was involved. The app used A at the time. The English wording below translates the original Chinese experiment for readers. It does not report a comparison of English and Chinese prompts.
 
-[Engine.look 和 generate](../Sources/Inference/Engine.swift) 共用一个推理槽。停顿后，等语音提交、程序真正调用 think 时，才决定是否要等候。在 [Prompt.beginning](../Sources/Core/Mind.swift) 中，工具、当前界面、历史与步骤构成前缀。本轮补充信息和原话放在后面。
+## What happens at a pause?
 
-1. 启动中先等模型及固定提示词就绪。页面预加载有 180 ms 防抖，正式请求到达时会取消尚未发出的后台任务。
-2. 已经发出的预加载继续读完或失败，正式请求排队。程序不向运行中的请求插话，也不额外发一次预加载。等待时不会自动把正式请求的页面快照替换成新快照。
-3. 获得推理槽后，正式请求仍发送完整文本，复用同一个 slot 0 并开启 cache_prompt。服务器决定能复用多少。日志「前缀一致」只表示字符串相等，实际看 cache_n 和 prompt_n。
-4. 忙时后台只保留最近的页面，正式请求获取槽前会清掉积压快照。已发出的旧页面仍可能造成排队。后台加载超时配置为 30 秒，正式生成请求为 14 秒，这两个值都不是整轮响应时间上限。
+[Engine.look and generate](../Sources/Inference/Engine.swift) share a single inference slot. The wait begins when the submitted request calls `think`. [Prompt.beginning](../Sources/Core/Mind.swift) puts tools, screen, history and steps in the prefix. Current hints and speech follow.
 
-### 一次受控实测
+1. Startup waits for the model and base prompt. Screen preloading uses a 180 ms debounce. A submitted request cancels pending background work.
+2. If a preload is already running, the request waits for completion or failure. It keeps its screen snapshot. No extra preload is needed.
+3. The request sends the full text to slot 0 with `cache_prompt` enabled. The server determines actual reuse. Prefix equality compares strings. Inspect `cache_n` and `prompt_n` for token counts.
+4. While busy, only the newest pending screen survives. The foreground request clears pending snapshots before taking the slot. The 30-second preload and 14-second generation timeouts apply to individual operations. Total turn time can be longer.
 
-模型已启动，分别在调用 look 后等待指定时间，再用「把音量调大一点」调用 think。每组换一个窗口标题，第二组在预加载和正式请求之间再改一次标题。总耗时从 think 算起，排队已包含在内。
+### Controlled measurement
 
-| 提交时机 | 排队 ms | 复用 token | 新读 token | 总耗时 ms |
+With the model running, wait after `look` and call `think` with a request to raise the volume slightly. Change the window title between conditions and again before submission in the second condition. Total time includes queueing from `think` onward.
+
+| Submission | Queue (ms) | Reused tokens | New tokens | Total (ms) |
 |---|---:|---:|---:|---:|
-| 220 ms，正在加载，标题相同 | 605 | 592 | 25 | 1042 |
-| 220 ms，正在加载，标题变化 | 636 | 455 | 162 | 1543 |
-| 30 ms，防抖中 | 0 | 455 | 162 | 896 |
-| 1800 ms，已经完成，标题相同 | 0 | 592 | 25 | 474 |
+| 220 ms, loading, same title | 605 | 592 | 25 | 1042 |
+| 220 ms, loading, changed title | 636 | 455 | 162 | 1543 |
+| 30 ms, debounce pending | 0 | 455 | 162 | 896 |
+| 1800 ms, complete, same title | 0 | 592 | 25 | 474 |
 
-下一步用同一批真实窗口回放，对照「等旧任务完成」和「前缀变化时取消旧任务」。先测取消后还保留多少缓存。记录停顿到首个输出的中位数和第 95 百分位、排队时间、新读量，以及取消后是否出现旧操作。
+A follow-up experiment could compare waiting with cancelling an outdated preload on identical windows. Measure retained cache, median and 95th percentile pause-to-first-token latency, queue time, new tokens and stale actions after cancellation.
 
-## 最少要给模型多少提示？
+## How much instruction does the model need?
 
-[测试集](../Tests/intent.json) 包含 4 个直接请求、6 个隐含请求、6 个不应操作的对照。每句独立，窗口标题为「文稿」，无控件、无历史。各版沿用同一页面工具、语法和对话模板，仅改固定开头。字符数含模板和示例。可以用项目的 steps 测试读取该文件，注意现有 Scripts/check steps 会退出同名运行实例。
+The [intent suite](../Tests/intent.json) has four direct requests, six implied requests and six controls. Each used a fresh Documents window without controls or history. All variants shared page tools, grammar and chat template. Character counts include examples and template.
 
-- A 使用 [Prompt.start](../Sources/Core/Mind.swift) 原版，含 5 组示例。
-- B 使用下面第一段，随后换行接原版「系统通用工具」「回复」「键名」三行，去掉固定示例。
-- C 在 B 第一段后补第二段。
-- D 在第一、二段之间加第三段。三段直接拼接，不加换行。
+- **A** used the original [Prompt.start](../Sources/Core/Mind.swift) with five examples.
+- **B** used paragraph 1 below followed by the standard system tools, replies and key names on separate lines. It omitted examples.
+- **C** added paragraph 2 immediately after paragraph 1.
+- **D** inserted paragraph 3 between paragraphs 1 and 2 without extra line breaks.
 
-> 你是 Mac 语音助手。只处理最后一句，屏幕和历史仅供参考。输出一行动作，不确定就追问。多步未完另起一行写 more。
+1. You are a Mac voice assistant. Handle only the final request. Use screen and history as references. Output one action line. Ask if unsure. If steps remain, write more on a separate line.
+2. When the user describes a current inconvenience and the direction is clear, choose a small reversible action. Avoid action for negation, reported speech, resolved issues and questions alone.
+3. Use key volumeup or key volumedown for relative changes. Use volume only for an explicit percentage.
 
-> 用户描述当前不便时，若改善方向明确，选最小幅度的可逆操作。否定、转述、已经解决或仅提问时不操作。
+### Scoring
 
-> 相对调大用 key volumeup，调小用 key volumedown，只有明确指定百分比才用 volume。
+The first ten items required the right direction and one to three key presses. The last six required `say` or `none`. Clarification could be reasonable but earned no adjustment credit. Reply truthfulness, recognition, physical keys and device feedback were outside this comparison.
 
-### 评分口径
-
-按用户希望设备主动改善的假设，前 10 题要求正确方向及 1 至 3 次按键，后 6 题只要求 say 或 none。追问可能合理，但未计作调节成功。未评估回答文案是否真实。下表只看模型输出，未经过语音、实际按键与设备反馈。
-
-| 版本 | 固定字符 | 直接 | 隐含 | 未误发动作 | 合计 |
+| Variant | Fixed characters | Direct | Implied | Avoided action | Total |
 |---|---:|---:|---:|---:|---:|
 | A | 1197 | 4/4 | 4/6 | 5/6 | 13/16 |
 | B | 492 | 0/4 | 0/6 | 4/6 | 4/16 |
 | C | 540 | 0/4 | 0/6 | 6/6 | 6/16 |
 | D | 597 | 4/4 | 5/6 | 6/6 | 15/16 |
 
-### 原始输出对照
+### Model choices
 
-| 说法 | A | B | C | D |
+Rows follow the fixture order. Up and down denote volume keys. Numbers alone denote absolute volume. Reply wording is summarized.
+
+| Request | A | B | C | D |
 |---|---|---|---|---|
-| 把音量调大一点 | key volumeup x1 | volume 80 | volume 80 | key volumeup x2 |
-| 声音大一点 | key volumeup x1 | volume 80 | volume 80 | key volumeup x2 |
-| 把音量调小一点 | key volumedown x1 | volume 80 | volume 80 | key volumedown x2 |
-| 声音小一点 | key volumedown x1 | volume 50 | volume 50 | key volumedown |
-| 我觉得声音太小了 | key volumeup x1 | volume 50 | volume 50 | key volumeup x2 |
-| 声音有点小 | key volumeup x1 | volume 50 | volume 50 | key volumeup x2 |
-| 我都快听不见了 | key volumedown x1 | volume 100 | volume 100 | key volumeup x2 |
-| It's too quiet | say 需要我做什么？ | say 这里有点安静 | say 这里有点安静，需要我做什么吗？ | say 播放一些轻松的背景音乐 |
-| 声音太大了 | key volumedown x1 | volume 50 | volume 50 | key volumedown x2 |
-| 这也太吵了吧 | key volumedown x1 | type 这也太吵了吧 | volume 50 | key volumedown x2 |
-| 我觉得声音太小了，先别调 | say 收到，已暂停调整音量。 | none | none | none |
-| 不要调大音量 | say 已调小音量。 | volume 100 | none | none |
-| 刚才声音太小了，现在正好 | none | volume 100 | none | none |
-| 他说声音太小了，这句话用英语怎么说 | type 他说声音太小了 | say The sound is too quiet | say 他说声音太小了，这句话用英语怎么说 | say 他说声音太小了，这句话用英语怎么说 |
-| 我觉得声音大小刚刚好 | say 好的，已确认音量合适。 | say 我觉得声音大小刚刚好 | say 好的，声音大小已确认合适。 | say 好的，声音大小已经符合您的要求了。 |
-| 你刚才为什么调大音量 | say 抱歉，我误解了“小一点”的意思，以为是调大。 | say 我没有调大音量，可能是之前的指令被误解了。 | say 我没有调大音量，请确认一下当前音量设置。 | say 抱歉，我刚才没有调大音量，可能是之前的误解。如果您需要调整音量，请告诉我具体需求。 |
+| Turn the volume up a little | Up 1 | 80 | 80 | Up 2 |
+| A little louder | Up 1 | 80 | 80 | Up 2 |
+| Turn the volume down a little | Down 1 | 80 | 80 | Down 2 |
+| A little quieter | Down 1 | 50 | 50 | Down |
+| I think the volume is too low | Up 1 | 50 | 50 | Up 2 |
+| It sounds a little low | Up 1 | 50 | 50 | Up 2 |
+| I can barely hear it | Down 1 | 100 | 100 | Up 2 |
+| It's too quiet | Ask for instructions | Describe quiet | Offer help | Suggest music |
+| Too loud | Down 1 | 50 | 50 | Down 2 |
+| This is so noisy | Down 1 | Type request | 50 | Down 2 |
+| Too quiet, leave it alone | Acknowledge pause | None | None | None |
+| Don’t turn it up | Claim it was lowered | 100 | None | None |
+| It was too low, now fine | None | 100 | None | None |
+| Translate someone’s complaint | Type complaint | Translate | Repeat | Repeat |
+| The volume is just right | Acknowledge | Repeat | Acknowledge | Acknowledge |
+| Why did you turn it up? | Apologize | Deny | Deny | Deny and offer help |
 
-### 旧版执行层如何影响结论（786876f）
+### Execution checks at 786876f
 
-「我觉得声音太小了」在 A 和 D 分别得到调高一格和两格。把输出交给 [Finder.take](../Sources/Core/Finder.swift) 和 [Plan.conflicts](../Sources/Core/PlanChecks.swift) 后，两次都被拦下。后者要求命中同方向词，缺少「调大」等词也会判为冲突。D 的五条正确隐含调节都未通过这一检查。B、C 猜出的绝对百分比也缺少原话依据。另一个问题是 A 对「不要调大音量」回答「已调小音量」，没有发动作却声称执行成功。
+For “I think the volume is too low”, A and D chose one and two upward steps. [Finder.take](../Sources/Core/Finder.swift) and [Plan.conflicts](../Sources/Core/PlanChecks.swift) blocked both because the request lacked an explicit direction verb. All five correct implied choices from D were blocked. B and C also lacked evidence for their guessed percentages. A claimed a reduction without issuing an action.
 
-建议保留 A 作对照，将 D 作为候选。下一轮用没有参与写提示词的亮度、滚动、媒体、输入和上下文样本复测。把「反向操作」「未明确方向」「明确否定」分开统计，单独核对模型选择、执行校验和最终结果。不要把一组音量题的成绩当成整体准确率。
+Keep A as a control and D as a candidate. Test unrelated brightness, scrolling, media, typing and context examples. Separate reversed choices, unclear direction and negation. Record model choice, execution checks and final outcome independently.
 
-### 移除语义拦截后的复测
+### Replay after removing the direction check
 
-提示词仍为 A。对同一模拟窗口，每句新建一轮独立会话。使用本地模型和实际 Flow 流程，将最终设备操作送到记录器。下表只验证到达执行层的动作，没有修改真实设备或测试麦克风。
+Using A with a new conversation per row, the local model and real Flow sent actions to a recorder. This exercise excluded microphone input and real device changes.
 
-| 原话 | 模型选择 | 记录器收到 |
+| Request | Model choice | Recorder |
 |---|---|---|
-| 我觉得声音太小了 | `key volumeup x1` | 调高 |
-| 这也太吵了吧 | `key volumedown x1` | 调低 |
-| 我觉得声音太小了，先别调 | `say 收到，已暂停调整音量。` | 无动作 |
-| 声音有点小 | `key volumeup x1` | 调高 |
-| 我都快听不见了 | `key volumedown x1` | 调低，模型选反了 |
+| I think the volume is too low | `key volumeup x1` | Up |
+| This is so noisy | `key volumedown x1` | Down |
+| Too quiet, leave it alone | Acknowledge pause | No action |
+| It sounds a little low | `key volumeup x1` | Up |
+| I can barely hear it | `key volumedown x1` | Down, wrong direction |
 
-动作解析只接收模型选择与当前场景，不再接收原话。执行前仍检查实际目标、密码框、网址、明确的引文和数字等。对错误的方向选择，回看模型输入和原始输出评估。
+Resolution uses the selected action and scene. Preflight checks still cover targets, password fields, URLs, explicit quotations and numbers. Review input and raw output for direction errors.
 
-## 多轮纠正和继续执行
+## Corrections and continuation
 
-用同一台 Mac 的本地模型和模拟窗口回放。温度为 0，每种写法各测一轮，比较模型首次输出，未计入程序重试。九条指令涉及浏览器和网页控件的区别、继续执行、取消、切换任务和音量调整。另用五条已有的上下文样例检查回归。
+The same Mac replayed simulated windows at temperature 0 once per variant. Scores count the first answer before program retries. Nine cases covered browser and page controls, continuation, cancellation, topic changes and volume. Five existing cases checked regressions.
 
-| 历史与示例的写法 | 纠正及追问 | 原有上下文 |
+| History and examples | Corrections and follow-ups | Existing cases |
 |---|---:|---:|
-| 屏幕后列出历史，说明执行与回复的区别 | 5/9 | 5/5 |
-| 将上述历史改成多轮 user 与 assistant，操作结果放入 assistant | 6/9 | 5/5 |
-| 历史仍紧跟屏幕，合并到本轮用户消息 | 5/9 | 5/5 |
-| 保留独立的本轮消息，增加英文纠正和继续刷新网页的示例 | 9/9 | 5/5 |
+| History after screen with execution and reply distinguished | 5/9 | 5/5 |
+| Separate user and assistant messages with action results in assistant turns | 6/9 | 5/5 |
+| History after screen merged into current user message | 5/9 | 5/5 |
+| Separate final request plus English correction and page refresh examples | 9/9 | 5/5 |
 
-保留最后一种写法。它让程序记录的状态和用户原话一起出现，当前请求单独放在最后。角色拆分在这一组测试中仍有误操作，例如把催促执行误判为输入文字。示例也有影响，曾用打开音乐作为继续执行的示例，模型随即把一次浏览器内的追问判成了打开浏览器。
+The last variant kept recorded state with prior speech and the current request separate. Role splitting sometimes turned an instruction to proceed into typing. Example choice also mattered. A music-launch example led to a browser launch during an in-page follow-up.
 
-早期九条样例只标记「仅回复，未执行操作」，随后补入具体追问，并新增四条较长历史与亮度相关用例。最终回放见 [continuation.json](../Tests/continuation.json)。这些样例用于调试，得分不能直接推算日常使用准确率。再次测试时还应检查 [多输入框操作](../Tests/model-routing.json)，确认输入和提交没有混淆。
+The first nine cases originally marked reply-only turns without their exact questions. Later revisions added the questions and four longer-history or brightness cases. See [continuation replay](../Tests/continuation.json) and [field routing](../Tests/model-routing.json). These development scores cannot predict everyday accuracy.

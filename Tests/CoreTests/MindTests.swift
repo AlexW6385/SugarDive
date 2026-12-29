@@ -76,7 +76,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     let (f, d, _) = make(["有没有小猫": "click ?小猫", "拖到一半": "slide ?进度条 → 50%"])
     for (q, what) in [("有没有小猫", "小猫"), ("拖到一半", "进度条")] {
         await f.tell(q)
-        #expect(f.message == "没看到「\(what)」")
+        #expect(f.message == "Couldn’t find 「\(what)」")
     }
     #expect(d.done.isEmpty)
 }
@@ -89,7 +89,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     let (f, d, m) = make(["快进一点": "key right"])
     d.world.pointer = Element(8999, "pointer", ["鼠标处"], box(5, 5))
     await f.tell("快进一点")
-    #expect(m.asked == ["快进一点"] && f.message.hasPrefix("按 →"), "\(m.asked) \(d.done) \(f.message)")
+    #expect(m.asked == ["快进一点"] && f.message.hasPrefix("Press →"), "\(m.asked) \(d.done) \(f.message)")
 }
 @MainActor @Test func leavingFullScreen() async {
     // In full screen the buttons of the window are gone, and the menu may still offer the way in.
@@ -179,7 +179,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
         Element(1, "AXButton", ["播放/暂停"], box(10, 700)), Element(2, "AXButton", ["弹幕"], box(90, 700)),
     ])
     for q in ["暂停", "先暂停一下", "播放"] { #expect(short(Finder(w).resolve(q)) == "press 1", "\(q)") }
-    #expect(short(Finder(world([])).resolve("暂停")) == "key 暂停")
+    #expect(short(Finder(world([])).resolve("暂停")) == "key Pause")
 }
 @Test func theSidebarIsNotScrolledAfterAClickInIt() {
     let side = Element(1, "AXScrollArea", [], box(0, 0, 150, 440), active: false)
@@ -307,7 +307,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     let list = [Element(1, "AXButton", ["Empty Trash"], box(10, 10))]
     let (f, d, _) = make(["那些不要的都扔了吧": "click Empty Trash"], list)
     await f.tell("那些不要的都扔了吧")
-    #expect(d.done.isEmpty && f.message.contains("说「确定」"))
+    #expect(d.done.isEmpty && f.message.contains("Say “confirm”"))
     await f.tell("确定")
     #expect(d.done == ["press 1"])
 }
@@ -381,7 +381,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     let finder = Finder(world([bar, own]))
     #expect(short(finder.resolve("搜一下周杰伦")) == "type 2 周杰伦 ↩")
     #expect(short(finder.resolve("输入周杰伦")) == "type 2 周杰伦")
-    #expect(short(Finder(world([bar])).resolve("搜一下周杰伦")) == "blocked 未找到站内搜索框，未向外搜索")
+    #expect(short(Finder(world([bar])).resolve("搜一下周杰伦")) == "blocked No site search field. Skipped external search.")
     // The only field of a page is the one to search in, even without a name.
     let plain = Element(3, "AXTextField", [], box(100, 80, 400))
     #expect(short(Finder(world([bar, plain])).resolve("搜一下周杰伦")) == "type 3 周杰伦 ↩")
@@ -410,9 +410,9 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     var slept = 0
     f.sleep = { slept += 1 }
     await f.tell("停一下")
-    #expect(slept == 0 && d.done == ["key 暂停"])
+    #expect(slept == 0 && d.done == ["key Pause"])
     await f.tell("瞅瞅有没有新的")
-    #expect(d.done.prefix(2) == ["key 暂停", "open Safari"])
+    #expect(d.done.prefix(2) == ["key Pause", "open Safari"])
     await f.tell("停止")
     #expect(slept == 1)
 }
@@ -468,7 +468,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 @MainActor @Test func questionsCanRequestActionsOrAnswers() async {
     let question = "这个页面上有什么"
     let request = "声音太小了，能帮我调一下吗"
-    for (reply, expected) in [("key volumeup", ["key 音量+"]), ("none", []), ("say 要调高吗？", [])] {
+    for (reply, expected) in [("key volumeup", ["key Volume +"]), ("none", []), ("say 要调高吗？", [])] {
         let (f, d, m) = make([question: "say 有搜索和分享按钮", request: reply])
         f.finish([question, "点分享"])
         await f.job?.value
@@ -496,7 +496,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     let q = "一共只有这些评论吗"
     let (f, d, _) = make([q:"say 确实只有两条评论。", "一个目这个到":"none"])
     await f.tell(q)
-    #expect(f.message.contains("无法确定总数"))
+    #expect(f.message.contains("can’t confirm the total"))
     await f.tell("一个目这个到")
     #expect(d.done.isEmpty)
     #expect(Transcript.alternatives(["打开Crome"], apps: ["Chrome"]).contains("打开Chrome"))
@@ -585,17 +585,17 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 }
 @MainActor @Test func modelChoosesTheActionWithoutKeywordApproval() async {
     for (words, reply, expected) in [
-        ("我觉得声音太小了", "key volumeup x1", "key 音量+"),
-        ("我都快听不见了", "key volumeup x2", "key 音量+ ×2"),
-        ("这也太吵了吧", "key volumedown", "key 音量-"),
-        ("It's too quiet", "key volumeup", "key 音量+"),
+        ("我觉得声音太小了", "key volumeup x1", "key Volume +"),
+        ("我都快听不见了", "key volumeup x2", "key Volume + ×2"),
+        ("这也太吵了吧", "key volumedown", "key Volume −"),
+        ("It's too quiet", "key volumeup", "key Volume +"),
         ("音量放到一半", "volume 50", "volume 50"),
-        ("眼睛有点累", "key brightnessdown", "key 亮度-"),
+        ("眼睛有点累", "key brightnessdown", "key Brightness −"),
         ("刚刚没看清上一段", "scroll up", "scroll 0 -1 85"),
         ("这个窗口不用了", "key cmd+w", "key ⌘W"),
         ("你只关了一个呀", "key cmd+w", "key ⌘W"),
         ("点稍后再看", "click 分享", "press 8"),
-        ("声音调小一点", "key volumeup", "key 音量+"),
+        ("声音调小一点", "key volumeup", "key Volume +"),
     ] {
         let (f, d, m) = make([words: reply])
         await f.tell(words)
@@ -650,7 +650,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     d.echo = .silent
     await f.tell(words)
     #expect(d.done == ["open Safari"] && m.asked.count == 1)
-    #expect(f.phase == .idle && f.message.contains("没出现"))
+    #expect(f.phase == .idle && f.message.contains("did not appear"))
 }
 
 @Test func explicitAddressesAndNamedSitesHaveDifferentScope() throws {
@@ -726,7 +726,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     let q = "帮我把那个弄一下"
     let (f, d, _) = make([q: "click 分享\nmore", q + "|已执行 click 分享，画面变了": "click 分享\nmore"])
     await f.tell(q)
-    #expect(d.done == ["press 8"] && f.message.contains("重复"))
+    #expect(d.done == ["press 8"] && f.message.contains("repeated"))
 }
 
 @MainActor @Test func browserSpeechRegression() async {
@@ -854,7 +854,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     let (f, d, m) = make([q: "say 收到，已执行。"])
     await f.tell(q)
     #expect(m.asked == [q, q] && d.done.isEmpty)
-    #expect(f.message.contains("没有执行"))
+    #expect(f.message.contains("No action taken"))
     await f.tell("继续")
     let history = m.scenes.last?.historyForLog.joined() ?? ""
     #expect(history.contains("未执行操作") && !history.contains("收到，已执行"))
@@ -875,13 +875,13 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     #expect(d.done.count == 1)
 }
 
-@MainActor @Test func responseIsNotVerification() async {
+@MainActor @Test func dispatchedActionShowsOnlyTheAction() async {
     let (f, d, m) = make(["打开新标签页": "key cmd+t"])
     d.echo = .responded
     await f.tell("打开新标签页")
-    #expect(f.message.contains("结果未核实") && !f.message.contains("✓"))
+    #expect(f.message == "Press ⌘T ✓")
     await f.tell("刚才做了什么")
-    #expect(m.scenes.last?.historyForLog.last?.contains("已执行 key cmd+t，窗口有响应，结果未核实") == true)
+    #expect(m.scenes.last?.historyForLog.last == "「打开新标签页」【已执行 key cmd+t】")
     #expect(d.done == ["key ⌘T"])
 }
 
@@ -891,4 +891,66 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     await f.tell(q)
     #expect(m.asked == [q] && d.done.isEmpty)
     #expect(!f.message.contains("已经打开"))
+}
+
+@MainActor @Test func brightnessPercentageAndStepsAreDistinct() async throws {
+    let (flow, desk, _) = make(["亮度调到零":"brightness 0", "亮度调到五十":"brightness 50",
+                                "亮度调到一百":"brightness 100", "再亮一点":"key brightnessup"])
+    for input in ["亮度调到零", "亮度调到五十", "亮度调到一百", "再亮一点"] { await flow.tell(input) }
+    #expect(desk.done == ["brightness 0","brightness 50","brightness 100","key Brightness +"])
+    #expect(Scene(world(page)).grammar.contains("\"brightness \""))
+    for value in ["-1","101","2.5","50%"] {
+        #expect(throws: Problem.invalid) { try Plan(Action(.brightness, text: value)).check() }
+    }
+}
+
+@Test func replaceOnlyWhenSubmittingIntoAField() throws {
+    let field = Element(1,"AXTextField",["输入关键字搜索"],box(20,40,200))
+    let w = world([field], focus: 1)
+    let search = try #require(Finder(w).siteSearch("月光"))
+    #expect(search.replacesQuery)
+    #expect(!Plan(Action(.type, text: "月光"), field).replacesQuery)
+    #expect(!Plan(Action(.type, text: "1+2", submit: true, harmless: true)).replacesQuery)
+}
+
+@MainActor @Test func pauseRecordsTheUtteranceOnlyOnce() async {
+    let (f, _, model) = make(["打开Chrome": "none"])
+    var lines = [String]()
+    f.detail = { lines.append($0) }
+    f.finish(["嗯打开Chrome"], reason: "停顿 1.12 秒")
+    await f.job?.value
+    #expect(lines.filter { $0.hasPrefix("停顿 ") } == ["停顿 1.12 秒 · 嗯打开Chrome"])
+    #expect(!lines.contains { $0.contains("HEARD「") || $0.contains("==== REQUEST") })
+    #expect(model.asked == ["打开Chrome"])
+}
+
+@MainActor @Test func searchDoesNotCopyThePreviousFieldValue() async {
+    let field = Element(1,"AXSearchField",["林俊杰冻结"],box(20,40,200))
+    let (f, d, _) = make(["搜索冻结":"search 林俊杰冻结"], [field])
+    await f.tell("搜索冻结")
+    #expect(d.done == ["type 1 冻结 ↩"])
+}
+
+@Test func everyAdvertisedToolHasMatchingGrammarAndParser() throws {
+    let scene = Scene(world(page), query: "按 F5")
+    let prompt = Prompt.whole(scene, "按 F5")
+    for tool in ToolSpec.system + ToolSpec.pageTools(fieldCount: scene.inputFields.count) + ToolSpec.responses {
+        #expect(prompt.contains(tool.help))
+        #expect(scene.grammar.contains(tool.rule))
+    }
+    for name in Chord.spoken {
+        #expect(scene.grammar.contains("\"\(name)\""))
+        #expect(prompt.contains(name))
+        #expect(Chord(written: name) != nil)
+    }
+    #expect(Chord.spoken.count == Set(Chord.spoken).count)
+    #expect(try Step("key f12", scene: scene).text == "f12")
+    #expect(try Step("key forwarddelete", scene: scene).text == "forwarddelete")
+}
+
+@Test func feedbackOnlyClaimsWhatWasObserved() {
+    let volume = Plan(Action(.volume, text: "50"))
+    #expect(Trace.observation(volume, .changed).contains("50%"))
+    #expect(Trace.observation(volume, .silent).contains("not detected"))
+    #expect(Trace.observation(Plan(Action(.key, chord: Chord("t", .command))), .responded) == "Window responded")
 }

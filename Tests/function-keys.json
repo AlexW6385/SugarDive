@@ -1,0 +1,10 @@
+[
+  {
+    "exact": true, "app": "TextEdit", "title": "草稿", "apps": [], "items": [],
+    "asks": [
+      ["按下F5","key f5( x1)?"],
+      ["按一下F12","key f12( x1)?"],
+      ["按 forward delete","key forwarddelete( x1)?"]
+    ]
+  }
+]

@@ -43,23 +43,23 @@ extension Desk {
     /// Seconds since the current question was asked.
     // Only events observed by the executor belong in this list, never a draft or a model reply.
     public private(set) var recentActions = [String]()
-    public private(set) var planningStatus = "正在读取界面"
+    public private(set) var planningStatus = "Reading screen"
     public private(set) var answering = false
     public var needsConfirmation: Bool {
         gate.phase == .preview && ticket != nil && running != ticket?.nonce
     }
     public var progressPrefix: String {
         if phase == .idle || goal != nil || (stepNumber == 0 && rest == nil && !more) { return "" }
-        return "第\(stepNumber + 1)步 · "
+        return "Step \(stepNumber + 1) · "
     }
     public var activity: String {
         switch gate.phase {
-        case .idle: return answering ? "回答" : "反馈"
+        case .idle: return answering ? "Answer" : "Feedback"
         case .planning: return planningStatus
-        case .preview: return needsConfirmation ? "等你确认" : "正在核对目标"
-        case .asking: return "等你选择"
-        case .executing: return "正在执行"
-        case .verifying: return "正在检查结果"
+        case .preview: return needsConfirmation ? "Waiting for confirmation" : "Checking target"
+        case .asking: return "Waiting for selection"
+        case .executing: return "Running"
+        case .verifying: return "Checking result"
         }
     }
     private func progressing(_ status: String) {
@@ -145,7 +145,7 @@ extension Desk {
         lastText = t
         // A stop does not wait for the end of the phrase.
         if ([.stop, .cancel].contains(Reply.of(text)) || Reader.stopTask(text)), gate.phase != .idle {
-            finish(reason: "立即停止")
+            finish(reason: "Stop")
             return
         }
         predict()
@@ -247,7 +247,7 @@ extension Desk {
     }
     /// Called often while something is pending. Ends phrases and drops what has expired.
     public func tick(_ t: Double = now()) {
-        if let goal, t >= goal.deadline { cancel("导航超时，尚未核实目标") }
+        if let goal, t >= goal.deadline { cancel("Navigation timed out before reaching the destination") }
         if !heard.isEmpty {
             let quiet = t - lastVoice
             let steady = t - lastText
@@ -260,15 +260,15 @@ extension Desk {
                     if quiet >= 4 {
                         discardSpeech()
                         phraseEnded()
-                        cancel("没能听完整句，请再说一次")
+                        cancel("Couldn’t hear the full request. Try again.")
                     }
                 } else if settled || steady >= 0.5 {
-                    finish(reason: String(format: "停顿 %.2f 秒", quiet))
+                    finish(reason: String(format: "Pause %.2f s", quiet))
                 }
             }
         }
         switch gate.phase {
-        case .preview, .asking: if heard.isEmpty, t - since > 20 { cancel("等太久了，请再说一次") }
+        case .preview, .asking: if heard.isEmpty, t - since > 20 { cancel("Timed out. Please repeat.") }
         // Whatever hangs in the system or in an app must not make this one deaf.
         case .planning: if t - since > 15 { giveUp() }
         case .executing: if t - since > 10 { giveUp() }
@@ -303,12 +303,19 @@ extension Desk {
         if current { talk.rejectedReply = false }
         trace(Trace.offered(scene, w))
         let answer = try await mind.think(scene, text)
-        let step = try Step(answer, scene: scene)
+        var step = try Step(answer, scene: scene)
+        // A web field may expose its existing contents as its accessible name.
+        // Do not let that name expand an explicit, shorter search term.
+        if step.action == "search", case .search(let term, _)? = Reader.search(text).first,
+           !term.isEmpty, step.text != term, step.text.contains(term),
+           scene.inputFields.contains(where: { (step.field == nil || step.field == $0.name) && $0.element.names.contains(step.text) }) {
+            step.text = term
+        }
         let line = String(answer.split(separator: "\n").first ?? "")
         func judged(_ outcome: Outcome?, more: Bool = false) -> Judged { Judged(outcome: outcome, step: line, more: more) }
         if step.action == "clipboard" {
             guard step.text == "open", let link = desk.copiedLink, Plan.address(link) != nil else {
-                return judged(.blocked("未确认剪贴板链接"))
+                return judged(.blocked("Couldn’t verify the clipboard link"))
             }
             var plan = Plan(Action(.web, text: link))
             plan.currentTab = true
@@ -321,7 +328,7 @@ extension Desk {
             let reply = Reader.checkedReply(step.text)
             if reply != step.text {
                 // Never feed an invented success back as evidence, or redo a dispatched action.
-                if talk.performed { return judged(.say("已尝试操作，请查看实际结果")) }
+                if talk.performed { return judged(.say("Action attempted. Check the result.")) }
                 if Reader.question(text) { return judged(.say(reply)) }
                 return Judged(outcome: .blocked(reply), step: "say", more: false)
             }
@@ -334,7 +341,7 @@ extension Desk {
         for what in step.unnamed {
             if step.action == "slide", let jump = Finder(w).seek(step.to ?? "") { return judged(jump, more: step.more) }
             guard let e = try await locate(String(what.dropFirst()), w) else {
-                return judged(.say("没看到「\(what.dropFirst())」"))
+                return judged(.say("Couldn’t find 「\(what.dropFirst())」"))
             }
             scene.targets.append((what, e))
         }
@@ -353,10 +360,10 @@ extension Desk {
         return p.target
     }
     private static let patience = 3.0
-    private static let blind = "现在读不到这个窗口，请检查辅助功能权限"
+    private static let blind = "Can’t read this window. Check Accessibility access."
     private func giveUp() {
         let next = queued
-        cancel("等了太久没有反应，请再说一次")
+        cancel("No response. Try again.")
         if let next { dispatch(next, queuedRequest: true) }
     }
     private func goOn(_ next: String) {
@@ -374,7 +381,6 @@ extension Desk {
         let versions = Transcript.alternatives([heard] + others, apps: apps)
         // Recognition is less sure than the screen. Take the first version that makes sense here.
         let text = mind != nil || Reader.openCopiedLink(heard) ? heard : (world.map { sensible(versions, $0) } ?? heard)
-        trace("HEARD「\(text)」 of \(versions.count) versions: \(versions.joined(separator: " / "))")
         heard = ""
         others = []
         settled = false
@@ -418,17 +424,17 @@ extension Desk {
         guard !text.isEmpty else { return }
         if !queuedRequest {
             speech.commit(original)
-            trace("==== REQUEST「\(text)」 as heard「\(original)」 while \(gate.phase) · \(reason)")
+            trace("\(reason.isEmpty ? "Input" : reason) · \(original)")
             trace("HISTORY " + speech.history().joined(separator: " ｜ "))
         }
         if mind == nil, ["你在干嘛","你在做什么","你在干什么","你现在在做什么"].contains(key(text)) {
-            say(recentActions.last.map { "当前空闲。最近操作：" + $0 } ?? "当前没有在执行的任务")
+            say(recentActions.last.map { "Idle. Last action · " + $0 } ?? "No task running")
             return
         }
-        if Reader.stopTask(text) { cancel("已停止当前任务"); return }
+        if Reader.stopTask(text) { cancel("Task stopped"); return }
         if ["退出","退出去","退出一下","关掉这个","退出这个"].contains(key(text)),
            gate.phase != .idle || paused != nil {
-            cancel("已退出当前任务")
+            cancel("Task ended")
             return
         }
         if mind == nil, Reader.question(text) {
@@ -439,20 +445,20 @@ extension Desk {
             start(text)
             return
         }
-        if paused != nil, ["等一下", "稍等", "暂停一下", "等等"].contains(key(text)) { return }
-        if key(text) == "继续", var resume = paused {
+        if paused != nil, ["等一下", "稍等", "暂停一下", "等等", "pause navigation"].contains(key(text)) { return }
+        if ["继续", "resume"].contains(key(text)), var resume = paused {
             paused = nil
             resume.deadline = now() + 75
             goal = resume
             start(resume.request)
             return
         }
-        if ["等一下", "稍等", "暂停一下", "等等"].contains(key(text)), goal != nil {
+        if ["等一下", "稍等", "暂停一下", "等等", "pause navigation"].contains(key(text)), goal != nil {
             pauseNavigation()
             return
         }
         if (Reply.negated(text) || key(text).hasPrefix("算了")) && (goal != nil || paused != nil) {
-            cancel("已停止导航")
+            cancel("Navigation stopped")
             return
         }
         switch Reply.of(text) {
@@ -470,18 +476,18 @@ extension Desk {
                 // 停一下 is then about a video or a clock.
                 if mind != nil, !Reply.final(text) { break }
                 sleep()
-                say("已停止")
+                say("Stopped")
             } else {
-                cancel("已取消")
+                cancel("Cancelled")
             }
             return
         case .sleep:
-            cancel("已停止听")
+            cancel("Listening stopped")
             sleep()
             return
         case .wrong where mind == nil || ticket != nil || !choices.isEmpty:
             let had = ticket != nil || !choices.isEmpty
-            cancel(had ? "那是哪一个？说位置或名字" : "请再说一次")
+            cancel(had ? "Which one? Say its position or name." : "Please repeat")
             return
         case .again(let n) where mind == nil && repeatTabPID != nil && n == 1 && now() - acted < 60:
             begin("新建标签页", spoken: false, versions: [], repeatIn: repeatTabPID)
@@ -582,7 +588,7 @@ extension Desk {
         if let offered { last = offered }
         proposedByModel = false
         chosen = nil
-        planningStatus = "正在读取界面"
+        planningStatus = "Reading screen"
         answering = false
         message = text
         said = talk.request.isEmpty ? text : talk.request
@@ -616,7 +622,7 @@ extension Desk {
                     return try await runWithoutModel(text, w, epoch, wide: wide, times: times,
                                                      spoken: spoken, versions: versions, repeatIn: repeatIn)
                 }
-                guard !screen.secret else { return cancel("密码输入中，已停下") }
+                guard !screen.secret else { return cancel("Stopped for password entry") }
                 if goal != nil { return try await navigate(w, epoch) }
                 // A question can also be a request. Add evidence without narrowing the tool set.
                 if question, Reader.aboutScreen(text) {
@@ -628,9 +634,9 @@ extension Desk {
                     }
                 }
                 trace("ROUTE model")
-                progressing("正在思考下一步")
+                progressing("Choosing next step")
                 guard let found = try await understood(text, w, epoch) else {
-                    return cancel("模型未能给出有效指令，未执行")
+                    return cancel("No valid model instruction. No action taken.")
                 }
                 proposedByModel = true
                 let current = world ?? w
@@ -638,28 +644,28 @@ extension Desk {
                     guard count == p.action.times, (1...20).contains(count),
                           let tabs = current.snapshot.readableTabs, tabs.count >= count,
                           current.menu.elements.contains(where: { $0.chord == Chord("w", .command) && $0.enabled })
-                    else { return cancel("无法核实标签页数量或关闭方式，已停下") }
+                    else { return cancel("Stopped. Couldn’t check the tab count or close command.") }
                     fromLastTab = text.contains("最后") || text.contains("最右")
                     guard !fromLastTab || current.front?.label.lowercased().contains("chrome") == true
-                    else { return cancel("无法核实最右侧标签页") }
+                    else { return cancel("Couldn’t verify the last tab") }
                     return closeTab(count, current)
                 }
                 return present(found, current)
             } catch let p as Problem {
-                if epoch == gate.epoch { cancel(p == .denied ? Flow.blind : "窗口刚刚变了，请再说一次") }
-            } catch { if !Task.isCancelled { cancel("操作中断，未能核实结果") } }
+                if epoch == gate.epoch { cancel(p == .denied ? Flow.blind : "Window changed. Please repeat.") }
+            } catch { if !Task.isCancelled { cancel("Interrupted before checking the result") } }
         }
     }
     private func completeNavigation(_ title: String) {
         if goal != nil {
             talk.did("找到「\(title.prefix(24))」")
         }
-        cancel("当前页面「" + String(title.prefix(60)) + "」✓")
+        cancel("Current page 「" + String(title.prefix(60)) + "」✓")
     }
 
     private func pauseNavigation() {
         let saved = goal
-        cancel("已暂停，说「继续」重新观察")
+        cancel("Paused. Say “resume” to check again.")
         paused = saved
     }
 
@@ -671,42 +677,42 @@ extension Desk {
             w = try await desk.look(fresh: true, wide: false)
             try check(epoch)
         }
-        guard !w.snapshot.secret, !w.snapshot.loading else { return cancel("暂时无法安全读取页面") }
+        guard !w.snapshot.secret, !w.snapshot.loading else { return cancel("Can’t read this page safely yet") }
         world = w
         if task.reached(w.snapshot) { return completeNavigation(w.snapshot.title) }
         let view = scene(w)
         traceScreen(w)
         trace(Trace.offered(view, w))
         trace("GOAL「\(task.request)」 steps=\(task.steps) failures=\(task.failures) history: \(task.history.joined(separator: " ; "))")
-        progressing("正在规划下一步")
-        say("第\(task.steps + 1)步 · \(task.request.prefix(42))")
+        progressing("Planning next step")
+        say("Step \(task.steps + 1) · \(task.request.prefix(42))")
         let answer: String
         do {
             answer = try await mind.think(view, "最终目标：" + task.request)
         }
         catch {
             try check(epoch)
-            return cancel("本地模型未能给出下一步，已停下")
+            return cancel("Stopped. Model returned no next step.")
         }
         try check(epoch)
         trace("GOAL next step: \(answer)")
         guard now() < task.deadline, let step = try? Step(answer) else {
-            return cancel("没有可靠的下一步，已停下")
+            return cancel("Stopped. No reliable next step.")
         }
-        if step.action == "ask" { return cancel("请补充：" + step.text) }
+        if step.action == "ask" { return cancel("Please clarify · " + step.text) }
         if step.action == "done" {
             guard let proof = task.evidence(w.snapshot, quote: step.text) else {
-                return cancel("未能核实目标，请说明要打开哪一项")
+                return cancel("Which item should I open?")
             }
             return completeNavigation(proof)
         }
         guard ["click", "scroll", "search", "open", "go"].contains(step.action),
               let result = Finder(w).take(step, view), case .act(let plan) = result,
               !plan.closes, plan.target?.secure != true else {
-            return cancel("无法确定安全的下一步，请说出目标名称")
+            return cancel("Please name the next target")
         }
         guard goal?.admit(plan, in: w.snapshot) == true else {
-            return cancel("没有新进展或已达到步数上限，尚未核实目标")
+            return cancel("Stopped without reaching the target. No progress or step limit reached.")
         }
         lastPhrase = task.request
         run(plan, w)
@@ -736,9 +742,9 @@ extension Desk {
                 try check(epoch)
                 if w.snapshot.secret {
                     clearSpeechHistory()
-                    return .blocked("密码输入中，已停下")
+                    return .blocked("Stopped for password entry")
                 }
-                trace("RETRY on a fresh copy of the screen")
+                trace("RETRY refreshed screen")
                 traceScreen(w)
             }
             guard let judged = try? await decide(text, w) else {
@@ -853,7 +859,7 @@ extension Desk {
         let (whole, ask) = finder.answer(text, guesses: guesses)
         if asked == nil, Finder.elliptic(text) {
             if case .act(let p) = whole, p.sure, p.target?.place == .window { return (whole, ask) }
-            return (.blocked("说一下要点什么，例如「左边的收藏」"), nil)
+            return (.blocked("What should I click? Try “Favorites on the left”."), nil)
         }
         if !retry(whole) { return (whole, ask) }
         if let (before, after) = Reply.correction(text) {
@@ -861,7 +867,7 @@ extension Desk {
             let (o, a) = finder.follow(after, base, guesses: guesses)
             if a != nil { return (o, a) }
         }
-        if Reply.negated(text) { return (.blocked("好，不动"), nil) }
+        if Reply.negated(text) { return (.blocked("No action taken"), nil) }
         return (whole, ask)
     }
     private func present(_ outcome: Outcome, _ w: World) {
@@ -878,18 +884,18 @@ extension Desk {
             gate.revoke(.asking)
             lock.update(gate.epoch)
             let onScreen = list.contains { $0.target?.place == .window }
-            say("有 \(list.count) 个，说编号\(onScreen ? "或位置" : "")，例如「第二个」\(onScreen ? "「左边的」" : "")")
+            say("\(list.count) choices. Say the number\(onScreen ? " or position" : "").")
         case .blocked(let why): cancel(why)
         case .say(let why):
             let reply = chosen?.hasPrefix("say ") == true
             end(why, reply: reply)
             if reply { answering = true; changed() }
         case .unknown(let miss) where mind != nil && !miss.verb:
-            cancel("没有听出要做什么：「\(miss.phrase.prefix(24))」")
+            cancel("Unclear request · 「\(miss.phrase.prefix(24))」")
         case .unknown(let miss):
             cancel(
                 Reply.of(miss.phrase) == .confirm
-                    ? "现在没有要确认的" : "没找到「\(miss.name)」。说「显示编号」可以按编号选")
+                    ? "Nothing to confirm" : "Couldn’t find 「\(miss.name)」. Say “show numbers”.")
         }
     }
     private func modelAction(_ plan: Plan, _ screen: Snapshot) -> String {
@@ -905,15 +911,15 @@ extension Desk {
 
     private func run(_ p: Plan, _ w: World) {
         if p.closes || p.action.op == .quit || p.action.chord == Chord("q", .command) {
-            guard p.action.times == 1 else { return cancel("无法核实关闭次数，请说明要关闭几个标签页") }
+            guard p.action.times == 1 else { return cancel("How many tabs should I close?") }
             more = false
         }
         if proposedByModel, stepNumber > 0, previousModelAction == modelAction(p, w.snapshot) {
-            return cancel("界面和操作都没变，已停止重复执行")
+            return cancel("Stopped a repeated action on an unchanged screen")
         }
         if proposedByModel, p.action.op == .open, let app = p.target,
            openedApps.contains(app.label) {
-            return cancel("已打开「\(app.label)」，没有继续重复打开")
+            return cancel("「\(app.label)」 is already open")
         }
         do {
             if gate.phase != .planning { reset(.planning) }
@@ -934,20 +940,20 @@ extension Desk {
                     switch Plan.addressDecision(url, in: said) {
                     case .allow: break
                     case .ask: confirm = true
-                    case .reject: return cancel("网址与原话不符，请说出完整网址")
+                    case .reject: return cancel("Address mismatch. Say the full URL.")
                     }
                 } else if [.type, .web].contains(p.action.op), !p.matchesContent(in: said),
                           !(p.action.submit && chosen?.hasPrefix("search ") == true && p.action.text.map { $0 == context.lastSearch || speech.containsSearch($0) } == true) {
-                    return cancel("无法从原话核实操作内容，请说出具体内容")
+                    return cancel("Please specify the exact text or value")
                 }
             }
             if confirm { ask(p) } else { execute(t) }
-        } catch { cancel("这个做不了") }
+        } catch { cancel("Action unavailable") }
     }
 
     private func ask(_ p: Plan) {
         speech.remember(talk, result: "等待确认 " + p.step)
-        say("要\(p.words)吗？\(rest.map { "然后\($0)。" } ?? "")说「确定」就做")
+        say("\(p.words)? \(rest.map { "Then \($0). " } ?? "")Say “confirm” to proceed.")
     }
 
     // MARK: Confirmation and action
@@ -958,7 +964,7 @@ extension Desk {
     }
     public func choose(_ i: Int) {
         guard choices.indices.contains(i), let world else {
-            say("没有这个编号")
+            say("Unknown number")
             return
         }
         let p = choices[i]
@@ -1004,13 +1010,13 @@ extension Desk {
                 speech.remember(talk)
 
                 let opening = plan.action.op == .open
-                say(opening ? "正在\(plan.words)…" : plan.words)
+                say(opening ? "\(plan.words)…" : plan.words)
                 if let next = queued, !opening {
                     goOn(next)
                     return
                 }
                 var echo = await desk.settle(t)
-                trace("WINDOW \(echo) \(Int((now() - acted) * 1000)) ms after the action")
+                trace("OBSERVED \(Trace.observation(plan, echo)) · \(Int((now() - acted) * 1000)) ms")
                 try check(t.epoch)
                 if case .waiting(let why) = echo { return cancel(why) }
 
@@ -1019,7 +1025,7 @@ extension Desk {
                     repeatTabPID = t.snapshot.pid
                 } else { repeatTabPID = nil }
                 if let remaining = plan.tabsRemaining, queued == nil {
-                    guard let before = t.snapshot.readableTabs else { return cancel("无法核实标签页数量") }
+                    guard let before = t.snapshot.readableTabs else { return cancel("Can’t verify tab count") }
                     let selecting = plan.action.chord == Chord("9", .command)
                     let expected = before.count - (selecting ? 0 : 1)
                     var after = try await desk.look(fresh: true, wide: false)
@@ -1027,19 +1033,21 @@ extension Desk {
                         try check(t.epoch)
                         let snap = after.snapshot
                         guard snap.pid == t.snapshot.pid, snap.window == t.snapshot.window, !tabSequenceInterrupted,
-                              queued == nil else { return cancel("已停止关闭标签页") }
+                              queued == nil else { return cancel("Stopped closing tabs") }
                         let n = snap.readableTabs?.count
-                        trace("VERIFY tabs=\(n ?? -1) expected=\(expected) attempt=\(attempt)")
+                        let count = n.map(String.init) ?? "unknown"
+                        let selection = selecting ? (snap.lastTabSelected ? ", last tab selected" : ", last tab not selected") : ""
+                        trace("OBSERVED Tabs \(count), expected \(expected)\(selection) (read \(attempt + 1))")
                         if n == expected && (!selecting || snap.lastTabSelected) { break }
                         guard attempt < 3, n == nil || n == before.count else {
-                            return cancel(selecting ? "未核实已选中最后一个标签页" : "未核实标签页减少一个，已停止关闭")
+                            return cancel(selecting ? "Can’t verify last tab selection" : "Stopped. Couldn’t confirm one tab closed.")
                         }
                         try await Task.sleep(nanoseconds: 120_000_000)
                         after = try await desk.look(fresh: true, wide: false)
                     }
                     if selecting { return closeTab(remaining, after) }
                     echo = .changed
-                    guard !tabSequenceInterrupted else { return cancel("已停止关闭标签页") }
+                    guard !tabSequenceInterrupted else { return cancel("Stopped closing tabs") }
                     if remaining > 1 {
                         stepNumber += 1
                         return closeTab(remaining - 1, after)
@@ -1048,16 +1056,19 @@ extension Desk {
                 talk.saw(plan.effect(echo))
                 speech.remember(talk)
                 trace("HISTORY " + speech.history().joined(separator: " ｜ "))
+                if echo == .silent, queued == nil, plan.action.op == .brightness {
+                    return cancel("Brightness did not reach the requested value")
+                }
                 if echo == .silent, queued == nil, plan.action.op == .volume {
-                    return cancel("未能核实系统音量，请检查输出设备")
+                    return cancel("Can’t verify volume. Check the output device.")
                 }
                 if echo == .silent, queued == nil, more || rest != nil || goal != nil || !quiet(plan) {
-                    return cancel(opening ? "\(plan.words)，但它一直没出现" : "\(plan.words)，但没看到窗口有反应")
+                    return cancel(opening ? "\(plan.words) · App did not appear" : "\(plan.words) · No window response")
                 }
                 if goal != nil, queued == nil {
                     let after = try await desk.look(fresh: true, wide: false)
                     try check(t.epoch)
-                    guard !after.snapshot.secret else { return cancel("密码输入中，已停下") }
+                    guard !after.snapshot.secret else { return cancel("Stopped for password entry") }
                     goal?.record(before: t.snapshot, after: after.snapshot, echo: echo)
                     if let task = goal {
                         stepNumber += 1
@@ -1070,7 +1081,7 @@ extension Desk {
                     try check(t.epoch)
                     guard !after.snapshot.secret, let playback = Finder(after).playing,
                           abs(playback.at - desired) <= 4 else {
-                        return cancel("已尝试跳转，未能核实播放位置")
+                        return cancel("Couldn’t verify playback position after seeking")
                     }
                 }
                 gate.revoke(.idle)
@@ -1082,7 +1093,7 @@ extension Desk {
                 if more, rest == nil {
                     more = false
                     context.performed(plan, on: t.snapshot)
-                    guard stepNumber + 1 < Flow.longest else { return cancel("做了 \(stepNumber + 1) 步还没做完，先停下") }
+                    guard stepNumber + 1 < Flow.longest else { return cancel("Stopped after \(stepNumber + 1) steps") }
                     stepNumber += 1
                     start(talk.request, again: true)
                     return
@@ -1091,18 +1102,16 @@ extension Desk {
                     context.performed(plan, on: t.snapshot)
                 }
                 if rest == nil { warm() }
-                if rest != nil, stepNumber >= 8 { return cancel("达到步数上限，仍有步骤未完成") }
+                if rest != nil, stepNumber >= 8 { return cancel("Step limit reached with steps remaining") }
                 if let more = rest, stepNumber < 8 {
                     let (first, after) = Reply.steps(more)
                     rest = after
                     stepNumber += 1
                     start(first)
                 } else if plan.tabsRemaining != nil {
-                    say("已核实关闭指定的标签页 ✓")
-                } else if echo == .responded {
-                    say("\(plan.words)，窗口有响应，结果未核实")
+                    say("Confirmed tab closure ✓")
                 } else {
-                    say(echo == .silent ? "\(plan.words)，未核实效果" : "\(plan.words) ✓")
+                    say("\(plan.words) ✓")
                 }
             } catch let p as Problem {
                 if detail != nil {
@@ -1112,25 +1121,28 @@ extension Desk {
                 guard t.epoch == gate.epoch else { return }
                 queued = nil
                 if plan.tabsRemaining != nil || plan.closes || plan.action.op == .quit || plan.action.chord == Chord("q", .command) {
-                    return cancel("未核实关闭结果，已停止")
+                    return cancel("Stopped. Couldn’t verify closure.")
                 }
-                if plan.action.op == .volume { return cancel("当前输出设备无法设置或核实音量") }
+                if plan.action.op == .brightness { return cancel("Brightness unavailable on the main display") }
+                if plan.action.op == .volume { return cancel("Can’t set or verify volume on this output") }
                 if p == .stale, gate.phase == .preview, !lastPhrase.isEmpty, retries < 2 {
                     // It moved between showing and doing. Find it again and ask again.
                     retries += 1
+                    trace("RETRY target changed")
                     start(lastPhrase, again: stepNumber > 0 && rest == nil && goal == nil)
                 } else if let step = chosen, goal == nil, p != .denied, retries < 1 {
                     // The model gets one more try, and is told what did not work.
                     retries += 1
+                    trace("RETRY action failed (\(p))")
                     talk.failed(step, "没有反应")
                     start(talk.request, again: true)
                 } else {
                     cancel(
                         p == .denied
-                            ? "目标被挡住了，或者正在输入密码"
-                            : p == .unavailable ? "\(plan.words)：现在不可用" : "\(plan.words)没有成功")
+                            ? "Target covered or password entry active"
+                            : p == .unavailable ? "\(plan.words) · Unavailable" : "\(plan.words) · Failed")
                 }
-            } catch { if !Task.isCancelled { cancel("操作中断，未能核实结果") } }
+            } catch { if !Task.isCancelled { cancel("Interrupted before checking the result") } }
         }
     }
     /// Actions that often change nothing visible in the window itself.
@@ -1155,8 +1167,8 @@ extension Desk {
             world = w
             let finder = Finder(w)
             let list = w.snapshot.elements.filter { $0.active && $0.enabled && !$0.secure && $0.path.isEmpty }
-            present(list.isEmpty ? .blocked("这里没有可以编号的控件，试试「网格」") : .choose(finder.presses(list)), w)
-            if !choices.isEmpty { say("说出编号就会点击") }
+            present(list.isEmpty ? .blocked("No controls to number. Try “show grid”.") : .choose(finder.presses(list)), w)
+            if !choices.isEmpty { say("Say a number to click") }
         }
     }
     private func divide(_ area: CGRect? = nil, _ level: Int = 0) {
@@ -1175,19 +1187,19 @@ extension Desk {
                     x: r.minX + Double(i % 3) * r.width / 3, y: r.minY + Double(i / 3) * r.height / 3,
                     width: r.width / 3,
                     height: r.height / 3)
-                return Plan(Action(.press), Element(90_000 + level * 9 + i, "grid", ["区域 \(i + 1)"], cell))
+                return Plan(Action(.press), Element(90_000 + level * 9 + i, "grid", ["Region \(i + 1)"], cell))
             }
             grid = (r, level)
             since = now()
             gate.revoke(.asking)
             lock.update(gate.epoch)
-            say(level < 2 ? "说编号放大这一格" : "说编号点击这一格")
+            say(level < 2 ? "Say a number to zoom in" : "Say a number to click")
         }
     }
 
     // MARK: Ending
 
-    public func cancel(_ note: String = "已取消") { end(note, reply: false) }
+    public func cancel(_ note: String = "Cancelled") { end(note, reply: false) }
 
     private func end(_ note: String, reply: Bool) {
         if !note.isEmpty {
@@ -1207,22 +1219,22 @@ extension Desk {
     /// The person used the mouse or the keyboard. Their hands always win.
     public func touched() {
         switch gate.phase {
-        case .preview, .asking: cancel("你在操作，已取消")
+        case .preview, .asking: cancel("Cancelled when you took control")
         // While it only thinks about a first step, a scroll or a click of the person is in nobody's way.
         case .planning where goal == nil && stepNumber == 0: break
-        case .planning, .executing, .verifying: cancel("你在操作，已停下")
+        case .planning, .executing, .verifying: cancel("Stopped when you took control")
         default: break
         }
     }
     public func frontChanged() {
         context = TurnContext()
         world = nil
-        if gate.phase == .preview || gate.phase == .asking { cancel("窗口换了，请再说一次") }
+        if gate.phase == .preview || gate.phase == .asking { cancel("Window changed. Please repeat.") }
     }
     private func reset(_ phase: Phase) {
         since = now()
         answering = false
-        planningStatus = "正在读取界面"
+        planningStatus = "Reading screen"
         gate.revoke(phase)
         lock.update(gate.epoch)
         job?.cancel()
@@ -1250,9 +1262,9 @@ private extension Flow {
         let question = Reader.question(text)
         let count = Reader.tabCount(text)
         if Reader.openCopiedLink(text) {
-            guard !screen.secret else { return cancel("密码输入中，已停下") }
+            guard !screen.secret else { return cancel("Stopped for password entry") }
             guard let link = desk.copiedLink, Plan.address(link) != nil else {
-                return cancel("剪贴板里没有可打开的网页链接")
+                return cancel("No web link on the clipboard")
             }
             trace("ROUTE open the URL on the clipboard")
             var plan = Plan(Action(.web, text: link))
@@ -1268,21 +1280,21 @@ private extension Flow {
             let k = key(text)
             if let pid = repeatIn {
                 lastPhrase = text
-                guard screen.pid == pid else { return cancel("应用已切换，请重新说明要做什么") }
+                guard screen.pid == pid else { return cancel("App changed. Repeat your request.") }
                 return run(Plan(Action(.key, chord: Chord("t", .command))), w)
             }
             let chrome = w.front?.names.contains { ["google chrome","chrome"].contains(key($0)) } == true
             if ["打开屏幕镜像","屏幕镜像","开启屏幕镜像","打开呃镜像打开屏幕镜像"].contains(k) {
-                return cancel("请从菜单栏打开控制中心，选择「屏幕镜像」和目标设备")
+                return cancel("Open Control Center, select Screen Mirroring and choose a device.")
             }
             if k.range(of: #"^(不是)?(我说|我是说)?(请|帮我)?把?(这个)?(google chrome|chrome|窗口|浏览器)?(整个)?(进入)?全屏(全屏)?(chrome)?$"#, options: .regularExpression) != nil,
                chrome || k.contains("chrome") {
-                guard chrome else { return cancel("请先切到 Chrome 窗口") }
-                guard !screen.full else { return cancel("Chrome 已在全屏模式") }
+                guard chrome else { return cancel("Switch to Chrome first") }
+                guard !screen.full else { return cancel("Chrome is already in full screen") }
                 return run(Plan(Action(.key, chord: Chord("f", [.command,.control]))), w)
             }
             if ["不是打开chrome","回到chrome","切回chrome","不是这个大标签页我说chrome你先回到chrome"].contains(k) {
-                if chrome { return cancel("已经在 Chrome") }
+                if chrome { return cancel("Already in Chrome") }
                 return present(finder.resolve("打开Chrome"), w)
             }
             if chrome || finder.onPage {
@@ -1291,24 +1303,24 @@ private extension Flow {
                 }
                 if k.range(of: #"^(打开|去网址|进入网址|访问)[a-z0-9 ]+点[a-z ]{2,12}$"#, options: .regularExpression) != nil {
                     let host = k.filter { $0.isASCII && !$0.isWhitespace || $0 == "点" }.replacingOccurrences(of: "点", with: ".")
-                    guard Plan.address(host) != nil else { return cancel("请再说一遍网址") }
+                    guard Plan.address(host) != nil else { return cancel("Repeat the URL") }
                     proposedByModel = true
                     return run(Plan(Action(.web, text: host)), w)
                 }
-                if k == "标签页", context.tabTopic { return cancel("要新建、切换还是关闭标签页？") }
+                if k == "标签页", context.tabTopic { return cancel("Create, switch or close tabs?") }
                 if ["对啊搜索召唤师","对搜索召唤师"].contains(k), let query = context.lastSearch,
                    let plan = finder.siteSearch(query) { return run(plan,w) }
                 if let (chord, n) = Reader.browserKey(text, context: context) {
-                    guard (1...20).contains(n) else { return cancel("请说明要打开 1 到 20 个标签页") }
+                    guard (1...20).contains(n) else { return cancel("Choose 1 to 20 tabs to open") }
                     context.tabTopic = true
                     lastPhrase = text
                     return run(Plan(Action(.key, chord: chord, times: n)), w)
                 }
                 if k.contains("标签") { context.tabTopic = true }
                 if k.range(of: #"^(不是)?(我说)?(请|帮我)?搜(索)?(我)?(刚才|刚刚|之前|上次)(我)?(说|提到|搜过|搜索)?的?(那个)?(名字|名称|词|关键词)?(上下文里不是有吗)?$"#, options: .regularExpression) != nil {
-                    guard let query = context.lastSearch else { return cancel("这个页面还没有搜索记录，请再说一次关键词") }
+                    guard let query = context.lastSearch else { return cancel("Repeat the search terms") }
                     trace("ROUTE search reference → " + query)
-                    guard let plan = finder.siteSearch(query) else { return cancel("没找到站内搜索框，保留了关键词「\(query)」") }
+                    guard let plan = finder.siteSearch(query) else { return cancel("No site search. Saved query · 「\(query)」") }
                     return run(plan,w)
                 }
                 if case .search(let query, let field)? = explicitSearch,
@@ -1326,21 +1338,21 @@ private extension Flow {
             }
             if ["声音", "音量", "系统音量", "把音量", "把声音", "volume", "set volume"].contains(where: k.hasPrefix),
                ["百分之", "%", "％", "percent"].contains(where: text.contains) {
-                return cancel("请说明 0 到 100 之间的整数音量百分比")
+                return cancel("Choose a whole number from 0 to 100 for volume")
             }
             if Reader.quitFront(text) {
                 lastPhrase = ""
-                guard let app = w.front else { return cancel("没能确认当前应用") }
+                guard let app = w.front else { return cancel("Can’t identify the current app") }
                 return run(Plan(Action(.quit), app), w)
             }
             if let count {
                 lastPhrase = ""
                 guard (1...20).contains(count), let tabs = screen.readableTabs, tabs.count >= count,
                       w.menu.elements.contains(where: { $0.chord == Chord("w", .command) && $0.enabled }) else {
-                    return cancel("无法核实标签页数量或关闭方式，已停下")
+                    return cancel("Stopped. Couldn’t check the tab count or close command.")
                 }
                 fromLastTab = k.contains("最后") || k.contains("最右")
-                guard !fromLastTab || chrome else { return cancel("无法核实最右侧标签页") }
+                guard !fromLastTab || chrome else { return cancel("Couldn’t verify the last tab") }
                 return closeTab(count, w)
             }
             if text.contains("输入一下说"), !Reader.typing(text).isEmpty {
@@ -1351,7 +1363,7 @@ private extension Flow {
                 if screen.elements.contains(where: { !$0.hidden && ["AXSheet","AXDialog","AXPopover"].contains($0.role) }) {
                     run(Plan(Action(.key, chord: Chord("escape"))), w)
                 } else if screen.full && k != "关掉这个" { present(finder.resolve("退出全屏"), w) }
-                else { cancel("要退出哪个界面？退出应用请说应用名") }
+                else { cancel("What should I close? To quit an app, say its name.") }
                 return
             }
             if let result = context.related(text, screen, question: false, trace: diagnostic) {
@@ -1367,18 +1379,18 @@ private extension Flow {
             if case .search(let query, let field)? = explicitSearch, finder.onPage,
                ["","网页","页面","这里","搜索框","搜索栏"].contains(field), !Reply.negated(text) {
                 if let plan = finder.siteSearch(query) { run(plan,w) }
-                else { cancel("当前网页没有明确的站内搜索框，未向外搜索") }
+                else { cancel("No clear site search field. Skipped external search.") }
                 return
             }
         }
         if let search = Reader.siteSearch(text), goal == nil {
             trace("ROUTE rules: search on this site")
             guard !w.snapshot.secret, let plan = Finder(w).siteSearch(search.query) else {
-                cancel("没有找到明确的站内搜索框，请先打开目标页面或点进搜索框")
+                cancel("No clear site search field. Open the page or focus the search field.")
                 return
             }
             guard Finder(w).matchesSite(search.scope) else {
-                cancel("当前页面与指定网站不匹配，请先切换到目标页面")
+                cancel("Site mismatch. Open the requested site first.")
                 return
             }
             run(plan, w)
@@ -1402,7 +1414,7 @@ private extension Flow {
         }
         if w.snapshot.secret {
             guard case .act(let p) = outcome, p.target?.place == .app else {
-                cancel("有密码框在等输入，现在只能打开和切换应用")
+                cancel("Password field active. Only app switching and launching are available.")
                 return
             }
         }
@@ -1413,7 +1425,7 @@ private extension Flow {
         }
         // Other people talk too. Only words that sound like a request are worth more effort.
         if spoken, case .unknown(let miss) = outcome, !miss.request, sounding(versions, w) == nil {
-            cancel("没听懂「\(text.prefix(20))」")
+            cancel("Couldn’t understand 「\(text.prefix(20))」")
             return
         }
         // A cached copy can miss it, and so can a window that is still changing after the last step.
@@ -1433,7 +1445,7 @@ private extension Flow {
         if case .unknown = outcome, let open = Finder(w).others(for: spoken ? versions : [text]) {
             (world, lastPhrase) = (w, text)
             present(open.count == 1 ? .act(open[0]) : .choose(open), w)
-            if !choices.isEmpty { say("没听清是哪个应用，说编号，或再说一次") }
+            if !choices.isEmpty { say("Which app? Say a number or repeat the name.") }
             return
         }
         // Some apps draw their text themselves. An exact match there beats a guess.

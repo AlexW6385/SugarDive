@@ -28,7 +28,7 @@ All numbers are from one MacBook Air with M2 and 8 GB, with the usual apps open.
 | Small part of the window | 2 of 2 right in 1.5 s, about 0.9 GB more memory, and somebody has to know which part |
 | A vision model that stays loaded, as OpenAI's Skydive does it | Does not fit in 8 GB next to everything else |
 
-**Chosen: the list.** It is seventeen times faster than a screenshot and does not have to guess where something is. The price: games, canvases and icons without a name cannot be used by name. Screenshots were kept as a fallback for a while and then dropped altogether, because "sometimes slow" is harder to live with than "cannot do that, say 显示编号".
+**Chosen: the list.** It is seventeen times faster than a screenshot and does not have to guess where something is. The price: games, canvases and icons without a name cannot be used by name. Screenshots were kept as a fallback for a while and then dropped altogether, because "sometimes slow" is harder to live with than "cannot do that, say show numbers".
 
 ### Which model thinks
 
@@ -57,11 +57,11 @@ The same 65 requests, which nobody had looked at while the instructions were wri
 
 ### Hearing two languages
 
-This took the most attempts. A recognizer of macOS knows one language, and the person says things like 点一下那个 Share 按钮.
+This took the most attempts. A recognizer of macOS knows one language, and the person says things like a Chinese request with an English button name.
 
 | Attempt | What happened |
 |---|---|
-| Apple, Chinese only | English names come out as Chinese syllables, such as 谢尔 for Share |
+| Apple, Chinese only | English names come out as Chinese syllables, such as a phonetic rendering of Share |
 | SenseVoice Small | 9 of 10 on old samples, but only after the sentence is over, and it takes no hints |
 | Whisper tiny | 6 of 10, and up to 2.6 s |
 | Apple twice, take the surer one | 15 of 20 transcripts led to the right step |
@@ -100,7 +100,7 @@ The deciding test was 30 sentences in the voice of the person who uses it:
 | 9 | Found but not clickable | Mouse, then the app's own press, then menu or shortcut | 🔶 |
 | 10 | Several steps | The same single step again, with `more` | ✅ |
 | 11 | Icons without a name | Numbers on the screen, no screenshots | ✅ |
-| 12 | What needs a 确定? | Deleting and paying | ✅ |
+| 12 | What needs confirmation? | Deleting and paying | ✅ |
 | 13 | Is it getting better? | Real requests and real recordings, always the same | ✅ |
 | 14 | When is the model in memory? | While listening, and ten minutes more | ✅ |
 | 15 | Cloud | Never | ✅ |
@@ -116,9 +116,9 @@ The deciding test was 30 sentences in the voice of the person who uses it:
 | Whatever the rules understand directly | Nothing to do | See below |
 | Act first, let the model check afterwards | Fast | A click cannot be taken back |
 
-Rules see words, not meaning. 打字说好的收到 typed 说好的收到. 帮我搜搜多伦多好吃的火锅 looked for 搜多伦多好吃的火锅. Since a pause has to be waited for anyway, the model can think during it, and the speed of rules buys nothing.
+Rules see words, not meaning. “Type the words got it” typed “the words got it”. a repeated search verb became part of the query for hot pot in Toronto. Since a pause has to be waited for anyway, the model can think during it, and the speed of rules buys nothing.
 
-*Built so far:* what to type and what to look up is always cut out by the model. Commands in which every word is explained, such as 往下翻, still run directly until the model is shown to be as reliable on them.
+*Built so far:* what to type and what to look up is always cut out by the model. Commands in which every word is explained, such as “scroll down”, still run directly until the model is shown to be as reliable on them.
 
 ### 2. Somebody speaks again
 
@@ -130,13 +130,13 @@ A fixed time cuts long sentences in two, or makes short ones wait. Holding a key
 
 ### 5. What is remembered
 
-Five actions, four answers and two rules for forgetting them used to live in different places, and failures were not remembered at all, so 为什么不行 had no answer. Now there is one line of text:
+Five actions, four answers and two rules for forgetting them used to live in different places, and failures were not remembered at all, so “why didn’t that work?” had no answer. Now there is one line of text:
 
-> 打开地图然后搜一下医院【已做完：open Maps，画面变了】
+> Open Maps and search for hospitals [executed open Maps, screen changed]
 
 The idea of writing the mark *into* what was said, at the place where it happened, replaced a history section, a goal and a list of remaining steps.
 
-The plan was to always keep the last hundred characters. On the real screen that meant seven finished requests in front of every new one, and the model lost sight of it: 搜索天气 only clicked the search field, and 点删除账户, where there was no such button, closed the window. Now there are at most two, and only for words such as 再, 不是 or 那个. Closing something also has to be said.
+The plan was to always keep the last hundred characters. On the real screen that meant seven finished requests in front of every new one, and the model lost sight of it: “search for weather” only clicked the search field, and “click Delete Account”, where there was no such button, closed the window. Now there are at most two, and only for words such as “again”, “no” or “that one”. Closing something also has to be said.
 
 ### 6. How many controls
 
@@ -148,7 +148,7 @@ Measured on 72 requests: from 2.0 s to 0.43 s with exactly the same answers.
 
 ### 8. The model does something odd
 
-Of eight sentences that word checks had stopped in the logs, at least five were meant. 对搜索拯救 was refused because the check did not find 搜索 where it expected it. Offering fewer actions has the same problem, asking again costs two seconds. So the program puts right what it can recognize and otherwise does what was answered.
+Of eight sentences that word checks had stopped in the logs, at least five were meant. A corrected search request was refused because the check did not find “search” where it expected it. Offering fewer actions has the same problem, asking again costs two seconds. So the program puts right what it can recognize and otherwise does what was answered.
 
 *Not built yet:* the check before typing is still there, though wider, because 4 of 13 sentences that were not meant for the computer still end up as text. It goes when `none` catches them.
 
@@ -160,17 +160,17 @@ Of eight sentences that word checks had stopped in the logs, at least five were 
 | Write a plan first | Asks once | Nobody knows a page that is not open yet |
 | Write down two to four goals first | Does not get lost | One second more, and a 4B plans poorly |
 
-The first version let the model write the rest of the sentence (`then 搜一下医院`). It lost words and repeated steps. Now it only says that something is left: `more`. In a comparison on 72 real requests the old way got 48, the new one 49. **That is no improvement worth claiming.** It was taken because it is one mechanism instead of three.
+The first version let the model write the rest of the sentence (`then search for hospitals`). It lost words and repeated steps. Now it only says that something is left: `more`. In a comparison on 72 real requests the old way got 48, the new one 49. **That is no improvement worth claiming.** It was taken because it is one mechanism instead of three.
 
-### 12. What needs a 确定
+### 12. What needs confirmation
 
-Asking about every Return slowed down ordinary searches. The program checks the target label, shortcut and dialog context. It asks before recognized destructive and payment actions, explicit send, submit and confirmation buttons, and unfamiliar homepages suggested by the model. An ordinary Return outside a sensitive dialog still runs directly. A mismatched site or altered literal is rejected. 好 and 对 are too easy to say to someone else in the room.
+Asking about every Return slowed down ordinary searches. The program checks the target label, shortcut and dialog context. It asks before recognized destructive and payment actions, explicit send, submit and confirmation buttons, and unfamiliar homepages suggested by the model. An ordinary Return outside a sensitive dialog still runs directly. A mismatched site or altered literal is rejected. “Okay” and “right” are too easy to say to someone else in the room.
 
 ### 17. How much to tell the model
 
 Three findings, each against expectation:
 
-- **Examples teach what they show, not what they mean.** The only example for the volume was `volumedown`, and 大一点 became quieter three times. After adding both directions, 5 of 5 were right instead of 1.
+- **Examples teach what they show, not what they mean.** The only example for the volume was `volumedown`, and “a little louder” became quieter three times. After adding both directions, 5 of 5 were right instead of 1.
 - **Warnings do not work.** "Never type without a clear instruction" did not keep a 4B from typing. What the program can check was taken out of the text.
 - **The made-up shoe shop has to stay.** It looked like ballast. Without it the score fell from 33 to 20 of 57: the model stopped copying names from the list and described things in its own words.
 
@@ -181,7 +181,7 @@ Three findings, each against expectation:
 | Answers as numbers | Picked the neighbour of what was meant |
 | Answers as JSON | Three times as long to write |
 | Letting the model think before it answers | 7.4 s instead of 0.35 s for each question, and no answer within the limit |
-| Sentence embeddings of macOS for other wordings | 新写一封信 was as close to 归档 as to 写邮件 |
+| Sentence embeddings of macOS for other wordings | “Write a new letter” was as close to “Archive” as to “Compose” |
 | A table of Chinese names for common buttons | The apps bring 21,000 translations themselves |
 | Two slots in the model server | Both got slower whenever they met: 3 to 4.5 s |
 | Ending an idle answer after five seconds | Not needed, the next pause asks again |

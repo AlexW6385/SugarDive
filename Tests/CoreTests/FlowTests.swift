@@ -67,7 +67,7 @@ extension Flow {
     for q in ["点分享", "在搜索框输入猫"] { await f.tell(q) }
     #expect(d.done == ["press 8", "type 4 猫"])
     await f.tell("点删除")
-    #expect(f.message == "要点击「删除」吗？说「确定」就做" && d.done.count == 2)
+    #expect(f.message == "Click 「删除」? Say “confirm” to proceed." && d.done.count == 2)
     await f.tell("算了")
     await f.tell("确定")
     #expect(d.done.count == 2)
@@ -154,7 +154,7 @@ extension Flow {
     await f.tell("点删除")
     // The pause after a comma ends the phrase. What follows must not replace the open question.
     await f.tell("然后点评论")
-    #expect(f.message == "要点击「删除」吗？然后点评论。说「确定」就做")
+    #expect(f.message == "Click 「删除」? Then 点评论. Say “confirm” to proceed.")
     await f.tell("确定")
     #expect(d.done == ["press 99", "press 9"])
     // Without an open question it is a request like any other.
@@ -165,7 +165,7 @@ extension Flow {
     let (f, d) = make()
     d.echo = .silent
     await f.tell("点分享然后点评论")
-    #expect(d.done == ["press 8"] && f.message.contains("没看到窗口有反应"))
+    #expect(d.done == ["press 8"] && f.message.contains("No window response"))
 }
 @MainActor @Test func aHangingStepDoesNotMakeItDeaf() async throws {
     let (f, d) = make()
@@ -193,7 +193,7 @@ extension Flow {
     d.starting = 0.3
     f.submit("打开 Safari")
     for _ in 0..<500 where f.phase != .verifying { try await Task.sleep(nanoseconds: 2_000_000) }
-    #expect(f.message == "正在打开「Safari」…")
+    #expect(f.message == "Open 「Safari」…")
     f.submit("往下滚")
     #expect(d.done == ["open Safari"])
     for _ in 0..<400 where d.done.count < 2 || f.phase != .idle {
@@ -213,9 +213,9 @@ extension Flow {
     let (f, d) = make([])
     d.world.snapshot.secret = true
     await f.tell("点分享")
-    #expect(d.done.isEmpty && f.message.contains("密码"))
+    #expect(d.done.isEmpty && f.message.lowercased().contains("password"))
     await f.tell("往下滚")
-    #expect(d.done.isEmpty && f.message.contains("密码"))
+    #expect(d.done.isEmpty && f.message.lowercased().contains("password"))
     await f.tell("打开 Safari")
     #expect(d.done == ["open Safari"])
 }
@@ -246,7 +246,7 @@ extension Flow {
     await f.tell("点那个南牙")
     #expect(d.done == ["press 2 ?"])
     await f.tell("点删除账号")
-    #expect(f.message.hasPrefix("要点击「删除账户」吗") && d.done.count == 1)
+    #expect(f.message.hasPrefix("Click 「删除账户」?") && d.done.count == 1)
 }
 @MainActor @Test func oldAnswersNeverRun() async {
     let (f, d) = make()
@@ -424,10 +424,10 @@ extension Flow {
 @MainActor @Test func conversationNearbyIsIgnored() async {
     let (f, d) = make()
     await f.tell("今天晚上我们去哪里吃饭比较好呢")
-    #expect(f.ticket == nil && d.done.isEmpty && f.message.hasPrefix("没听懂"))
+    #expect(f.ticket == nil && d.done.isEmpty && f.message.hasPrefix("Couldn’t understand"))
     // Typed text is always meant for us.
     await f.tell("今天晚上我们去哪里吃饭比较好呢", spoken: false)
-    #expect(!f.message.hasPrefix("没听懂"))
+    #expect(!f.message.hasPrefix("Couldn’t understand"))
 }
 @MainActor @Test func confirmingTwiceRunsOnce() async {
     let (f, d) = make([Element(99, "AXButton", ["删除"], box(500, 700))])
@@ -436,7 +436,7 @@ extension Flow {
     f.confirm()
     f.submit("确定", spoken: true)
     await f.job?.value
-    #expect(d.done == ["press 99"] && f.message == "点击「删除」 ✓")
+    #expect(d.done == ["press 99"] && f.message == "Click 「删除」 ✓")
 }
 
 @MainActor @Test func pendingRecognitionNeverExecutesAnOldPrefix() async {
@@ -449,7 +449,7 @@ extension Flow {
     #expect(f.heard == "点分享")
     f.tick(105)
     await f.job?.value
-    #expect(f.heard.isEmpty && d.done.isEmpty && f.message.contains("没能听完整句"))
+    #expect(f.heard.isEmpty && d.done.isEmpty && f.message.contains("Couldn’t hear the full request"))
 }
 
 @MainActor @Test func scopedSearchRunsDirectlyAndAvoidsAddressBar() async {
@@ -461,10 +461,10 @@ extension Flow {
     #expect(f.ticket == nil)
     #expect(d.done == ["type 4 星空图鉴 ↩"])
     await f.tell("在图书馆里搜一下天文学")
-    #expect(d.done.count == 1 && f.message.contains("不匹配"))
+    #expect(d.done.count == 1 && f.message.contains("mismatch"))
     let (g, other) = make([address])
     await g.tell("在图书馆里搜一下天文学")
-    #expect(g.ticket == nil && other.done.isEmpty && g.message.contains("站内搜索框"))
+    #expect(g.ticket == nil && other.done.isEmpty && g.message.contains("site search field"))
 }
 
 @MainActor @Test func activityTracksIssuedOperationsOnly() async {
@@ -476,7 +476,7 @@ extension Flow {
     await flow.tell("你先把之前的任务都停掉")
     #expect(flow.phase == .idle && desk.done.isEmpty)
     await flow.tell("点分享")
-    #expect(states.contains("正在执行") && states.contains("正在检查结果"))
+    #expect(states.contains("Running") && states.contains("Checking result"))
     #expect(flow.recentActions.count == 1 && flow.recentActions.last?.contains("分享") == true)
     await flow.tell("你在干嘛")
     #expect(desk.done == ["press 8"] && flow.message.contains("分享"))
@@ -485,7 +485,7 @@ extension Flow {
 @MainActor @Test func repairsAndScopedActionsDoNotInventClicks() async {
     #expect(Reader.command("不是搜索甲，只搜索乙") == "搜索乙")
     #expect(!Reader.question(Reader.command("呃，点开第五个视频，还有什么事")))
-    #expect(Reader.checkedReply("已为您打开第五个视频。").contains("没有执行"))
+    #expect(Reader.checkedReply("已为您打开第五个视频。").contains("No action taken"))
     let (flow, desk) = make([Element(1,"AXButton",["回复"],box(300,60)),
         Element(2,"AXButton",["点赞（Q）"],box(450,60))])
     await flow.tell("呃，给这个旅行经历的点个赞")

@@ -1,0 +1,13 @@
+[
+  {
+    "exact":true,"app":"Google Chrome","title":"音乐搜索","apps":[],
+    "items":[{"role":"TextField","name":"输入关键字搜索","x":0.45,"y":0.2}],
+    "history":["「搜索冻结」【已执行 search 冻结】"],
+    "asks":[["重新搜索吧搜索月光","search 月光"],["清空原来的内容然后搜索月光","search 月光"],["在搜索框里输入月光","type 月光"]]
+  },
+  {
+    "exact":true,"app":"Google Chrome","title":"视频","apps":[],
+    "items":[{"role":"TextField","name":"林俊杰冻结","x":0.45,"y":0.2}],
+    "asks":[["搜索冻结","search 冻结"]]
+  }
+]

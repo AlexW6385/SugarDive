@@ -60,12 +60,12 @@ public final class Microphone {
             let allowed = await Microphone.request()
             // Turned off again, and maybe on, while the system was asking.
             guard active, turn == started else { return }
-            guard allowed else { return fail("需要麦克风权限") }
+            guard allowed else { return fail("Allow microphone access to continue") }
             // Nobody has to wait for the model, because what is said meanwhile is kept.
             let begun = now()
             speech.load { [weak self] why in
                 self?.note?("recognizer \(why ?? "ready") after \(Int((now() - begun) * 1000)) ms")
-                if why != nil { self?.fail("语音识别没有启动起来，退出后重新打开试试") }
+                if why != nil { self?.fail("Speech recognition failed to start. Reopen SugarDive.") }
             }
             open()
         }
@@ -90,7 +90,7 @@ public final class Microphone {
                 switch result {
                 case .success(let line): self.use(line)
                 case .failure(let error):
-                    self.fail(error is Missing ? "没有可用的麦克风" : "麦克风打不开，可能被别的程序占用了")
+                    self.fail(error is Missing ? "No microphone available" : "Can’t open microphone. Another app may be using it.")
                 }
             }
         }
@@ -116,7 +116,7 @@ public final class Microphone {
         }
         // It may have changed while it was opened.
         if !engine.isRunning {
-            guard !retried else { return fail("麦克风打不开，可能被别的程序占用了") }
+            guard !retried else { return fail("Can’t open microphone. Another app may be using it.") }
             retried = true
             return again(turn)
         }
@@ -141,9 +141,9 @@ public final class Microphone {
                 close()
                 return open()
             }
-            fail("麦克风「\(name)」没有反应，换一个输入设备试试")
+            fail("No response from \(name). Try another input.")
         } else if peak == 0 {
-            hint("麦克风「\(name)」没有声音，看看是不是静音了")
+            hint("No sound from \(name). Check for mute.")
         }
     }
     private struct Missing: Error {}
@@ -224,7 +224,7 @@ public final class Microphone {
         let list = parts.sorted { $0.key < $1.key }.map(\.value)
         let whole = Transcript.join(list.map(\.text).filter { !$0.isEmpty }.map { [$0] }).first
         if let whole { heard(whole, list.allSatisfy(\.done)) }
-        if whole == nil, done, gate.voiced { hint("听到了声音，但没听出字，再说一次") }
+        if whole == nil, done, gate.voiced { hint("Couldn’t make out the words. Try again.") }
     }
     /// The phrase is over. Whatever is said from now on belongs to the next one.
     public func next() {

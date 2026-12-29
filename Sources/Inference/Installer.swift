@@ -36,7 +36,7 @@ enum Installer {
             .volumeAvailableCapacityForImportantUsage
         let whole = !fm.fileExists(atPath: folder.appendingPathComponent(weights.file).path)
         if let free, free < (whole ? 4_000_000_000 : 1_000_000_000) { throw Trouble.space }
-        told("正在准备下载模型…", nil)
+        told("Preparing model download…", nil)
         let speech = folder.appendingPathComponent("speech")
         if !fm.fileExists(atPath: speech.path) {
             // Moved into place as a whole, so that half of it never looks complete.
@@ -44,15 +44,15 @@ enum Installer {
             try? fm.removeItem(at: part)
             try fm.createDirectory(at: part, withIntermediateDirectories: true)
             for piece in [library, recognizer] {
-                let archive = try await get(piece, folder, "正在下载语音识别", told: told)
+                let archive = try await get(piece, folder, "Downloading speech recognition model", told: told)
                 guard try await unpack(archive, part) else { throw Trouble.damaged }
                 try? fm.removeItem(at: archive)
             }
             try fm.moveItem(at: part, to: speech)
         }
-        let archive = try await get(server, folder, "正在准备下载模型", told: told)
+        let archive = try await get(server, folder, "Preparing model download", told: told)
         guard try await unpack(archive, programs) else { throw Trouble.damaged }
-        _ = try await get(weights, folder, "首次使用，正在下载 2.6 GB 模型", told: told)
+        _ = try await get(weights, folder, "Downloading 2.6 GB model for first use", told: told)
     }
     enum Trouble: Error { case space, damaged, refused(Int) }
 
@@ -71,11 +71,11 @@ enum Installer {
                 break
             } catch let e as URLError where tries < 5 && e.code != .cancelled {
                 tries += 1
-                told("网络断了，正在重试…", nil)
+                told("Connection lost. Retrying…", nil)
                 try await Task.sleep(nanoseconds: UInt64(tries) * 2_000_000_000)
             }
         }
-        told("正在检查下载的文件…", 1)
+        told("Checking downloads…", 1)
         guard try await sum(part) == piece.sum else {
             try? FileManager.default.removeItem(at: part)
             throw Trouble.damaged

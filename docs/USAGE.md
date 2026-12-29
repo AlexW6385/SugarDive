@@ -1,53 +1,43 @@
-# 使用说明
+# Using SugarDive
 
-[操作速查与能力边界](COMMANDS.md) · [返回首页](../README.md) · [设计](../DESIGN.md)
+[Commands](COMMANDS.md) · [Home](../README.md) · [Design](../DESIGN.md)
 
-## 开始
+## Getting started
 
-打开 SugarDive，点卡片左边的麦克风。灰色是暂停，红色是在听。上层显示听到的话，下层显示它在做什么。点下层可以停止，拖动卡片可以移动，右键可以退出。
+Click the microphone on the floating card. Gray means paused and red means listening. The top line shows the transcript. The bottom line shows what SugarDive is doing. Click the bottom line to stop a task, drag the card to move it, or right-click to quit.
 
-直接说就行，中文、英文、混着说都可以：
+Speak Chinese, English or a mixture of both. Try “Open Safari”, “Click Share”, “The one on the left”, or “Scroll down half a page”. Say “show numbers” to select an unnamed control by number. Say “show grid” to narrow down a location.
 
-| 想做什么 | 可以这样说 |
+### Follow-ups and corrections
+
+Speak again to interrupt. Each pause submits a separate request. The model can refer to the previous five complete transcripts, including interruptions, actions and replies. It can still misinterpret a correction. Check the card before continuing.
+
+For a longer task, try “Find the installation guide in the help center”. Navigation takes up to eight steps. Say “pause navigation” to pause and “resume” to continue. If a step produces no observable response, check the window before trying again.
+
+### Confirmations and limits
+
+- Check the target before saying “confirm”. Say “cancel” to decline. SugarDive asks before recognized delete, payment, overwrite, send, submit and confirmation controls. Ordinary Return and window closing can run immediately.
+- An unfamiliar homepage may require confirmation. SugarDive stops if the site conflicts with the request or the model adds an unsupported path or query. Try spelling out the full URL.
+- When closing several tabs, SugarDive checks the count in the same window after each close. It stops if the count becomes unreadable. Quitting an app sends a quit request directly.
+- “Search for moonlight” replaces an existing query and submits it. “Type moonlight” inserts text at the cursor.
+- “Set brightness to 50 percent” requires a supported built-in main display. “Brighter” uses a brightness key. Absolute volume requires a writable default output.
+- SugarDive cannot identify who is speaking. Pause listening during conversations and video playback.
+
+## Permissions
+
+| Permission | Purpose |
 |---|---|
-| 点东西 | 点分享 · 点右边的收藏 · click the Share button · 右键项目 · 打开蓝牙 |
-| 接着上一句 | 左边的 · 第二个 · 另一个 · 不，左边的 · 再来一次 |
-| 滚动 | 往下翻半页 · 回到顶部 · scroll down |
-| 写字和搜索 | 输入你好 · 在备注里输入你好 · 在这里输入一下说你好 · 搜索天气 |
-| 按键和命令 | 复制 · 撤销 · 保存 · 按回车 · 声音大一点 · 音量调到百分之十 · 暂停 · 截图 |
-| 应用和窗口 | 打开微信 · 切换到 Safari · 新建标签页 · 把这个标签页关了 · 关闭两个标签页 |
-| 用自己的话 | 那个讲黑洞的视频打开看看 · 后面还有吗 · 35 除以 7 是几 |
-| 几件事一起 | 打开 Chrome 搜索天气 · 给这个视频点个赞，再收藏一下 |
-| 找东西 | 帮我找到帮助中心里的安装指南 |
-| 叫不出名字的 | 显示编号，再报数字 · 网格 |
-| 停下 | 停止 · 取消 · 停止听 |
+| Accessibility | Read controls, click and type |
+| Microphone | Recognize speech locally |
+| Input Monitoring (optional) | Stop when you take over the keyboard or mouse |
+| Screen Recording (optional) | Recognize text without accessibility labels |
 
-- **说到一半想改口，直接接着说。** 新一句单独提交。模型可以回看之前五条完整转写，包括被打断的请求、实际操作和回答。
-- **卡片要求确认时，先核对目标。** 识别到删除、付款、覆盖、发送、提交或确认等按钮时会先问你。说「确定」或「确认」继续，说「取消」放弃。普通回车和关窗口仍可能直接执行。
-- 模型建议的网站首页如果无法核实，会先显示网址。网址与指定的网站不符，或凭空多出路径、查询参数时，操作会停止。可以重新说出完整网址。
-- 多步任务会在卡片上显示当前步骤。上一步没有观察到响应时，后续步骤会停止。请先查看窗口，再决定是否重试。
-- 关闭多个标签页时，每次都会核对同一窗口里的标签页数量。无法核实就会停止。说「退出当前应用」会直接请求该应用退出。
-- 指定百分比会调节系统输出音量。部分外接设备不支持软件调节，卡片会提示无法核实。
-- 它不分辨是谁在说话。旁边有人聊天或电脑在放视频时，先暂停。
-- 「帮我找到……」会自己一页一页点进去找，最多 8 步。说「等一下」暂停，说「继续」接着找。
-
-## 权限
-
-| 权限 | 用来做什么 |
-|---|---|
-| 辅助功能 | 读窗口里的控件，点击和输入 |
-| 麦克风 | 听你说话，只在本机识别 |
-| 输入监控（可选） | 你自己动鼠标键盘时，让它停下 |
-| 屏幕录制（可选） | 读没有名字的文字 |
-
-## 自己编译
+## Build from source
 
 ```sh
-xcode-select --install     # 苹果命令行工具，装过就跳过
-Scripts/signing-setup      # 可选，固定签名，这样重新编译后不用再授权
-Scripts/setup              # 下载模型，编译，打开
+xcode-select --install     # Skip if the command line tools are installed
+Scripts/signing-setup      # Optional stable signature across local builds
+Scripts/setup              # Download models, build and launch
 ```
 
-模型在 `~/Library/Application Support/SugarDive/model/`，删掉这个文件夹就全部移除。
-
-想先在安全的地方试，打开 `Lab.app`，里面的按钮和开关都是假的。怎么跑测试、日志在哪，见[测试](TESTING.md)。
+Remove `~/Library/Application Support/SugarDive/model/` to delete downloaded models. For practice, open `Lab.app`. Its buttons and switches simulate desktop controls. See [Testing](TESTING.md) for tests and log locations.

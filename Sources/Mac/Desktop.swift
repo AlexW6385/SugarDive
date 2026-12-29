@@ -769,10 +769,13 @@ public actor Desktop {
                 }
             }
             try editing()
-            // Another search takes the place of the last one.
-            if a.submit, let ref, (value(ref, "AXValue") as? String)?.isEmpty == false {
+            // Web fields can hide the old query from AXValue. Select inside the
+            // verified field even when the value appears blank.
+            if plan.replacesQuery {
+                guard ref != nil else { throw Problem.denied }
                 try strike(Chord("a", .command))
-                usleep(40_000)
+                usleep(60_000)
+                try editing()
             }
             if t.plan.resetNumber {
                 guard e == nil, a.text?.allSatisfy({ $0.isNumber || $0 == "." }) == true else { throw Problem.denied }
@@ -786,7 +789,7 @@ public actor Desktop {
                 try editing()
                 try strike(Chord("return"))
             }
-        case .open, .quit, .hide, .web, .volume: throw Problem.invalid
+        case .open, .quit, .hide, .web, .volume, .brightness: throw Problem.invalid
         }
     }
     /// Types into the address field, which ⌘L reaches in every browser. `apart` opens a new tab for it.

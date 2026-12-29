@@ -95,3 +95,9 @@ private final class Deaf: Hearer { func append(_ b: AVAudioPCMBuffer) {} }
     let list = Speech.pieces([0x0A, UInt8(one.count)] + one + [0x0A, UInt8(two.count)] + two + [0x12, 0x01, 0x00])
     #expect(list.map(\.text) == ["的", "A"] && list.map(\.score) == [-1, 0])
 }
+
+@Test func functionAndForwardDeleteKeysHavePhysicalCodes() {
+    for key in ["forwarddelete"] + (1...12).map({ "f\($0)" }) {
+        #expect(Keys.codes[key] != nil && Keys.function.contains(key))
+    }
+}

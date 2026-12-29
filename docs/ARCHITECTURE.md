@@ -1,52 +1,53 @@
-# SugarDive 的设计
+# How SugarDive chooses an action
 
-SugarDive 用一次语音操作观察模型怎样做决定。给定同一段话、同一个窗口和同一组工具，换一个模型，它会选择什么？要回答这个问题，就要能分别检查模型看到了什么、选了什么，以及系统实际做了什么。
+A model comparison needs three separate records. Keep the input the model received, its raw choice, and the action macOS actually received.
 
 ```mermaid
 flowchart LR
-  A[语音转写] -->|停顿提交| B[本轮请求]
-  C[当前窗口和焦点] --> D[模型输入]
-  E[对话与执行记录] --> D
+  A[Speech transcript] -->|Pause| B[Current request]
+  C[Window and focus] --> D[Model input]
+  E[Conversation and action history] --> D
   B --> D
-  F[工具清单] --> D
-  D --> G[模型]
-  G -->|原始输出| H[解析与核验]
+  F[Tool definitions] --> D
+  D --> G[Model]
+  G -->|Raw output| H[Parse and check]
   F --> H
-  H -->|有效动作| I[macOS 执行]
-  I -->|观察结果| E
-  H -->|回答、无动作或失败| J[返回并记录]
+  H -->|Valid action| I[macOS]
+  I -->|Observed result| E
+  H -->|Reply, no action or failure| J[Return and log]
 ```
 
-## 两类工具
+## Tool selection
 
-- **系统通用工具**随固定提示词加载。打开应用、按键、音量、亮度和滚动使用跨页面一致的参数。滚动最终作用于哪个区域仍由当前窗口决定。
-- **页面工具**随窗口快照提供。模型通过名称和相对位置选择控件，执行层保留系统引用与实际坐标。多个输入框会得到本轮专用的目标编号，提示词和输出格式从同一份清单生成。
+**System tools** load with the fixed prompt. App control, keys, volume, brightness and scrolling have consistent arguments across windows. The current window still determines which area scrolls.
 
-两类工具共用一次模型决策。程序无需预先判断用户说的是哪一类。页面变化时可以复用固定前缀，更新后面的界面信息。普通问句也能选择操作、回答或不执行。导航模式另有自己的工具范围。
+**Page tools** depend on a window snapshot. The model sees labels and relative positions. The executor keeps accessibility references and coordinates. When there are multiple fields, the prompt and decoding grammar use identifiers from the same snapshot.
 
-## 一条指令怎么走
+One model call can select either group, answer a question or do nothing. Navigation offers a narrower set of actions. A screen update can reuse the fixed prefix.
 
-假设页面只有一个搜索框，以「搜索框里输入加载」为例。
+## From speech to execution
 
-1. **观察**　语音识别提供文字。程序读取前台应用、窗口、控件名称、位置和焦点。从语音起点到最后一次检测到语音后的 20 秒内，界面变化可触发预加载。停顿后再提交这一轮，预加载本身不授权操作。
-2. **提供上下文**　模型看到工具及参数、界面摘要、近期转写和执行记录、本轮已尝试的步骤。最后一条用户消息是当前请求。屏幕摘要可能遗漏控件，调试时间轴可查看实际输入。
-3. **决策**　模型可能返回 `type 加载`，也可能返回 `search 加载`。前者只输入，后者提交搜索。即使用户的原话出现「搜索」两字，程序也不会据此把前者改成后者。
-4. **执行**　程序按照模型选择的动作解析参数、定位控件，检查权限和目标状态，必要时请求确认。模型返回 `none`、格式无效或推理失败时，不用规则猜一个替代动作。
-5. **反馈**　记录动作和观察结果。普通动作直接显示程序观察到的结果。单独回复会标记为「仅回复，未执行操作」。检测到虚假执行声明时，如果本轮尚未执行动作且不属于问答，可以在剩余的重试次数内重新决策一次。若输出含 `more`，程序在执行后重新观察，再由模型决定下一步。窗口有响应和任务已完成是两个不同的判断。
+Consider “Type loading in the search box” with one field visible.
 
-停止、取消、确认、编号选择和网格由本地交互层处理。疑问句可触发额外读屏，仍由模型决定是否操作。程序不再根据音量、亮度、滚动方向或反馈关键词否决动作。权限、密码框、执行前核对及步数上限也由程序管理。模型选错了动作，核验未必能发现。
+1. **Observe.** Read the front app, controls, positions and focus. Screen changes can trigger preloading from the start of speech until 20 seconds after the last voice activity. A pause submits the request. Preloading alone authorizes no action.
+2. **Assemble input.** Include tools, the screen summary, recent transcripts, results and attempted steps. Put the current request last. The summary can omit controls or shorten long labels. Inspect **Full model input** in the timeline.
+3. **Choose.** The model might return `type loading` or `search loading`. Only the latter submits. The word “search” in a field name does not change the selected tool.
+4. **Execute.** Parse arguments, resolve targets, check permissions and request confirmation where needed. A `none` response, invalid output or inference failure does not trigger a substitute action from the rule engine.
+5. **Observe again.** Record the action and available feedback. A reply alone has a separate history entry. A false completion claim can trigger a retry if no action ran and the request was actionable. With `more` the next call sees an updated screen. A window response alone cannot prove task completion.
 
-## 从哪里扩展
+The app handles stop, cancellation, confirmation, numbers, grid selection, password fields and step limits. A question may trigger extra screen reading. The model chooses whether to act and in which direction. Checks can miss a mistaken interpretation.
 
-| 想改变什么 | 入口 | 怎么验证 |
+## Extension points
+
+| Change | Code | How to check |
 |---|---|---|
-| 模型看到的内容 | [Scene 与 Prompt](../Sources/Core/Mind.swift)、[SpeechWindow](../Sources/Core/Talk.swift) | 在模型输入里逐项检查原文、目标、焦点和历史 |
-| 推理模型 | [Mind 接口](../Sources/Core/Mind.swift)、[Engine 实现](../Sources/Inference/Engine.swift)、[Session 组装](../Sources/App/Session.swift) | 用相同的窗口和请求回放，比较原始输出、延迟、失败率 |
-| 可选工具 | [ToolSpec](../Sources/Core/Tools.swift)、[Finder](../Sources/Core/Finder.swift) | 定义名称、用途和参数格式，实现到实际动作的映射。若底层没有对应能力，还需新增系统执行和核验逻辑 |
-| 流程和执行结果 | [Flow](../Sources/Core/Flow.swift)、[Mac](../Sources/Mac) | 对照原始输出、计划、实际动作和窗口反馈 |
+| Input | [Scene and Prompt](../Sources/Core/Mind.swift), [SpeechWindow](../Sources/Core/Talk.swift) | Inspect wording, targets, focus and history |
+| Inference | [Mind](../Sources/Core/Mind.swift), [Engine](../Sources/Inference/Engine.swift), [Session](../Sources/App/Session.swift) | Compare raw choices, latency and failures on identical snapshots |
+| Tools | [ToolSpec](../Sources/Core/Tools.swift), [Finder](../Sources/Core/Finder.swift) | Check names, arguments, action mapping, execution and observations |
+| Execution | [Flow](../Sources/Core/Flow.swift), [Mac](../Sources/Mac) | Compare output, plan, action and window response |
 
-当前版本绑定本地 llama.cpp 和特定对话模板。接入不同模型时，需要适配权重、对话模板、上下文长度、输出格式和缓存行为。硬件升级本身不会自动切换模型。保留相同的工具语义和测试输入，才能看出模型变化带来的差异。
+## Comparing models
 
-## 怎么比较模型
+The current implementation uses local llama.cpp and a specific chat template. Changing models requires adapting weights, template, context length, grammar and caching. Upgrading hardware alone leaves the model unchanged.
 
-[模型选工具](../Tests/model-routing.json)和[上下文回放](../Tests/voice-replay.json)使用模拟窗口和真实本地模型，不执行桌面动作。[测试说明](TESTING.md)给出运行方式。比较时保留所有失败样例，并把转写错误、缺少界面信息、模型选错工具、执行失败分别记录。针对某条失败指令新增特判会影响比较结果。
+[Routing](../Tests/model-routing.json) and [conversation replay](../Tests/voice-replay.json) run the local model on simulated windows without desktop actions. Follow [Testing](TESTING.md), keep tools and inputs constant, and retain failures. Separate transcription errors, missing controls, incorrect choices and execution failures. A rule tailored to one failed prompt can distort a comparison.

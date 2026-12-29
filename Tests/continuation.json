@@ -5,7 +5,7 @@
     "title": "工作区",
     "apps": [],
     "items": [{"role": "Button", "name": "创建新标签", "x": 0.5, "y": 0.5}],
-    "history": ["「hi open Chrome」【已执行 open Google Chrome，画面变了】", "「open new ta」【未完成 open Tasks，没找到】", "「new tab」【已执行 click 创建新标签，窗口有响应，结果未核实】"],
+    "history": ["「hi open Chrome」【已执行 open Google Chrome，画面变了】", "「open new ta」【未完成 open Tasks，没找到】", "「new tab」【已执行 click 创建新标签】"],
     "asks": [["no no not in this page I mean open new tab in the Chrome", "key cmd\\+t"], ["不是网页里的，我要浏览器的新标签页", "key cmd\\+t"], ["我没让你这么做", "say .*", "none"]]
   },
   {
@@ -14,7 +14,7 @@
     "title": "工作区",
     "apps": [],
     "items": [],
-    "history": ["「new tab」【已执行 click 创建新标签，窗口有响应，结果未核实】", "「no no not in this page I mean open new tab in the Chrome」【仅回复，未执行操作：要在浏览器中新建吗？】"],
+    "history": ["「new tab」【已执行 click 创建新标签】", "「no no not in this page I mean open new tab in the Chrome」【仅回复，未执行操作：要在浏览器中新建吗？】"],
     "asks": [["so do it", "key cmd\\+t"], ["那你倒是执行啊", "key cmd\\+t"], ["先别做了", "say .*", "none"], ["打开计算器", "open (Calculator|计算器)"]]
   },
   {
@@ -32,7 +32,7 @@
     "title": "工作区",
     "apps": [],
     "items": [],
-    "history": ["「hi open Chrome」【已执行 open Google Chrome，画面变了】", "「open new ta」【未完成 open Tasks，没找到】", "「new tab」【已执行 click 创建新标签，窗口有响应，结果未核实】", "「no no not in this page I mean open new tab in the Chrome」【未执行操作：这次没有执行操作，请说明目标】"],
+    "history": ["「hi open Chrome」【已执行 open Google Chrome，画面变了】", "「open new ta」【未完成 open Tasks，没找到】", "「new tab」【已执行 click 创建新标签】", "「no no not in this page I mean open new tab in the Chrome」【未执行操作：这次没有执行操作，请说明目标】"],
     "asks": [["so do it", "key cmd\\+t"], ["那你倒是执行啊", "key cmd\\+t"]]
   },
   {

@@ -16,6 +16,7 @@ import AudioToolbox
     public var only: pid_t?
     /// Why text on screen could not be read, for the check log.
     public private(set) var reading = ""
+    private var brightnessTarget: (ticket: UUID, display: CGDirectDisplayID, percent: Int)?
     private var levelBefore: (ticket: UUID, device: AudioObjectID, level: Float?)?
     private var recent = [pid_t]()
     private var menuIndex: (pid: pid_t, count: Int, index: Index)?
@@ -153,7 +154,7 @@ import AudioToolbox
     }
     public func review(_ t: Ticket) async throws -> Plan {
         if let only {
-            guard t.plan.action.op != .volume, t.snapshot.pid == only, front?.processIdentifier == only, t.plan.target?.place != .app,
+            guard ![.volume, .brightness].contains(t.plan.action.op), t.snapshot.pid == only, front?.processIdentifier == only, t.plan.target?.place != .app,
                 t.plan.action.op != .web || browser == front?.bundleURL,
                 t.plan.action.chord.map({ Media.keys[$0.key] == nil }) ?? true
             else { throw Problem.denied }
@@ -193,6 +194,12 @@ import AudioToolbox
         case .web:
             try lock.check(t.epoch)
             try await browse(a.text!, t, lock)
+        case .brightness:
+            guard let percent = Int(a.text ?? "") else { throw Problem.invalid }
+            let display = CGMainDisplayID()
+            try lock.check(t.epoch)
+            try Brightness.set(percent, on: display)
+            brightnessTarget = (t.nonce, display, percent)
         case .volume:
             guard let device = Media.speaker, let percent = Float(a.text ?? "") else { throw Problem.unavailable }
             levelBefore = (t.nonce, device, Media.level(device))
@@ -281,6 +288,15 @@ import AudioToolbox
     public func settle(_ t: Ticket) async -> Echo {
         let action = t.plan.action
         let key = action.chord?.key ?? ""
+        if action.op == .brightness {
+            guard let target = brightnessTarget, target.ticket == t.nonce else { return .silent }
+            for _ in 0..<12 {
+                guard !Task.isCancelled, let level = Brightness.level(target.display) else { return .silent }
+                if abs(level * 100 - Float(target.percent)) <= 0.5 { return .changed }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            return .silent
+        }
         if action.op == .volume || ["volumeup", "volumedown", "mute", "unmute"].contains(key) {
             guard let old = levelBefore, old.ticket == t.nonce else { return .silent }
             for _ in 0..<12 {
@@ -310,7 +326,7 @@ import AudioToolbox
                 let there = app != nil && app == front
                 seen = there ? seen + 1 : 0
                 if seen > 2 { return .changed }
-                if now() - start > 1, Hands.questioned { return .waiting("系统弹窗在问能不能打开，请先在弹窗里选") }
+                if now() - start > 1, Hands.questioned { return .waiting("Respond to the system dialog first.") }
                 // The system can be busy with another app, which may also take the front back when it is up.
                 if !there, help < 3, now() - start > help, let app {
                     help += 0.9

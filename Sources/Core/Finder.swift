@@ -319,7 +319,7 @@ public struct Finder: Sendable {
                 outcome(
                     rest.filter {
                         if case .plans(let l) = $0.result { return !l.isEmpty } else { return false }
-                    }) ?? .blocked("没有别的了"), .point(verb, w, times: times)
+                    }) ?? .blocked("No other choices"), .point(verb, w, times: times)
             )
         }
         for a in Reader.points(key(phrase)) {
@@ -628,12 +628,12 @@ public struct Finder: Sendable {
     }
     private func plan(_ verb: Verb?, _ e: Element, _ times: Int) -> Result {
         let name = e.label.isEmpty ? "这个控件" : "「\(e.label)」"
-        guard e.enabled else { return .blocked("\(name)现在不可用") }
+        guard e.enabled else { return .blocked("\(name) is unavailable") }
         func go(_ op: Op, _ times: Int = 1) -> Result { .plans([Plan(Action(op, times: times), e)]) }
         if e.place == .app {
             switch verb {
-            case .quit, .close: return e.state == "running" ? go(.quit) : .blocked("\(name)没有在运行")
-            case .hide: return e.state == "running" ? go(.hide) : .blocked("\(name)没有在运行")
+            case .quit, .close: return e.state == "running" ? go(.quit) : .blocked("\(name) is not running")
+            case .hide: return e.state == "running" ? go(.hide) : .blocked("\(name) is not running")
             default: return go(.open)
             }
         }
@@ -643,7 +643,7 @@ public struct Finder: Sendable {
         switch verb {
         case .open where toggle && e.state == "1": return .done("\(name)已经是打开的")
         case .close where toggle: return e.state == "0" ? .done("\(name)已经是关闭的") : go(.press)
-        case .close, .quit, .hide: return .blocked("\(name)不能这样关闭")
+        case .close, .quit, .hide: return .blocked("\(name) can’t be closed this way")
         case .double: return go(.doubleClick)
         case .right: return go(.rightClick)
         case .hover: return go(.hover)
@@ -788,7 +788,7 @@ public struct Finder: Sendable {
         case .hide?: if let e = world.front { return (3, .plans([Plan(Action(.hide), e)])) }
         case .quit?: if let e = world.front { return (3, .plans([Plan(Action(.quit), e)])) }
         case .recent?:
-            return (3, world.previous.map { .plans([Plan(Action(.open), $0)]) } ?? .blocked("没有别的应用可以切换"))
+            return (3, world.previous.map { .plans([Plan(Action(.open), $0)]) } ?? .blocked("No other apps to switch to"))
         // A page can also fill its window, which only Escape undoes.
         case .wayBack? where !world.snapshot.full:
             return (3, .plans([Plan(Action(.key, chord: Chord("escape")))]))
@@ -830,10 +830,10 @@ public struct Finder: Sendable {
         func same(_ e: Element) -> Bool { !c.chord.key.isEmpty && e.chord == c.chord }
         if let e = item(same) ?? (c.fixed ? world.menu.elements.first(where: same) : nil) ?? item() {
             let press = Plan(Action(.press, times: times), e)
-            return (4, e.enabled ? .plans([press]) : .blocked("「\(e.label)」现在不可用"))
+            return (4, e.enabled ? .plans([press]) : .blocked("「\(e.label)」 is unavailable"))
         }
         // The standard shortcuts also work in many apps that do not list them.
-        guard c.fixed, !c.chord.key.isEmpty else { return (9, .blocked("这个应用没有「\(c.names[0])」")) }
+        guard c.fixed, !c.chord.key.isEmpty else { return (9, .blocked("This app doesn’t offer 「\(c.names[0])」")) }
         return (4, .plans([strike]))
     }
     private var fields: [Element] {
@@ -846,7 +846,7 @@ public struct Finder: Sendable {
         if field.isEmpty {
             guard !loose else { return [] }
             if let f = world.snapshot.get(world.snapshot.focus) {
-                return [(1, f.secure ? .blocked("密码请自己输入") : .plans([Plan(action, f)]))]
+                return [(1, f.secure ? .blocked("Enter the password yourself") : .plans([Plan(action, f)]))]
             }
             let all = fields.filter(\.enabled)
             let own = all.filter { !addressed($0) }
@@ -956,7 +956,7 @@ public struct Finder: Sendable {
                 own = all
             }
         }
-        if onPage && own.isEmpty { return [(3, .blocked("未找到站内搜索框，未向外搜索"))] }
+        if onPage && own.isEmpty { return [(3, .blocked("No site search field. Skipped external search."))] }
         let pool = own.isEmpty ? list : Array(own)
         let best = pool.first { $0.id == world.snapshot.focus }.map { [$0] } ?? pool
         return [(3, .plans(best.isEmpty ? [Plan(Action(.web, text: text))] : best.map { Plan(action, $0) }))]
@@ -979,7 +979,7 @@ public struct Finder: Sendable {
         }
         if !sides.isEmpty {
             guard let e = outer.count == 1 ? outer[0] : extreme(outer, sides) else {
-                return [(4, .blocked("分不清是哪个区域"))]
+                return [(4, .blocked("Which area?"))]
             }
             return [(4, .plans([Plan(action, e)]))]
         }
@@ -1017,7 +1017,7 @@ public struct Finder: Sendable {
         let here = world.snapshot.elements.filter { $0.place == .window && $0.path.isEmpty }
         let source = from.isEmpty ? (0, here.filter { $0.state == "selected" }) : find(from, here)
         guard let source, source.1.count == 1, let s = source.1.first else {
-            return from.isEmpty && !loose ? [(1, .blocked("先选中要拖的东西，或者说出它的名字"))] : []
+            return from.isEmpty && !loose ? [(1, .blocked("Select or name the item to drag first"))] : []
         }
         guard let end = find(to, world.snapshot.elements.filter { $0.id != s.id && $0.place == .window })
         else { return [] }
@@ -1069,7 +1069,7 @@ public struct Finder: Sendable {
             let seconds = units.contains("分钟") ? first * 60 + (numbers.dropFirst().first ?? 0) : first
             let spot = String(format: "%d:%02d", seconds / 60, seconds % 60)
             if let bar = progressSlider { return .act(Plan(Action(.slide, text: spot), bar)) }
-            return seek(spot) ?? .blocked("当前播放时间或时长不明确，未跳转")
+            return seek(spot) ?? .blocked("Can’t seek without position and duration")
         }
         guard t.count < 48, let range = t.range(
             of: #"^(把)?(视频|播放|影片|音频|进度条|进度|播放进度)?(拖|跳|拉|调|移动|快进)到\s*"#,
@@ -1088,8 +1088,8 @@ public struct Finder: Sendable {
         guard let (at, total) = playing, let share = Chord.share(spot, of: total) else { return nil }
         let far = share * total - at
         let n = Int((abs(far) / 5).rounded())
-        if n == 0 { return .say("已经在那里了") }
-        guard n <= 60 else { return .blocked("太远了，要按 \(n) 次方向键") }
+        if n == 0 { return .say("Already there") }
+        guard n <= 60 else { return .blocked("Too far. Would require \(n) arrow key presses.") }
         guard world.snapshot.get(world.snapshot.focus)?.kind != .field else { return nil }
         var plan = Plan(Action(.key, chord: Chord(far > 0 ? "right" : "left"), times: n))
         plan.seekSeconds = share * total
@@ -1114,9 +1114,9 @@ public struct Finder: Sendable {
         switch s.action {
         case "click": return go(.press)
         case "hover": return go(.hover)
-        case "volume":
-            guard let n = Int(s.text), (0...100).contains(n) else { return .blocked("音量范围是 0 到 100") }
-            return .act(Plan(Action(.volume, text: String(n))))
+        case "volume", "brightness":
+            guard let n = Int(s.text), (0...100).contains(n) else { return .blocked("Use a value from 0 to 100") }
+            return .act(Plan(Action(s.action == "volume" ? .volume : .brightness, text: String(n))))
         case "double": return go(.double)
         case "right": return go(.right)
         case "drag":
@@ -1162,7 +1162,7 @@ public struct Finder: Sendable {
             let name = key(s.text)
             let list = [world.apps.named(name), world.apps.translated(name)]
             guard let app = list.first(where: { !$0.isEmpty })?.first else {
-                return .blocked("没有找到「\(s.text)」")
+                return .blocked("Couldn’t find 「\(s.text)」")
             }
             return outcome([(0, plan(s.action == "open" ? .open : s.action == "hide" ? .hide : .quit, app, 1))])
         case "say": return .say(s.text)
