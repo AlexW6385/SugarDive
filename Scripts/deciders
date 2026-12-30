@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Compare closed-choice policies on SugarDive's simulated scenes. No desktop actions."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import string
+import subprocess
+import tempfile
+import time
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "Runs/deciders"
+SUITES = "steps model-routing voice-replay continuation brightness search-replacement function-keys literal-keys intent".split()
+HELP = dict(go="visit website", open="launch or switch app", quit="exit app", hide="hide app",
+            calc="calculate expression", key="keyboard, shortcuts, tabs, desktop, playback, relative volume or brightness",
+            volume="set exact system volume percent", brightness="set exact display brightness percent",
+            clipboard="visit copied URL", scroll="scroll page", hover="move pointer",
+            click="select visible control or link", double="double click", right="context menu",
+            drag="drag and drop", slide="set slider", type="enter text only", search="replace query and submit",
+            say="answer a question or clarify", none="ignore, cancelled, negated, or unrelated speech")
+KEYS = ["volumeup louder", "volumedown quieter", "brightnessup brighter", "brightnessdown dimmer",
+        "mute", "play", "pause", "space", "return", "escape", "tab", "delete", "forwarddelete",
+        "left rewind", "right forward", "up", "down", "home", "end", "pageup", "pagedown",
+        "cmd+t new tab", "cmd+w close tab or window", "cmd+r refresh", "cmd+shift+t reopen tab",
+        "ctrl+cmd+f fullscreen", "f11 show desktop"]
+
+
+ZH_HELP = dict(go="访问网址", open="打开或切换应用", quit="退出应用", hide="隐藏应用",
+               calc="计算算式", key="键盘按键、快捷键、标签页、桌面、播放、调大调小音量亮度",
+               volume="设置明确的音量百分比", brightness="设置明确的屏幕亮度百分比",
+               clipboard="打开复制的网址", scroll="滚动页面", hover="移动鼠标", click="点击控件或链接",
+               double="双击", right="右键菜单", drag="拖动", slide="调节滑块", type="只输入文字",
+               search="替换并提交搜索", say="回答问题或追问", none="取消、否定、无关对话，不操作")
+
+
+def decide(x, choose, expanded=False, chinese=False, preview=False):
+    descriptions = ZH_HELP if chinese else HELP
+    if set(x["actions"]) != set(descriptions):
+        raise ValueError("The tool registry and menu descriptions differ")
+    words = x["words"]
+    state = (x["screen"] + "\nHistory: " + " / ".join(x["history"]) + "\nUser: " + words)
+    def pick(question, options):
+        if not options:
+            raise ValueError("no applicable argument")
+        return options[0] if len(options) == 1 else choose(state, question, options)
+
+    def target(question, options):
+        if preview and options:
+            missing = "No matching target"
+            selected = pick(question, options + [missing])
+            if selected == missing:
+                raise ValueError("target absent")
+            return selected
+        return pick(question, options)
+
+    menu = {a + " - " + descriptions[a]: a for a in x["actions"]}
+    if expanded:
+        for key in KEYS:
+            menu["press " + key] = "key " + key.split()[0]
+    question = "根据用户最新的话，应该执行哪项电脑操作？" if chinese else "Which Mac command should handle the latest user request?"
+    action = menu[pick(question, list(menu))]
+    if action.startswith("key "):
+        return action
+    numbers = re.findall(r"\d+", x["digits"])
+    try:
+        if action == "none":
+            return action
+        if action == "say":
+            return "say Please clarify."
+        if action == "clipboard":
+            arg = "open"
+        elif action in ("volume", "brightness"):
+            if expanded or preview:
+                value = re.search(r"(?:到|至|为|百分之|to |^)([0-9]+|零)(?:[%％]| percent)?[。！! ]*$",
+                                  x["digits"], re.I)
+                if action not in x and not value:
+                    raise ValueError()
+                arg = str(x[action]) if action in x else value[1].replace("零", "0")
+            else:
+                arg = str(x[action] if action in x else int(numbers[-1]))
+            if not 0 <= int(arg) <= 100:
+                raise ValueError()
+        elif action == "key":
+            arg = x.get("literal") or pick("Which key or shortcut?", KEYS).split()[0]
+        elif action in ("open", "hide", "quit"):
+            arg = target("Which application?", list(dict.fromkeys(x["apps"])))
+        elif action == "scroll":
+            arg = pick("Which scroll direction?", "up down top bottom left right".split())
+        elif action in ("type", "search"):
+            fields = x["fields"]
+            arg = x[action]
+            if len(fields) > 1:
+                field = target("Which input field?", fields)
+                arg = f"@{fields.index(field)+1} {arg}"
+        elif action == "go":
+            arg = re.search(r"(?:https?://)?[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*(?:/\S*)?", words).group()
+            if "." not in arg:
+                arg += ".com"
+        elif action == "calc":
+            expr = x["digits"].translate(str.maketrans("加减乘除", "+-*/"))
+            arg = re.search(r"\d+(?:\s*[+*/×x-]\s*\d+)+", expr).group()
+        else:
+            arg = target(f"Which control to {action}?", x["targets"])
+            if action == "drag":
+                arg += " → " + target("Which destination?", x["targets"])
+            if action == "slide":
+                arg += " → " + numbers[-1] + "%"
+        return action + " " + arg
+    except (IndexError, AttributeError, KeyError, ValueError):
+        return action + " [missing argument]"
+
+
+def laya_policy(expanded):
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    import laya
+    agent = laya.load(str(DATA / "laya"), device="mps")
+    def choose(state, question, options):
+        criteria = {f"o{i}": v for i, v in enumerate(options)}
+        result = agent.predict(state, {"command": {"type": "choice", "instructions": question,
+                                                   "criteria": criteria}}, head_max_len=640 if expanded else 256, max_len=1536 if expanded else 1024)
+        if result["usage"]["truncated"]:
+            raise RuntimeError("Truncated decision input")
+        return criteria[result["answers"]["command"]["choice"]]
+    return choose
+
+
+def benchmark(args, choose):
+    cases = [case for name in SUITES for case in json.loads((ROOT / f"Tests/{name}.json").read_text())]
+    if args.file:
+        cases = json.loads(args.file.read_text())
+    if args.query:
+        cases = [dict(app=args.app, title="", apps=[], items=[], asks=[[args.query, ".*"]])]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "cases.json"
+        path.write_text(json.dumps(cases))
+        cmd = [ROOT / ".build/release/SugarDive", "--steps", path]
+        if choose:
+            cmd.append("--decision-pipe")
+        with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+            try:
+                for line in proc.stdout:
+                    if line.startswith("DECIDE "):
+                        answer = decide(json.loads(line[7:]), choose, args.expanded, args.zh, bool(args.query))
+                        print(" ".join(answer.splitlines()), file=proc.stdin, flush=True)
+                    elif args.query:
+                        if "」 → " in line:
+                            print(line.split("」 → ", 1)[1].strip())
+                    else:
+                        print(line, end="", flush=True)
+            finally:
+                proc.stdin.close()
+            return proc.wait()
+
+
+def mapika(args):
+    weights, = DATA.glob(f"decider-{args.model}-*-Q4_K_M.gguf")
+    server = Path.home() / "Library/Application Support/SugarDive/model/server/llama-server"
+    token = secrets.token_hex(20)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def call(path, **data):
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/{path}",
+            json.dumps(data).encode() if data else None,
+            {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        with client.open(req, timeout=60) as response:
+            return json.load(response)
+
+    labels = list(string.ascii_uppercase)
+    def choose(state, question, options):
+        if len(options) > len(labels):
+            raise RuntimeError("Too many options for available single-token labels")
+        letters = labels[:len(options)]
+        prompt = f"Context:\n{state}\n\nQuestion: {question}\nOptions:"
+        prompt += "".join(f"\n({letter}) {v}" for letter, v in zip(letters, options))
+        prompt += "\nAnswer: ("
+        rule = "root ::= " + " | ".join(map(json.dumps, letters))
+        result = call("completion", prompt=prompt, grammar=rule, n_predict=1,
+                      temperature=0, cache_prompt=True)
+        if result.get("truncated"):
+            raise RuntimeError("Truncated decision input")
+        return options[letters.index(result["content"])]
+
+    with subprocess.Popen([server, "--model", weights, "--host", "127.0.0.1", "--port", str(port),
+                           "--api-key", token, "--ctx-size", "4096", "--parallel", "1", "--offline",
+                           "--no-webui", "--reasoning", "off", "--log-disable"]) as proc:
+        try:
+            for _ in range(600):
+                if proc.poll() is not None:
+                    raise RuntimeError("Model server exited")
+                try:
+                    if call("health").get("status") == "ok":
+                        break
+                except OSError:
+                    pass
+                time.sleep(.1)
+            else:
+                raise TimeoutError("Model not ready")
+            for ch in string.ascii_uppercase:
+                label = "A" + ch
+                if len(call("tokenize", content=label, add_special=False)["tokens"]) == 1:
+                    labels.append(label)
+            return benchmark(args, choose)
+        finally:
+            proc.terminate()
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("model", choices=["qwen", "laya", "2b", "4b"])
+    source = p.add_mutually_exclusive_group()
+    source.add_argument("--file", type=Path)
+    source.add_argument("--query")
+    p.add_argument("--zh", action="store_true", help="Use Chinese for the first decision question and descriptions")
+    p.add_argument("--expanded", action="store_true", help="Offer common shortcuts directly and require explicit levels")
+    p.add_argument("--app", default="Finder")
+    args = p.parse_args()
+    if args.query is not None and not args.query.strip():
+        p.error("Provide a nonempty query")
+    if args.model == "qwen" and (args.zh or args.expanded):
+        p.error("The baseline uses its original prompt")
+    if args.model in ("2b", "4b"):
+        return mapika(args)
+    return benchmark(args, laya_policy(args.expanded) if args.model == "laya" else None)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

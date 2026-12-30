@@ -59,3 +59,19 @@ struct ToolSpec: Sendable {
         }
     }
 }
+
+extension Scene {
+    /// Read-only adapter for the offline decision benchmark.
+    public func decisionInput(_ words: String, apps: [String]) -> [String: Any] {
+        var input: [String: Any] = [
+            "actions": ToolSpec.standard.map(\.name), "words": words, "screen": text + extra,
+            "history": historyForLog, "apps": apps, "targets": targets.map(\.name),
+            "fields": inputFields.map(\.name), "digits": Transcript.digits(words),
+        ]
+        input["literal"] = Reader.literalKey(words)
+        input["volume"] = Reader.volume(words)
+        if case let .type(value, _, _)? = Reader.typing(words).first { input["type"] = value }
+        if case let .search(value, _)? = Reader.search(words).first { input["search"] = value }
+        return input
+    }
+}

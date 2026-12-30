@@ -19,7 +19,7 @@ import Mac
         // Another one would hear the same words, and its card lies in the same place.
         let me = NSRunningApplication.current
         for other in NSRunningApplication.runningApplications(withBundleIdentifier: me.bundleIdentifier ?? "")
-        where other != me { other.terminate() }
+        where other != me && arguments[0] != "--steps" { other.terminate() }
         await s.hands.prepare()
         var ok = true
         switch arguments[0] {

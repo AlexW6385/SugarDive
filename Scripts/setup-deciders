@@ -1,0 +1,40 @@
+#!/bin/bash
+# Optional local artifacts for the decision experiment.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+Scripts/swift build -c release --product SugarDive
+mkdir -p Runs/deciders
+cd Runs/deciders
+fetch() {
+    local repo=$1 revision=$2 file=$3 dest=$4
+    mkdir -p "$(dirname "$dest")"
+    if [[ ! -f "$dest" ]]; then
+        curl --fail --location --retry 3 -C - "https://huggingface.co/$repo/resolve/$revision/$file" -o "$dest.part"
+        mv "$dest.part" "$dest"
+    fi
+}
+case "${1:-all}" in
+    all|2b|4b|laya) ;;
+    *) echo "Usage: Scripts/setup-deciders [all|laya|2b|4b]" >&2; exit 2 ;;
+esac
+if [[ ${1:-all} == all || $1 == laya ]]; then
+    python3 -m venv env
+    env/bin/python -m pip install 'laya==0.4.38'
+    for file in config.json encoder/config.json model.safetensors rl_agent_config.json tokenizer/tokenizer.json tokenizer/tokenizer_config.json; do
+        fetch convaiinnovations/laya-multilingual d271d5625fc09acfb6e28398584275fdbec9134f "$file" "laya/$file"
+    done
+fi
+for size in 2b 4b; do
+    if [[ ${1:-all} != all && $1 != "$size" ]]; then continue; fi
+    if [[ $size == 2b ]]; then
+        revision=0df001b8fe4e5298c5dd45d875d3795fcdaea0ab
+        file=decider-2b-v12-Q4_K_M.gguf
+        hash=e6d3a7534a3abc3a723f8263dc694b86f533214a5bf761474113c66d44018340
+    else
+        revision=d3a78581751d518bbfa9e871a6d84059554d53c5
+        file=decider-4b-v3-Q4_K_M.gguf
+        hash=fc6e32a39ca74a4201f7a7b2393bde16b83b7c26957465f257ca75c5c3fc3b3a
+    fi
+    fetch "Mapika/decider-$size-GGUF" "$revision" "$file" "$file"
+    echo "$hash  $file" | shasum -a 256 -c -
+done

@@ -18,8 +18,11 @@ import Inference
         // Otherwise the app reads the real screen as soon as the model is there.
         engine.changed = {}
         engine.preloading = true
-        engine.start()
-        for _ in 0..<600 where engine.state != .ready { await Check.pause(0.1) }
+        let external = CommandLine.arguments.contains("--decision-pipe")
+        if !external {
+            engine.start()
+            for _ in 0..<600 where engine.state != .ready { await Check.pause(0.1) }
+        }
         var exactMiss = false
         var right = 0, all = 0, times = [Double]()
         for c in list {
@@ -33,11 +36,20 @@ import Inference
             shot.focus = c.focus
             let world = World(shot, apps: apps, front: apps.elements.last)
             let history = c.history ?? []
-            engine.look(Scene(world, limit: 26, past: history))
+            if !external { engine.look(Scene(world, limit: 26, past: history)) }
             for ask in c.asks {
                 let start = now()
                 let scene = Scene(world, limit: 26, past: history, query: ask[0], question: c.question ?? false)
-                var answer = (try? await engine.think(scene, ask[0])) ?? "failed"
+                var answer: String
+                if external {
+                    let input = scene.decisionInput(ask[0], apps: c.apps + [c.app])
+                    guard let json = try? JSONSerialization.data(withJSONObject: input) else { return false }
+                    print("DECIDE " + String(decoding: json, as: UTF8.self))
+                    guard let line = readLine() else { return false }
+                    answer = line
+                } else {
+                    answer = (try? await engine.think(scene, ask[0])) ?? "failed"
+                }
                 times.append(now() - start)
                 // Preserve the raw response for exact comparisons.
                 let first = answer.split(separator: "\n").first.map(String.init) ?? ""

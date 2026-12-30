@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Summarize completed SugarDive --steps logs against the fixed decision benchmark."""
+import json
+import math
+from pathlib import Path
+import re
+import runpy
+import sys
+
+driver = runpy.run_path(str(Path(__file__).with_name("deciders")))
+suites = driver["SUITES"]
+rows = [(suite, ask) for suite in suites
+        for case in json.loads((driver["ROOT"] / f"Tests/{suite}.json").read_text())
+        for ask in case["asks"]]
+# Only top-level alternatives in these fixtures start with a tool name.
+verbs = re.compile(r"(?:^|\|)\(?(" + "|".join(driver["HELP"]) + r")\b")
+
+
+def summarize(path):
+    answers = re.findall(r"^(ok  |MISS)「(.*?)」 → (.*?) \((\d+) ms\)$",
+                         Path(path).read_text(), re.M)
+    if len(answers) != len(rows):
+        raise ValueError(f"{path}: found {len(answers)} answers for {len(rows)} cases")
+    results = []
+    for (suite, ask), (status, query, answer, ms) in zip(rows, answers):
+        valid = set(verbs.findall("|".join(ask[1:])))
+        if query != ask[0] or not valid:
+            raise ValueError(ask)
+        verb = answer.split()[0] if answer else ""
+        ok = status.startswith("ok")
+        if ok and verb not in valid:
+            raise ValueError((answer, valid))
+        results.append((suite, ok, verb in valid, int(ms), query.isascii(),
+                        valid <= {"say", "none"}, verb in {"say", "none"}))
+    print(path)
+    for name in ["all", "ASCII", "non-ASCII", "no-action", *suites]:
+        subset = [r for r in results if name in ("all", r[0], "ASCII" if r[4] else "non-ASCII")
+                  or (name == "no-action" and r[5])]
+        times = sorted(r[3] for r in subset)
+        print(f"{name:20} n={len(times):3} verb={sum(r[2] for r in subset):3} "
+              f"pass={sum(r[1] for r in subset):3} p50={times[len(times)//2]:4} "
+              f"p95={times[math.ceil(.95*len(times))-1]:4} "
+              f"action-on-negative={sum(r[5] and not r[6] for r in subset)}")
+
+
+for log in sys.argv[1:]:
+    summarize(log)
