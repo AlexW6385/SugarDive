@@ -955,7 +955,7 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
 }
 
 @Test func literalKeysAndDesktopHaveUnambiguousOutputs() throws {
-    for (q, expected) in [("press F","f"),("呃按一下f","f"),("按一下键盘F","f"),("press 7","7"),("按 F1","f1"),("你回到主屏幕吧","f11"),("show desktop","f11")] {
+    for (q, expected) in [("press F","f"),("按一下f键啊","f"),("呃按一下f","f"),("按一下键盘F","f"),("press 7","7"),("按 F1","f1"),("你回到主屏幕吧","f11"),("show desktop","f11")] {
         let s = Scene(world([]), query: q)
         #expect(s.grammar == "root ::= \"key \(expected)\"")
         guard case .act(let p) = Finder(world([])).take(try Step("key " + expected, scene: s), s) else {

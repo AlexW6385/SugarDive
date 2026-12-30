@@ -10,7 +10,7 @@ extension Reader {
         let prefix = #"^(?:(?:不是[，, ]*(?:我是说|我说|我的意思是)[，, ]*)?(?:请|你|帮我|给我|直接)*(?:按|摁)(?:一下|下|一次)?\s*(?:键盘(?:上)?(?:的)?)?|(?:please )?(?:press|hit|tap)\s+(?:the\s+)?(?:key\s+)?)\s*"#
         guard let start = text.range(of: prefix, options: .regularExpression) else { return nil }
         var name = String(text[start.upperBound...])
-            .replacingOccurrences(of: #"\s*(?:键|key)?(?:吧|呀)?[。!！]?$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s*(?:键|key)?(?:吧|啊|呀)?[。!！]?$"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
         if name.count > 1 && name.last == "." { name.removeLast() }
         let aliases = ["空格":"space", "回车":"return", "退格":"delete", "向前删除":"forwarddelete",

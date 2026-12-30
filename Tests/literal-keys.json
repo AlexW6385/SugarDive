@@ -1,0 +1,15 @@
+[
+  {
+    "exact": true, "app": "Google Chrome", "title": "Video", "apps": [], "items": [],
+    "asks": [
+      ["按一下f","key f"],
+      ["按一下f键啊","key f"],
+      ["press f","key f"],
+      ["按一下键盘F","key f"],
+      ["press F1","key f1"],
+      ["你回到主屏幕吧","key f11"],
+      ["回到主屏幕","key f11"],
+      ["press 5","key 5"]
+    ]
+  }
+]
