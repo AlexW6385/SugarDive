@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+server="$HOME/Library/Application Support/SugarDive/model/server"
+"$server/llama-server" --version 2>&1 | grep 'build 13638' || { echo 'Expected SugarDive llama.cpp b13638'; exit 1; }
+dir=Runs/deciders
+mkdir -p "$dir/include"
+for h in include/llama.h ggml/include/{ggml.h,ggml-alloc.h,ggml-backend.h,ggml-opt.h,gguf.h,ggml-cpu.h}; do
+    dest="$dir/include/${h##*/}"
+    if [[ ! -s "$dest" ]]; then
+        curl -fsSL --retry 3 "https://raw.githubusercontent.com/ggml-org/llama.cpp/b13638/$h" -o "$dest.tmp"
+        mv "$dest.tmp" "$dest"
+    fi
+done
+clang++ -std=c++17 -O2 -dynamiclib -I"$dir/include" Scripts/decision-slots.cpp -L"$server" -Wl,-rpath,"$server" -lllama -o "$dir/slots.dylib"

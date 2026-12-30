@@ -231,6 +231,14 @@ import Foundation
             } else { timeline?.add("Preload ended " + job, "Incomplete") }
         }
     }
+    /// Wait for the same query-independent prefix used by look, without its UI debounce.
+    public func benchmarkPreload(_ scene: Scene) async throws {
+        let prefix = Prompt.beginning(scene)
+        _ = try await read(prefix)
+        cachedPrefix = prefix
+    }
+    public private(set) var benchmarkTokens = (cached: 0, fresh: 0)
+
     private func read(_ text: String) async throws -> String {
         let start = now()
         if let detail {
@@ -319,6 +327,9 @@ import Foundation
             timeline.add("Raw model output \(call)", text, text + "\n\n" + timing + "\n" + tokens)
             timeline.add("Timing \(call)", "\(total) ms · cache_n=\(count("cache_n")) prompt_n=\(count("prompt_n"))", timing + "\n" + tokens)
             detail?("TIMING \(call) \(timing) · \(tokens)")
+        }
+        if let times = answer["timings"] as? [String: Any] {
+            benchmarkTokens = (times["cache_n"] as? Int ?? 0, times["prompt_n"] as? Int ?? 0)
         }
         note("model 「\(words)」 → \(text), \(Engine.spent(answer, since: start))")
         if let detail {

@@ -38,7 +38,7 @@ ZH_HELP = dict(go="访问网址", open="打开或切换应用", quit="退出应�
                search="替换并提交搜索", say="回答问题或追问", none="取消、否定、无关对话，不操作")
 
 
-def decide(x, choose, expanded=False, chinese=False, preview=False):
+def decide(x, choose, expanded=False, chinese=False, preview=False, preload=False):
     descriptions = ZH_HELP if chinese else HELP
     if set(x["actions"]) != set(descriptions):
         raise ValueError("The tool registry and menu descriptions differ")
@@ -63,6 +63,21 @@ def decide(x, choose, expanded=False, chinese=False, preview=False):
         for key in KEYS:
             menu["press " + key] = "key " + key.split()[0]
     question = "根据用户最新的话，应该执行哪项电脑操作？" if chinese else "Which Mac command should handle the latest user request?"
+    if hasattr(choose, "run"):
+        questions = [(question, list(menu)), ("Which key or shortcut?", KEYS),
+                     ("Which scroll direction?", "up down top bottom left right".split())]
+        for label, options in [("Which application?", list(dict.fromkeys(x["apps"]))),
+                               ("Which input field?", x["fields"]),
+                               ("Which control?", x["targets"]), ("Which destination?", x["targets"])]:
+            if options and preview:
+                options = options + ["No matching target"]
+            if len(options) > 1:
+                questions.append((label, options))
+        answers = choose.run(x, questions, preload)
+        if preload:
+            return
+        def choose(state, label, options):
+            return answers["Which control?" if label.startswith("Which control to ") else label]
     action = menu[pick(question, list(menu))]
     if action.startswith("key "):
         return action
@@ -139,12 +154,17 @@ def benchmark(args, choose):
         path = Path(tmp) / "cases.json"
         path.write_text(json.dumps(cases))
         cmd = [ROOT / ".build/release/SugarDive", "--steps", path]
+        if args.warm or args.joint:
+            cmd.append("--warm-steps")
         if choose:
             cmd.append("--decision-pipe")
         with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
             try:
                 for line in proc.stdout:
-                    if line.startswith("DECIDE "):
+                    if line.startswith("PRELOAD "):
+                        decide(json.loads(line[8:]), choose, args.expanded, args.zh, bool(args.query), True)
+                        print("ready", file=proc.stdin, flush=True)
+                    elif line.startswith("DECIDE "):
                         answer = decide(json.loads(line[7:]), choose, args.expanded, args.zh, bool(args.query))
                         print(" ".join(answer.splitlines()), file=proc.stdin, flush=True)
                     elif args.query:
@@ -221,7 +241,20 @@ def main():
     p.add_argument("--zh", action="store_true", help="Use Chinese for the first decision question and descriptions")
     p.add_argument("--expanded", action="store_true", help="Offer common shortcuts directly and require explicit levels")
     p.add_argument("--app", default="Finder")
+    p.add_argument("--joint", choices=["state", "schema"], help="One Mapika decode with preloaded context")
+    p.add_argument("--warm", action="store_true", help="Wait for Qwen prefill")
     args = p.parse_args()
+    if args.warm and args.model != "qwen":
+        p.error("--warm requires qwen")
+    if args.joint:
+        if args.model not in ("2b", "4b"):
+            p.error("--joint requires Mapika")
+        from decision_slots import Slots
+        worker = Slots(DATA, args.model, args.joint)
+        try:
+            return benchmark(args, worker)
+        finally:
+            worker.lib.stop_slots()
     if args.query is not None and not args.query.strip():
         p.error("Provide a nonempty query")
     if args.model == "qwen" and (args.zh or args.expanded):

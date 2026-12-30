@@ -50,3 +50,32 @@ Verb matches count any allowed first verb, including alternatives. Passes use th
 | Laya Chinese first question and labels | 43 | 26 | 0 | 17 | 62 | 193 |
 
 Keep Qwen as the default. The expanded 2B adapter improved follow-ups but selected a key to lower the volume when told to avoid raising it. The 4B adapter had the highest decision-model pass count and took longer than Qwen. Selecting an argument can require another pass over the scene. A faster classifier would need separate evaluation on held-out requests with explicit abstention and a fallback before it could control the desktop. The language comparison applies only to this Laya configuration.
+
+## One-pass decisions with preloading
+
+Build the native helper with `Scripts/build-slots` after setup. It uses the same pinned llama.cpp b13638 library as SugarDive. It reads the logits at all answer positions in one call to `llama_decode`, following the [Mapika prompt format](https://github.com/Mapika/decider/blob/main/decider/prompt.py). No predicted letter is inserted into another question. A single request can ask about the action, key, scroll direction, application, input field, control and drag destination. Empty and singleton argument lists need no model decision. The existing parser still handles literal keys, numbers and free text.
+
+Run these commands separately. A suite with missed exact cases returns a nonzero status even after all 141 cases finish.
+
+```sh
+Scripts/deciders qwen --warm > Runs/deciders/qwen-warm.log
+Scripts/deciders 2b --joint schema --expanded > Runs/deciders/2b-joint-schema.log
+Scripts/deciders 4b --joint schema --expanded > Runs/deciders/4b-joint-schema.log
+Scripts/deciders 2b --joint state --expanded > Runs/deciders/2b-joint-state.log
+Scripts/deciders 4b --joint state --expanded > Runs/deciders/4b-joint-state.log
+Scripts/decision-report Runs/deciders/{qwen-warm,2b-joint-schema,4b-joint-schema,2b-joint-state,4b-joint-state}.log
+```
+
+There are 25 simulated windows. Each receives one completed preload before its first query. The earlier test called Qwen's debounced look method immediately before asking, which did not guarantee that the preload finished. This version waits for the query-independent prefix on each backend. Qwen uses its existing server slot. Mapika saves and restores the complete per-sequence state, including recurrent memory. The request timer includes restoration, prompt construction, argument selection and any cache miss. No request text or expected output is passed to preload.
+
+Both Mapika layouts offer the same 47 actions and shortcuts. The state-first layout matches the checkpoint configs. It preloads the screen and history, then reads the request and questions together. The experimental schema-first layout puts all questions before the screen so they can also be cached. Neither downloaded checkpoint reports schema-first training. A query can introduce new targets and invalidate that prefix. In that case the worker decodes the revised prompt in full once. The two layouts therefore differ in both question order and how much work can be done before speech ends.
+
+| Configuration | Passed / 141 | Follow-ups / 13 | Action on negative / 19 | Prefix hits / 141 | Median prefill ms | Median request ms | P95 request ms | Combined seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Qwen3.5 4B warm | 115 | 13 | 2 | 141 | 722 | 382 | 948 | 82.74 |
+| 2B schema first | 54 | 6 | 5 | 133 | 1005 | 104 | 1022 | 59.31 |
+| 4B schema first | 84 | 12 | 4 | 133 | 3068 | 280 | 2804 | 174.41 |
+| 2B state first | 84 | 11 | 9 | 140 | 123 | 1241 | 2221 | 211.46 |
+| 4B state first | 104 | 12 | 5 | 140 | 361 | 3283 | 7261 | 590.75 |
+
+Combined time sums all 25 preloads and 141 request timings. A hit means some prefix tokens were reused. Median fresh token counts were 25 for Qwen, 46 for schema first and 789 for state first. These are single runs on the same Mac without thermal isolation. The initial Mapika library load overlapped the end of the Qwen run. The results compare complete adapters, including Qwen's existing grammar restrictions. They cannot attribute changes solely to batching or model weights. Keep Qwen as the default.

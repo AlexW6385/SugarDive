@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import runpy
 import sys
+import statistics
 
 driver = runpy.run_path(str(Path(__file__).with_name("deciders")))
 suites = driver["SUITES"]
@@ -33,6 +34,18 @@ def summarize(path):
         results.append((suite, ok, verb in valid, int(ms), query.isascii(),
                         valid <= {"say", "none"}, verb in {"say", "none"}))
     print(path)
+    raw = Path(path).read_text()
+    prefill = list(map(int, re.findall(r"^PREFILL_MS (\d+)$", raw, re.M)))
+    if prefill:
+        tokens = re.findall(r"^TOKENS (\d+) (\d+)(?: SLOTS (\d+))?$", raw, re.M)
+        if len(tokens) != len(rows):
+            raise ValueError("Incomplete token statistics")
+        hits = sum(int(t[0]) > 0 for t in tokens)
+        total = sum(prefill) + sum(r[3] for r in results)
+        print(f"preloads={len(prefill)} prefill_p50={statistics.median(prefill)} ms "
+              f"hits={hits} cached_p50={statistics.median(int(t[0]) for t in tokens)} "
+              f"fresh_p50={statistics.median(int(t[1]) for t in tokens)} "
+              f"total={total / 1000:.2f} s")
     for name in ["all", "ASCII", "non-ASCII", "no-action", *suites]:
         subset = [r for r in results if name in ("all", r[0], "ASCII" if r[4] else "non-ASCII")
                   or (name == "no-action" and r[5])]
