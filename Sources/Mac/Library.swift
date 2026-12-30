@@ -173,6 +173,9 @@ public actor Library {
         }
         let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
         for k in ["CFBundleDisplayName", "CFBundleName"] { add(info?[k]) }
+        if info?["CFBundleIdentifier"] as? String == "com.apple.systempreferences" {
+            for alias in ["System Settings", "Settings", "系统设置", "设置"] { add(alias) }
+        }
         return out
     }
 }

@@ -985,3 +985,45 @@ private func name(_ id: Int, _ list: [Element] = page) -> String {
     await f.job?.value
     #expect(m.asked == ["按一下F"] && d.done == ["key F"])
 }
+
+@MainActor @Test func playbackClockGroundsQuestionsAndLongSeeks() async {
+    func clock(_ at: String) -> [Element] {
+        [Element(50, "AXStaticText", [at + " / 12:00"], box(100, 700, 100), active: false)]
+    }
+    let (f,d,m) = make([:],clock("10:00"))
+    await f.tell("这个视频一共多长")
+    #expect(f.message.contains("12:00"))
+    var times = ["07:30", "05:00", "02:30", "01:00"]
+    d.onPerform = { desk in
+        if !times.isEmpty { desk.world = world(clock(times.removeFirst())) }
+    }
+    await f.tell("进度条拖到第一分钟")
+    #expect(d.done == ["key ← ×30","key ← ×30","key ← ×30","key ← ×18"])
+    #expect(m.asked.isEmpty)
+    let finder = Finder(world(clock("03:00")))
+    for (q,seconds) in [("进度条拖到百分之百",720),("进度条拖到百分之零",0),("进度条切到百分之七十五",540),("进度条切到第八分钟",480),("那你回到第五分钟",300)] {
+        guard case .act(let p) = finder.playbackRequest(q) else { Issue.record("Missing seek for \(q)"); continue }
+        #expect(p.seekSeconds == Double(seconds))
+    }
+    #expect(finder.playbackRequest("为什么回不到第一分钟") == nil)
+    #expect(finder.playbackRequest("不要跳到第八分钟") == nil)
+    #expect(Plan.currentPage("在这个网页上去哔哩哔哩")?.currentTab == true)
+    #expect(Plan.currentPage("不要在这个网页上去哔哩哔哩") == nil)
+    let (g,still,_) = make([:],clock("10:00"))
+    await g.tell("进度条拖到第一分钟")
+    #expect(still.done.count == 1 && g.message.contains("verify"))
+}
+
+@MainActor @Test func pageRequestsNeverQuitTheBrowser() async {
+    let (f,d,_) = make(["把这个页面关一下":"quit Google Chrome", "麻烦关一下这个页面":"key cmd+q"])
+    await f.tell("把这个页面关一下")
+    #expect(d.done.isEmpty || d.done == ["key ⌘W"])
+    await f.tell("麻烦关一下这个页面")
+    #expect(!d.done.contains("key ⌘Q") && !d.done.contains("quit Google Chrome"))
+}
+
+@MainActor @Test func videoSpeechDoesNotAuthorizeSearch() async {
+    let (f,d,_) = make(["around the":"search around the"],[Element(51,"AXStaticText",["0:20 / 3:00"],box(100,700,100),active:false)])
+    await f.tell("around the")
+    #expect(d.done.isEmpty)
+}

@@ -42,20 +42,36 @@ extension Plan {
         if !explicit.isEmpty { return explicit.contains(url) ? .allow : .reject }
         guard url.scheme == "https", url.path.isEmpty || url.path == "/", url.query == nil,
               url.fragment == nil, url.port == nil, url.password() == nil else { return .reject }
-        let sites = [
+        let domain = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        let matches = mentionedSites(words)
+        if matches.isEmpty { return .ask }
+        return matches[domain] == nil ? .reject : .allow
+    }
+
+    private static let homepages = [
             "wikipedia.org": ["维基百科", "wikipedia"], "bilibili.com": ["哔哩哔哩", "b站", "bilibili"],
             "github.com": ["github"], "apple.com": ["苹果", "apple"], "google.com": ["谷歌", "google"],
             "youtube.com": ["油管", "youtube"], "baidu.com": ["百度", "baidu"],
         ]
-        let domain = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    private static func mentionedSites(_ words: String) -> [String:[String]] {
         let request = key(words)
         let tokens = Set(request.split { $0.han || $0.isWhitespace }.map(String.init))
-        let matches = sites.filter { site in
+        return homepages.filter { site in
             site.value.contains { name in
                 name.contains(where: \.han) ? request.contains(name) : tokens.contains(name)
             }
         }
-        if matches.isEmpty { return .ask }
-        return matches[domain] == nil ? .reject : .allow
+    }
+
+    static func currentPage(_ words: String) -> Plan? {
+        let q = key(words)
+        guard let prefix = q.range(of: #"^(请|你|帮我|给我)*在(这个|当前)(网页|页面|标签页)(上|里)?(去|打开|访问)"#, options: .regularExpression) else { return nil }
+        let target = String(q[prefix.upperBound...])
+        let sites = mentionedSites(q)
+        guard sites.count == 1, let domain = sites.keys.first,
+              let aliases = sites[domain], aliases.contains(where: { target == $0 || target == $0 + "吧" }) else { return nil }
+        var plan = Plan(Action(.web, text: "https://www." + domain))
+        plan.currentTab = true
+        return plan
     }
 }

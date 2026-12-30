@@ -180,6 +180,7 @@ extension Desk {
         trace(text == traced ? "SCREEN unchanged" : text)
         traced = text
     }
+    private var seekBatches = 0
     private var proposedByModel = false
     private var goal: Goal?
     private var paused: Goal?
@@ -311,6 +312,11 @@ extension Desk {
         }
         let line = String(answer.split(separator: "\n").first ?? "")
         func judged(_ outcome: Outcome?, more: Bool = false) -> Judged { Judged(outcome: outcome, step: line, more: more) }
+        if step.action == "search", Finder(w).playing != nil, Reader.search(text).isEmpty,
+           text.range(of: #"(?i)搜|查|找|\b(search|find|look up|google)\b"#, options: .regularExpression) == nil,
+           !TurnContext.contextual(text), !talk.performed {
+            return judged(.say("Say “search” and the query to search during playback."))
+        }
         if step.action == "clipboard" {
             guard step.text == "open", let link = desk.copiedLink, Plan.address(link) != nil else {
                 return judged(.blocked("Couldn’t verify the clipboard link"))
@@ -574,6 +580,7 @@ extension Desk {
         (rest, more) = (tail, false)
         stepNumber = 0
         retries = 0
+        seekBatches = 0
         start(first, spoken: spoken, versions: tail == nil && !versions.isEmpty ? versions : [first], repeatIn: repeatIn)
     }
     /// `again` is another look at the screen for the same request, which only the model can do.
@@ -602,7 +609,7 @@ extension Desk {
                 let explicitSearch = Reader.search(text).first
                 let count = Reader.tabCount(text)
                 let question = Reader.question(text)
-                let review = Reader.openCopiedLink(text) || text.contains("全屏") || text.contains("标签") || count != nil || repeatIn != nil || TurnContext.contextual(text) || question || explicitSearch != nil
+                let review = text.contains("进度") || text.contains("分钟") || text.contains("时长") || Reader.openCopiedLink(text) || text.contains("全屏") || text.contains("标签") || count != nil || repeatIn != nil || TurnContext.contextual(text) || question || explicitSearch != nil
                 var w = try await desk.look(fresh: !first || review, wide: wide)
                 try check(epoch)
                 for _ in 0..<12 where again && w.snapshot.loading {
@@ -621,6 +628,39 @@ extension Desk {
                 }
                 guard !screen.secret else { return cancel("Stopped for password entry") }
                 if goal != nil { return try await navigate(w, epoch) }
+                if !again {
+                    let finder = Finder(w)
+                    if key(text).range(of: #"^(请|你|帮我|给我|把)*(这个|当前的?)?(页面|网页|标签页)(关一下|关闭|关掉|关了)吧?$|^(请|帮我|给我)?(关掉|关闭)(这个|当前的?)?(页面|网页|标签页)吧?$|^close (this|the current) (page|tab)$"#, options: .regularExpression) != nil {
+                        guard w.menu.elements.contains(where: { $0.enabled && $0.chord == Chord("w", .command) }),
+                              w.snapshot.readableTabs != nil || ["chrome", "safari", "firefox", "microsoft edge", "brave", "arc"].contains(where: { w.front?.label.lowercased().contains($0) == true })
+                        else { return cancel("Can’t identify a browser tab to close.") }
+                        trace("ROUTE close current page")
+                        return run(Plan(Action(.key, chord: Chord("w", .command))), w)
+                    }
+                    if let plan = Plan.currentPage(text) {
+                        trace("ROUTE current tab")
+                        proposedByModel = true
+                        return present(.act(plan), w)
+                    }
+                    if key(text).range(of: #"^(没打开|没反应|没点开)(啊|呀)?(请|你)?(再)?(点开它|点它|点一次|试一次)$|^再点开它$|^try clicking it again$"#, options: .regularExpression) != nil,
+                       last?.action.op == .press, let target = last?.target {
+                        let matches = w.snapshot.elements.filter {
+                            $0.role == target.role && !$0.hidden && $0.enabled && !$0.secure &&
+                            !$0.label.isEmpty && $0.label == target.label
+                        }
+                        guard matches.count == 1 else { return cancel("Please name the target again.") }
+                        return present(.act(Plan(Action(.press), matches[0])), w)
+                    }
+                    if let answer = finder.playbackAnswer(text) {
+                        trace("ROUTE playback clock")
+                        chosen = "say " + answer
+                        return present(.say(answer), w)
+                    }
+                    if let position = finder.playbackRequest(text) {
+                        trace("ROUTE playback position")
+                        return present(position, w)
+                    }
+                }
                 // A question can also be a request. Add evidence without narrowing the tool set.
                 if question, Reader.aboutScreen(text) {
                     let supplemented = try? await desk.readText(w)
@@ -907,9 +947,18 @@ extension Desk {
     }
 
     private func run(_ p: Plan, _ w: World) {
+        if proposedByModel, p.action.op == .quit || p.action.chord == Chord("q", .command),
+           ["页面","网页","窗口","标签页"," page"," tab"," window"].contains(where: key(said).contains),
+           !Reader.quitFront(said) {
+            return cancel("Please specify the app to quit. No window or tab was closed.")
+        }
         if p.closes || p.action.op == .quit || p.action.chord == Chord("q", .command) {
             guard p.action.times == 1 else { return cancel("How many tabs should I close?") }
             more = false
+        }
+        if proposedByModel, stepNumber > 0, p.action.chord == Chord("r", .command),
+           last?.action.chord == p.action.chord {
+            return cancel("Page already refreshed")
         }
         if proposedByModel, stepNumber > 0, previousModelAction == modelAction(p, w.snapshot) {
             return cancel("Stopped a repeated action on an unchanged screen")
@@ -1076,9 +1125,21 @@ extension Desk {
                 if let desired = plan.seekSeconds, queued == nil {
                     let after = try await desk.look(fresh: true, wide: false)
                     try check(t.epoch)
-                    guard !after.snapshot.secret, let playback = Finder(after).playing,
-                          abs(playback.at - desired) <= 4 else {
+                    guard !after.snapshot.secret, after.snapshot.pid == t.snapshot.pid,
+                          after.snapshot.window == t.snapshot.window,
+                          let playback = Finder(after).playing else {
                         return cancel("Couldn’t verify playback position after seeking")
+                    }
+                    trace("OBSERVED Playback \(playback.at) / \(playback.total) s, target \(desired) s")
+                    if abs(playback.at - desired) > 4 {
+                        guard plan.action.times == 30, seekBatches < 7, let before = Finder(World(t.snapshot)).playing,
+                              before.total == playback.total, after.snapshot.title == t.snapshot.title,
+                              abs(playback.at - desired) + 10 < abs(before.at - desired),
+                              (playback.at - desired) * (before.at - desired) > 0,
+                              case .act(let next) = Finder(after).seek(String(format: "%d:%02d", Int(desired) / 60, Int(desired) % 60))
+                        else { return cancel("Couldn’t verify playback position after seeking") }
+                        seekBatches += 1
+                        return run(next, after)
                     }
                 }
                 gate.revoke(.idle)

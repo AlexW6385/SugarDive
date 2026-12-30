@@ -1089,9 +1089,9 @@ public struct Finder: Sendable {
         let far = share * total - at
         let n = Int((abs(far) / 5).rounded())
         if n == 0 { return .say("Already there") }
-        guard n <= 60 else { return .blocked("Too far. Would require \(n) arrow key presses.") }
+        // Long seeks are split into bounded batches with fresh time checks in Flow.
         guard world.snapshot.get(world.snapshot.focus)?.kind != .field else { return nil }
-        var plan = Plan(Action(.key, chord: Chord(far > 0 ? "right" : "left"), times: n))
+        var plan = Plan(Action(.key, chord: Chord(far > 0 ? "right" : "left"), times: min(30, n)))
         plan.seekSeconds = share * total
         return .act(plan)
     }
